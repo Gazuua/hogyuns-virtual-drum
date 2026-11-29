@@ -44,7 +44,7 @@
     {"key": "KeyM", "pad": "tom_low", "velocity": 1.0},
     {"key": "KeyS", "pad": "hihat_closed", "velocity": 1.0, "stroke": "double"},
     {"key": "KeyX", "pad": "hihat_closed", "velocity": 1.0},
-    {"key": "KeyQ", "pad": "crash1", "velocity": 0.62, "stroke": "repeat", "rate": "1/16", "accentEvery": 2, "softVelocity": 0.54},
+    {"key": "KeyQ", "pad": "crash1", "velocity": 0.62, "stroke": "repeat", "rate": "1/32", "accentEvery": 2, "softVelocity": 0.54},
     {"key": "KeyE", "pad": "crash2", "velocity": 1.0},
     {"key": "KeyR", "pad": "china", "velocity": 1.0},
     {"key": "KeyY", "pad": "ride", "velocity": 1.0},
