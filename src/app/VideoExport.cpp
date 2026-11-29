@@ -33,6 +33,13 @@ constexpr double maxTrackSeconds = 20.0 * 60.0;     // 반주를 여는 것과 �
 constexpr double maxLengthSeconds = 30.0 * 60.0;
 constexpr double drawBudgetMs = 12.0;               // 화면 스레드가 한 번에 그리는 시간. 그 사이사이에 화면이 움직인다
 
+// 영상의 소리는 꼭대기가 이 크기를 넘지 않게 전체를 낮춘다 (-2 dB). AAC로 바꾸면 꼭대기가 1 dB쯤 더 올라가므로 여유를 둔다.
+// 연주할 때는 넘치는 부분을 그 자리에서 눌러(softClip) 내보내지만, 여기서는 곡 전체를 알고 있으니 누르지 않고 맞춘다.
+constexpr float mixCeiling = 0.8f;
+
+// 맞추기 전의 소리를 16비트에 담아 둘 때 곱하는 값. 드럼(0.9까지)과 반주가 겹쳐 1을 넘어도 잘리지 않는다 (2.5까지).
+constexpr float mixHeadroom = 0.4f;
+
 struct Hit
 {
     double seconds = 0.0;
@@ -91,6 +98,8 @@ struct VideoExport::Prepared
 
     std::vector<std::int16_t> audio;                       // 왼쪽, 오른쪽 번갈아
     double worstSyncMs = 0.0;
+    float mixPeak = 0.0f;                                  // 섞은 소리의 꼭대기 (맞추기 전)
+    float mixGain = 1.0f;                                  // 맞추느라 곱한 값
 };
 
 struct VideoExport::Drawing
@@ -204,7 +213,9 @@ void VideoExport::run()
                      << "length " << juce::String (made->length, 2) << " s, footswitch " << (made->footswitch ? "yes" : "no")
                      << ", keymap " << (made->mapping != nullptr ? "read" : "missing") << "\n"
                      << "prepared in " << juce::String ((preparedAt - began) / 1000.0, 2) << " s"
-                     << ", track sync within " << juce::String (made->worstSyncMs, 2) << " ms\n";
+                     << ", track sync within " << juce::String (made->worstSyncMs, 2) << " ms\n"
+                     << "mix peak " << juce::String (made->mixPeak, 2) << ", lowered by "
+                     << juce::String (-juce::Decibels::gainToDecibels (made->mixGain), 1) << " dB\n";
 
         prepared = std::move (made);
         stage.store (frames);
@@ -475,7 +486,8 @@ juce::String VideoExport::prepare (Prepared& p)
     progress.store (0.10f);
 
     //==============================================================================
-    // 4. 소리. 연주할 때의 길(AudioHost::processChunk)과 같다: 드럼 × 전체 음량 → 리미터 → + 반주 → 부드럽게 누르기.
+    // 4. 소리. 연주할 때의 길(AudioHost::processChunk)과 같다: 드럼 × 전체 음량 → 리미터 → + 반주.
+    // 마지막의 부드럽게 누르기(softClip) 대신, 다 만든 뒤 꼭대기를 보고 전체를 낮춘다.
     const auto total = static_cast<std::int64_t> (std::ceil (p.length * audioRate));
     p.audio.assign (static_cast<std::size_t> (total) * 2, 0);
 
@@ -639,14 +651,25 @@ juce::String VideoExport::prepare (Prepared& p)
 
         for (int i = 0; i < frames; ++i)
         {
-            const auto l = juce::jlimit (-1.0f, 1.0f, hvd::softClip (left[static_cast<std::size_t> (i)]));
-            const auto r = juce::jlimit (-1.0f, 1.0f, hvd::softClip (right[static_cast<std::size_t> (i)]));
-            target[i * 2] = static_cast<std::int16_t> (std::lround (l * 32767.0f));
-            target[i * 2 + 1] = static_cast<std::int16_t> (std::lround (r * 32767.0f));
+            const auto l = left[static_cast<std::size_t> (i)];
+            const auto r = right[static_cast<std::size_t> (i)];
+            p.mixPeak = std::max ({ p.mixPeak, std::abs (l), std::abs (r) });
+            target[i * 2] = static_cast<std::int16_t> (std::lround (juce::jlimit (-1.0f, 1.0f, l * mixHeadroom) * 32767.0f));
+            target[i * 2 + 1] = static_cast<std::int16_t> (std::lround (juce::jlimit (-1.0f, 1.0f, r * mixHeadroom) * 32767.0f));
         }
 
         position += count;
         progress.store (0.10f + 0.20f * static_cast<float> (position) / static_cast<float> (total));
+    }
+
+    // 꼭대기가 천장을 넘으면 전체를 그만큼 낮춘다. 넘지 않으면 그대로다.
+    p.mixGain = p.mixPeak > mixCeiling ? mixCeiling / p.mixPeak : 1.0f;
+
+    {
+        const auto scale = p.mixGain / mixHeadroom;
+
+        for (auto& sample : p.audio)
+            sample = static_cast<std::int16_t> (juce::jlimit (-32767.0f, 32767.0f, std::round (static_cast<float> (sample) * scale)));
     }
 
     // 끝은 뚝 끊기지 않게 0.25초에 걸쳐 줄인다.
