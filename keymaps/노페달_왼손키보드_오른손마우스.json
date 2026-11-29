@@ -12,8 +12,7 @@
   "tempo": 120,
   "beatsPerBar": 4,
   "bindings": [
-    {"key": "KeyM", "action": "choke", "pads": ["crash1", "crash2", "china", "ride", "ride_bell", "ride_edge", "crash_bright", "crash_trash", "crash_stack"]},
-    {"key": "Pedal1", "action": "pedal", "pad": "hihat_pedal", "velocity": 0.9, "releasedSwap": {"hihat_closed": "hihat_half"}, "splash": "hihat_splash"},
+    {"key": "Pedal1", "action": "pedal", "velocity": 0.9, "releasedSwap": {"hihat_closed": "hihat_half"}, "swap": {}, "pad": "hihat_pedal"},
     {"key": "Pedal2", "pad": "kick", "velocity": 1.0},
     {"key": "Pedal3", "pad": "kick", "velocity": 1.0},
     {"key": "KeyF", "velocity": 1.0, "pad": "tom_high"},
@@ -52,6 +51,10 @@
     {"key": "KeyH", "velocity": 1.0, "pad": "tom_floor"},
     {"key": "KeyJ", "velocity": 1.0, "pad": "tom_low"},
     {"key": "ControlLeft", "action": "choke", "pads": ["crash1", "crash2", "china", "crash_bright", "crash_trash", "crash_stack", "ride", "ride_bell", "ride_edge"]},
-    {"key": "KeyC", "velocity": 1.0, "pad": "snare"}
+    {"key": "KeyC", "velocity": 1.0, "pad": "snare"},
+    {"key": "KeyV", "pad": "tom_high", "velocity": 1.0},
+    {"key": "KeyB", "pad": "tom_mid", "velocity": 1.0},
+    {"key": "KeyN", "pad": "tom_floor", "velocity": 1.0},
+    {"key": "KeyM", "pad": "tom_low", "velocity": 1.0}
   ]
 }

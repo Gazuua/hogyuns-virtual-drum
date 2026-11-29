@@ -4014,6 +4014,11 @@
         "x": 0.303,
         "y": 0.549,
         "size": 0.27
+      },
+      "fixedView": {
+        "x": 0.206,
+        "y": 0.505,
+        "size": 0.12
       }
     },
     {
@@ -4329,8 +4334,8 @@
       ],
       "sound": "naked",
       "view": {
-        "x": 0.284,
-        "y": 0.537,
+        "x": 0.203,
+        "y": 0.394,
         "size": 0.12
       }
     },
@@ -4770,8 +4775,8 @@
       ],
       "sound": "naked",
       "view": {
-        "x": 0.214,
-        "y": 0.609,
+        "x": 0.203,
+        "y": 0.282,
         "size": 0.12
       }
     },
@@ -5073,8 +5078,8 @@
       ],
       "sound": "naked",
       "view": {
-        "x": 0.307,
-        "y": 0.728,
+        "x": 0.301,
+        "y": 0.73,
         "size": 0.13
       }
     },
@@ -9032,24 +9037,33 @@
       "chokeFadeMs": 90,
       "layers": [
         {
-          "upTo": 0.3333,
+          "upTo": 0.2,
           "samples": [
-            "../default/samples/ride/naked/naked_v01_r1.flac",
-            "../default/samples/ride/naked/naked_v01_r2.flac"
+            "../default/samples/ride/avl-pearl/avl-pearl_v01_r1.flac"
           ]
         },
         {
-          "upTo": 0.6667,
+          "upTo": 0.4,
           "samples": [
-            "../default/samples/ride/naked/naked_v02_r1.flac",
-            "../default/samples/ride/naked/naked_v02_r2.flac"
+            "../default/samples/ride/avl-pearl/avl-pearl_v02_r1.flac"
+          ]
+        },
+        {
+          "upTo": 0.6,
+          "samples": [
+            "../default/samples/ride/avl-pearl/avl-pearl_v03_r1.flac"
+          ]
+        },
+        {
+          "upTo": 0.8,
+          "samples": [
+            "../default/samples/ride/avl-pearl/avl-pearl_v04_r1.flac"
           ]
         },
         {
           "upTo": 1.0,
           "samples": [
-            "../default/samples/ride/naked/naked_v03_r1.flac",
-            "../default/samples/ride/naked/naked_v03_r2.flac"
+            "../default/samples/ride/avl-pearl/avl-pearl_v05_r1.flac"
           ]
         }
       ],
@@ -9547,7 +9561,7 @@
           ]
         }
       ],
-      "sound": "naked",
+      "sound": "avl-pearl",
       "view": {
         "x": 0.714,
         "y": 0.448,
@@ -9563,10 +9577,27 @@
       "chokeFadeMs": 90,
       "layers": [
         {
+          "upTo": 0.25,
+          "samples": [
+            "../default/samples/ride_bell/avl-pearl/avl-pearl_v01_r1.flac"
+          ]
+        },
+        {
+          "upTo": 0.5,
+          "samples": [
+            "../default/samples/ride_bell/avl-pearl/avl-pearl_v02_r1.flac"
+          ]
+        },
+        {
+          "upTo": 0.75,
+          "samples": [
+            "../default/samples/ride_bell/avl-pearl/avl-pearl_v03_r1.flac"
+          ]
+        },
+        {
           "upTo": 1.0,
           "samples": [
-            "../default/samples/ride_bell/naked/naked_v01_r1.flac",
-            "../default/samples/ride_bell/naked/naked_v01_r2.flac"
+            "../default/samples/ride_bell/avl-pearl/avl-pearl_v04_r1.flac"
           ]
         }
       ],
@@ -9900,7 +9931,7 @@
           ]
         }
       ],
-      "sound": "naked",
+      "sound": "avl-pearl",
       "view": {
         "x": 0.713,
         "y": 0.443,
@@ -9916,24 +9947,22 @@
       "chokeFadeMs": 90,
       "layers": [
         {
-          "upTo": 0.2441,
+          "upTo": 0.3333,
           "samples": [
-            "../default/samples/ride_edge/ride_edge_v01_r1.flac",
-            "../default/samples/ride_edge/ride_edge_v01_r2.flac"
+            "../default/samples/ride_edge/avl-pearl/avl-pearl_v01_r1.flac"
           ]
         },
         {
-          "upTo": 0.748,
+          "upTo": 0.6667,
           "samples": [
-            "../default/samples/ride_edge/ride_edge_v02_r1.flac",
-            "../default/samples/ride_edge/ride_edge_v02_r2.flac"
+            "../default/samples/ride_edge/avl-pearl/avl-pearl_v02_r1.flac",
+            "../default/samples/ride_edge/avl-pearl/avl-pearl_v02_r2.flac"
           ]
         },
         {
           "upTo": 1.0,
           "samples": [
-            "../default/samples/ride_edge/ride_edge_v03_r1.flac",
-            "../default/samples/ride_edge/ride_edge_v03_r2.flac"
+            "../default/samples/ride_edge/avl-pearl/avl-pearl_v03_r1.flac"
           ]
         }
       ],
@@ -10101,7 +10130,7 @@
           ]
         }
       ],
-      "sound": "original",
+      "sound": "avl-pearl",
       "view": {
         "x": 0.822,
         "y": 0.431,

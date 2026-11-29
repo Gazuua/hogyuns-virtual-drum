@@ -769,33 +769,21 @@
       "pitch": 0.0,
       "layers": [
         {
-          "upTo": 0.2,
+          "upTo": 0.5,
           "samples": [
-            "../default/samples/snare/avl-zeppelin/avl-zeppelin_v01_r1.flac"
-          ]
-        },
-        {
-          "upTo": 0.4,
-          "samples": [
-            "../default/samples/snare/avl-zeppelin/avl-zeppelin_v02_r1.flac"
-          ]
-        },
-        {
-          "upTo": 0.6,
-          "samples": [
-            "../default/samples/snare/avl-zeppelin/avl-zeppelin_v03_r1.flac"
-          ]
-        },
-        {
-          "upTo": 0.8,
-          "samples": [
-            "../default/samples/snare/avl-zeppelin/avl-zeppelin_v04_r1.flac"
+            "../default/samples/snare/salamander-off/salamander-off_v01_r1.flac",
+            "../default/samples/snare/salamander-off/salamander-off_v01_r2.flac",
+            "../default/samples/snare/salamander-off/salamander-off_v01_r3.flac",
+            "../default/samples/snare/salamander-off/salamander-off_v01_r4.flac"
           ]
         },
         {
           "upTo": 1.0,
           "samples": [
-            "../default/samples/snare/avl-zeppelin/avl-zeppelin_v05_r1.flac"
+            "../default/samples/snare/salamander-off/salamander-off_v02_r1.flac",
+            "../default/samples/snare/salamander-off/salamander-off_v02_r2.flac",
+            "../default/samples/snare/salamander-off/salamander-off_v02_r3.flac",
+            "../default/samples/snare/salamander-off/salamander-off_v02_r4.flac"
           ]
         }
       ],
@@ -2405,7 +2393,7 @@
           ]
         }
       ],
-      "sound": "avl-zeppelin",
+      "sound": "salamander-off",
       "view": {
         "x": 0.418,
         "y": 0.526,
@@ -2727,22 +2715,11 @@
       "pitch": 0.0,
       "layers": [
         {
-          "upTo": 0.3333,
-          "samples": [
-            "../default/samples/sidestick/avl-zeppelin/avl-zeppelin_v01_r1.flac"
-          ]
-        },
-        {
-          "upTo": 0.6667,
-          "samples": [
-            "../default/samples/sidestick/avl-zeppelin/avl-zeppelin_v02_r1.flac",
-            "../default/samples/sidestick/avl-zeppelin/avl-zeppelin_v02_r2.flac"
-          ]
-        },
-        {
           "upTo": 1.0,
           "samples": [
-            "../default/samples/sidestick/avl-zeppelin/avl-zeppelin_v03_r1.flac"
+            "../default/samples/sidestick/salamander/salamander_v01_r1.flac",
+            "../default/samples/sidestick/salamander/salamander_v01_r2.flac",
+            "../default/samples/sidestick/salamander/salamander_v01_r3.flac"
           ]
         }
       ],
@@ -3344,7 +3321,7 @@
           ]
         }
       ],
-      "sound": "avl-zeppelin",
+      "sound": "salamander",
       "view": {
         "x": 0.431,
         "y": 0.699,
