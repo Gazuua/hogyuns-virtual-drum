@@ -20,6 +20,9 @@ struct PracticeTake
     bool fromGame = false;                 // 리듬 게임에서 친 것인지
     int level = -1;                        // 리듬 게임의 단계 (0 ~ 3). 아니면 -1
 
+    double logStartSeconds = 0.0;          // 로그의 시각(t)으로 첫 타격
+    double logEndSeconds = 0.0;            // 마지막 타격. 영상을 만들 때 이 구간을 읽는다
+
     double firstSeconds = 0.0;             // 곡의 어디부터
     double lastSeconds = 0.0;              // 어디까지 쳤는지
     float slowestSpeed = 1.0f;             // 가장 느리게 튼 속도

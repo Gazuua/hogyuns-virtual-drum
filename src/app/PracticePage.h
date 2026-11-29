@@ -72,6 +72,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void pageShown() override;
+    void tick() override;
 
     /** 로그 폴더를 다시 읽는다. */
     void reload();
@@ -130,7 +131,12 @@ private:
     juce::String whenLine, subtitleText, trendText;
     std::array<Tile, 4> tiles;
 
-    juce::Label countLabel, hoverLabel;
+    /** 고른 연주를 영상으로 만든다. 만드는 중이면 그만둔다. */
+    void toggleVideo();
+    void updateVideo();
+
+    juce::Label countLabel, hoverLabel, videoLabel;
+    juce::TextButton videoButton;
     juce::ListBox list;
     ui::IconButton reloadButton { ui::IconButton::Icon::refresh, ko ("새로 고침") };
     ui::IconButton folderButton { ui::IconButton::Icon::folder, ko ("연주 로그 폴더 열기") };

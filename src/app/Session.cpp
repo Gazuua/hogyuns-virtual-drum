@@ -1022,39 +1022,10 @@ void Session::setMasterGain (float gain)
 
 juce::String Session::loadTrack (const juce::File& file)
 {
-    auto data = std::make_unique<hvd::TrackData>();
+    juce::String error;
+    auto data = readTrackData (file, maxTrackSeconds, error);
 
-    // 조금씩 읽어 16비트로 바꿔 담는다. (긴 곡을 float로 통째로 두면 메모리를 두 배로 쓴다)
-    const auto error = readMusic (file, maxTrackSeconds,
-        [&] (const MusicInfo& info)
-        {
-            data->sampleRate = info.sampleRate;
-            data->samples.resize (static_cast<std::size_t> (info.numFrames) * 2);
-            return juce::String();
-        },
-        [&] (const MusicChunk& chunk)
-        {
-            // MP3의 어림한 길이가 실제보다 길었다. 읽은 데까지만 쓴다.
-            if (chunk.cutShort)
-            {
-                data->samples.resize (static_cast<std::size_t> (chunk.position) * 2);
-                return juce::String();
-            }
-
-            const auto* left = chunk.buffer.getReadPointer (0);
-            const auto* right = chunk.buffer.getReadPointer (1);
-            auto* target = data->samples.data() + static_cast<std::size_t> (chunk.position) * 2;
-
-            for (int i = 0; i < chunk.numFrames; ++i)
-            {
-                target[i * 2] = static_cast<std::int16_t> (juce::jlimit (-32768.0f, 32767.0f, left[i] * 32767.0f));
-                target[i * 2 + 1] = static_cast<std::int16_t> (juce::jlimit (-32768.0f, 32767.0f, right[i] * 32767.0f));
-            }
-
-            return juce::String();
-        });
-
-    if (error.isNotEmpty())
+    if (data == nullptr)
         return error;
 
     track.setPlaying (false);
@@ -1067,6 +1038,86 @@ juce::String Session::loadTrack (const juce::File& file)
     trackFile = file;
     sendChangeMessage();
     return {};
+}
+
+juce::String Session::startVideo (const juce::File& logFile, double startSeconds, double endSeconds, const juce::String& title,
+                                  const juce::File& output)
+{
+    if (videoExport.isRunning())
+        return ko ("이미 영상을 만들고 있습니다");
+
+    // 방금 친 것까지 파일에 넘겨 둔다 (로그는 1초에 한 번쯤만 쓴다).
+    sessionLog.flush();
+
+    VideoExport::Request request;
+    request.logFile = logFile;
+    request.startSeconds = startSeconds;
+    request.endSeconds = endSeconds;
+    request.dataRoot = dataRoot;
+    request.fallbackKit = getKitFolderName();
+    request.fallbackKeymap = getKeymapName();
+    request.masterGain = audio.getMasterGain();
+    request.trackGain = track.getGain();
+    request.smoothLayers = static_cast<bool> (getSetting ("smoothLayers", true));
+    request.showLabels = static_cast<bool> (getSetting ("kitLabels", true));
+
+    // 파일 이름: "곡 이름 20261129-231500.mp4". 곡이 없으면 녹음처럼 "hvd-..."
+    const auto stamp = juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
+    const auto name = juce::File::createLegalFileName (title.trim()).substring (0, 80).trim();
+    request.output = output != juce::File() ? output
+                                            : getRecordingsFolder().getChildFile ((name.isNotEmpty() ? name + " " : juce::String ("hvd-")) + stamp + ".mp4");
+
+    videoMessage.clear();
+    videoExport.onFinished = [this]
+    {
+        const auto failure = videoExport.getError();
+        videoMessage = failure.isNotEmpty() ? failure : ko ("저장: ") + videoExport.getOutput().getFileName();
+        sendChangeMessage();
+    };
+
+    if (! videoExport.start (request))
+        return ko ("영상 만들기를 시작하지 못했습니다");
+
+    sendChangeMessage();
+    return {};
+}
+
+juce::String Session::beginVideoMark()
+{
+    if (! sessionLog.isActive())
+        return ko ("연주 로그가 꺼져 있어 녹화할 수 없습니다");
+
+    if (videoExport.isRunning())
+        return ko ("이미 영상을 만들고 있습니다");
+
+    videoMarkStart = sessionLog.nowSeconds();
+    videoMessage.clear();
+    sendChangeMessage();
+    return {};
+}
+
+juce::String Session::endVideoMark()
+{
+    const auto start = std::exchange (videoMarkStart, -1.0);
+    const auto end = sessionLog.nowSeconds();
+    sendChangeMessage();
+
+    if (start < 0.0)
+        return {};
+
+    const auto log = sessionLog.getFile();
+
+    if (log == juce::File())
+        return ko ("친 것이 없습니다");
+
+    return startVideo (log, start, end, trackFile.getFileNameWithoutExtension());
+}
+
+void Session::cancelVideo()
+{
+    videoExport.cancel();
+    videoMessage.clear();
+    sendChangeMessage();
 }
 
 void Session::unloadTrack()

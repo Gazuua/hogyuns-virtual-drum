@@ -6,6 +6,21 @@
 namespace hvd
 {
 
+/** 0.9를 넘는 부분만 부드럽게 눌러, 여러 소리가 겹쳐도 거칠게 찢어지지 않게 한다.
+    드럼은 그 앞의 리미터가 0.9 아래로 붙잡으므로, 여기까지 오는 것은 드럼에 반주나 메트로놈이
+    더해져 넘칠 때뿐이다. 마지막 안전망이다. */
+inline float softClip (float value) noexcept
+{
+    constexpr float knee = 0.9f;
+    const auto magnitude = std::abs (value);
+
+    if (magnitude <= knee)
+        return value;
+
+    const auto shaped = knee + (1.0f - knee) * std::tanh ((magnitude - knee) / (1.0f - knee));
+    return value < 0.0f ? -shaped : shaped;
+}
+
 /** 드럼 버스의 꼭대기를 천장 아래로 붙잡는 피크 리미터.
 
     전체 음량을 올리면 센 타격이 겹칠 때 합이 1.0을 넘는다. 넘는 부분을 그냥 잘라 내면(클립) 넘는 동안
@@ -21,7 +36,7 @@ namespace hvd
 
     값을 정한 근거 (2026-11-25, 기본 킷의 샘플을 엔진과 같은 게인으로 겹쳐 본 수치):
     전체 음량 1.6에서 킥 하나의 꼭대기가 1.38, 킥 + 스네어 + 크래시가 1.66까지 간다.
-    - 천장 0.9: 뒤에 있는 softClip(AudioHost.cpp)이 누르기 시작하는 자리다. 드럼만으로는 softClip에 닿지 않는다.
+    - 천장 0.9: 뒤에 있는 softClip이 누르기 시작하는 자리다. 드럼만으로는 softClip에 닿지 않는다.
     - 붙잡는 시간 3ms: 킥의 가장 큰 봉우리가 천장 위에 머무는 시간(약 3ms)이다. 그 봉우리가 내려가는
       동안 게인이 되돌아오면 같은 봉우리를 다시 눌러 납작해진다.
     - 되돌리는 시간 15ms(시간 상수. 약 50ms 뒤에는 거의 다 돌아온다): 길게 잡으면(붙잡기 10ms, 되돌리기

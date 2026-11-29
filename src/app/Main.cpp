@@ -1,6 +1,7 @@
 #include "ChartTools.h"
 #include "Documents.h"
 #include "GamePage.h"
+#include "Json.h"
 #include "KeymapLoader.h"
 #include "KitLoader.h"
 #include "LookAndFeel.h"
@@ -14,6 +15,7 @@
 #include "SfzImport.h"
 #include "Text.h"
 #include "TrackControls.h"
+#include "VideoExport.h"
 
 #include "../../tests/CoreTests.h"
 
@@ -1141,6 +1143,100 @@ public:
             return;
         }
 
+        // --video <보고서> --out <MP4> [--log <연주 로그>] [--take <번호>] [--from <초>] [--to <초>] [--size <가로x세로>] [--fps <30|60>]:
+        // 연주 로그의 한 구간을 영상으로 만든다 (VideoExport.h). --take는 그 로그에서 곡에 맞춰 친 연주의 번호(1부터, 오래된 것부터),
+        // --from과 --to는 로그의 시각(t)이다. 로그를 주지 않으면 가장 최근 것.
+        if (const auto index = args.indexOf ("--video"); index >= 0)
+        {
+            const auto root = findDataRoot();
+            juce::var settings;
+            juce::JSON::parse (Session::getSettingsFile().loadFileAsString(), settings);
+
+            const auto valueOf = [&args] (const char* name) { const auto at = args.indexOf (name); return at >= 0 ? args[at + 1] : juce::String(); };
+            const auto reportPath = args[index + 1];
+            juce::String note;
+
+            VideoExport::Request request;
+            request.dataRoot = root;
+            request.fallbackKit = settings.getProperty ("kit", "default").toString();
+            request.fallbackKeymap = settings.getProperty ("keymap", "default").toString();
+            request.masterGain = static_cast<float> (json::numberOr (settings.getProperty ("masterGain", {}), AudioHost::defaultMasterGain));
+            request.trackGain = static_cast<float> (json::numberOr (settings.getProperty ("trackGain", {}), 0.7));
+            request.smoothLayers = static_cast<bool> (settings.getProperty ("smoothLayers", true));
+            request.showLabels = static_cast<bool> (settings.getProperty ("kitLabels", true));
+            request.output = resolvePath (valueOf ("--out"));
+
+            if (valueOf ("--log").isNotEmpty())
+            {
+                request.logFile = resolvePath (valueOf ("--log"));
+            }
+            else
+            {
+                auto logs = root.getChildFile ("logs").findChildFiles (juce::File::findFiles, false, "play-*.jsonl");
+                logs.sort();
+                request.logFile = logs.isEmpty() ? juce::File() : logs.getLast();
+            }
+
+            if (const auto size = juce::StringArray::fromTokens (valueOf ("--size"), "x", {}); size.size() == 2)
+            {
+                request.width = size[0].getIntValue();
+                request.height = size[1].getIntValue();
+            }
+
+            if (valueOf ("--fps").isNotEmpty())
+                request.framesPerSecond = valueOf ("--fps").getIntValue();
+
+            if (valueOf ("--take").isNotEmpty())
+            {
+                const auto takes = readPracticeTakes (request.logFile);
+                const auto number = valueOf ("--take").getIntValue();
+
+                if (juce::isPositiveAndBelow (number - 1, static_cast<int> (takes.size())))
+                {
+                    const auto& take = takes[static_cast<std::size_t> (number - 1)];
+                    request.startSeconds = take.logStartSeconds - VideoExport::leadSeconds;
+                    request.endSeconds = take.logEndSeconds + VideoExport::tailSeconds;
+                    note << "take " << number << " of " << static_cast<int> (takes.size()) << ", " << take.numPlayed << " hits\n";
+                }
+                else
+                {
+                    note << "no take " << number << " (" << static_cast<int> (takes.size()) << " in the log)\n";
+                }
+            }
+            else
+            {
+                request.startSeconds = valueOf ("--from").getDoubleValue();
+                request.endSeconds = valueOf ("--to").getDoubleValue();
+            }
+
+            note << "log t " << juce::String (request.startSeconds, 2) << " .. " << juce::String (request.endSeconds, 2) << "\n";
+
+            videoTool = std::make_unique<VideoExport>();
+            videoTool->onFinished = [this, reportPath, note]
+            {
+                const auto failure = videoTool->getError();
+                auto report = note + videoTool->getReport();
+
+                if (failure.isEmpty())
+                    report << "file " << juce::String (static_cast<double> (videoTool->getOutput().getSize()) / (1024.0 * 1024.0), 1) << " MB\nALL OK\n";
+                else
+                    report << "FAILED: " << failure << "\n";
+
+                writeReport (reportPath, report);
+                setApplicationReturnValue (failure.isEmpty() ? 0 : 1);
+                quit();
+            };
+
+            if (request.output == juce::File() || ! videoTool->start (request))
+            {
+                writeReport (reportPath, note + "FAILED: could not start (is --out given?)\n");
+                setApplicationReturnValue (1);
+                quit();
+            }
+
+            return;
+        }
+
         // --coretests <보고서 파일>: 코어 자동 테스트만 돌리고 끝낸다.
         if (const auto index = args.indexOf ("--coretests"); index >= 0)
         {
@@ -1282,6 +1378,7 @@ public:
     void shutdown() override
     {
         mainWindow = nullptr;
+        videoTool = nullptr;
         headless = nullptr;
         analysis = nullptr;
         batch = nullptr;
@@ -1803,15 +1900,76 @@ private:
                 test->expect (practice.getNumTakes() == 2, "practice page lists the takes found in the log folder");
                 test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws a take");
 
-                test->report << "\nresult: " << (test->ok ? "ALL OK" : "FAILED") << "\n";
-                writeReport (test->reportPath, test->report);
-                headless = nullptr;
-                test->temp.deleteRecursively();
+                // 15. 영상 만들기: 로그의 첫 연주 3초를 영상으로 만들어 본다 (로그 읽기, 소리 다시 내기, 그림, MP4 쓰기).
+                // 이 검사가 남긴 로그에서 첫 타격을 찾아 그 앞뒤를 쓴다.
+                auto firstHit = -1.0;
+                juce::StringArray logLines;
+                logLines.addLines (session.getPlayLogFile().loadFileAsString());
 
-                setApplicationReturnValue (test->ok ? 0 : 1);
-                quit();
+                for (const auto& line : logLines)
+                {
+                    juce::var parsed;
+
+                    if (line.contains ("\"e\":\"hit\"") && juce::JSON::parse (line, parsed).wasOk())
+                    {
+                        firstHit = static_cast<double> (parsed["t"]);
+                        break;
+                    }
+                }
+
+                if (firstHit < 0.0)
+                {
+                    test->expect (false, "a hit in the log to make a video of");
+                    finishSelfTest (test);
+                    return;
+                }
+
+                const auto videoFile = test->temp.getChildFile ("take.mp4");
+                test->expect (session.startVideo (session.getPlayLogFile(), firstHit - 0.5, firstHit + 2.5, "selftest", videoFile).isEmpty(),
+                              "video export started");
+                waitForVideo (test, videoFile);
             });
         });
+    }
+
+    /** 영상이 다 만들어지면 파일을 확인하고 검사를 맺는다. */
+    void waitForVideo (const std::shared_ptr<SelfTest>& test, const juce::File& videoFile)
+    {
+        juce::Timer::callAfterDelay (50, [this, test, videoFile]
+        {
+            if (headless == nullptr)
+                return;
+
+            auto& session = headless->getSession();
+
+            if (session.isMakingVideo())
+            {
+                waitForVideo (test, videoFile);
+                return;
+            }
+
+            char head[8] {};
+
+            if (juce::FileInputStream stream (videoFile); stream.openedOk())
+                stream.read (head, 8);
+
+            test->report << "video: " << (session.didVideoFail() ? session.getVideoMessage() : juce::String ("made")) << ", "
+                         << videoFile.getSize() / 1024 << " KB\n";
+            test->expect (! session.didVideoFail() && session.getVideoMessage().isNotEmpty(), "video export finished");
+            test->expect (videoFile.getSize() > 20 * 1024 && juce::String (head + 4, 4) == "ftyp", "the video is an MP4 file");
+            finishSelfTest (test);
+        });
+    }
+
+    void finishSelfTest (const std::shared_ptr<SelfTest>& test)
+    {
+        test->report << "\nresult: " << (test->ok ? "ALL OK" : "FAILED") << "\n";
+        writeReport (test->reportPath, test->report);
+        headless = nullptr;
+        test->temp.deleteRecursively();
+
+        setApplicationReturnValue (test->ok ? 0 : 1);
+        quit();
     }
 
     void runMouseCheck (const juce::String& path)
@@ -2254,6 +2412,7 @@ private:
 
     std::unique_ptr<ui::LookAndFeel> lookAndFeel;    // 맨 먼저 만들고 맨 나중에 없앤다
     std::unique_ptr<Batch> batch;
+    std::unique_ptr<VideoExport> videoTool;    // --video
     std::unique_ptr<Analysis> analysis;
     juce::File keymapFile;
     std::unique_ptr<MainWindow> mainWindow;

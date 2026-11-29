@@ -86,6 +86,7 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
                 take.track = trackFile;
                 take.song = trackFile;
                 take.time = logStart + juce::RelativeTime::seconds (seconds - logStartSeconds);
+                take.logStartSeconds = seconds;
                 take.firstSeconds = song;
                 take.lastSeconds = song;
 
@@ -109,6 +110,7 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
             const auto key = wordIn (line, "\"key\":\"");
 
             ++take.numPlayed;
+            take.logEndSeconds = seconds;
             take.numByKey += source == "key" ? 1 : 0;
             take.numByMouse += source == "mouse" ? 1 : 0;
             take.numByMidi += source == "midi" ? 1 : 0;

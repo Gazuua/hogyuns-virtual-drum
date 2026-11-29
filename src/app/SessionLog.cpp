@@ -9,6 +9,7 @@
 //   hit     타격 하나: pad, v(세기), src(key / mouse / midi / screen / replay / auto), key(누른 키), song(곡 안의 위치)
 //   down/up 키를 누르고 뗀 것: key
 //   beat    메트로놈의 박: n
+//   choke   울리던 패드를 멈춘 것(멈춤 키, 오른쪽 단추로 잡은 심벌): pad
 //   play / pause / seek / speed    반주의 진행: song, speed
 //   start, audio, kit, keymap, tempo, track, game, end    그때의 상황
 // song은 그 타격의 소리가 곡의 어느 자리에 놓였는지다 (녹음하면 그 자리에 들린다).
@@ -143,6 +144,24 @@ void SessionLog::logSituation()
         logBaseSeconds = logSecondsAt (now);
         logBaseClock = now;
         logRate = rate;
+    }
+
+    // 멈춤(멈춤 키, 오른쪽 단추로 잡은 심벌). 영상을 만들 때 그 자리에서 소리를 멈추는 데 쓴다.
+    // 시각은 알아챈 때라 한 프레임쯤 늦다. 파일이 아직 없어도 세어 두어, 나중에 한꺼번에 적히지 않게 한다.
+    if (const auto* kit = session.getKit())
+    {
+        const auto known = loggedChokeCounts.size() == kit->pads.size();
+        loggedChokeCounts.resize (kit->pads.size());
+
+        for (std::size_t i = 0; i < loggedChokeCounts.size(); ++i)
+        {
+            const auto count = engine.getChokeCount (static_cast<int> (i));
+
+            if (known && count != loggedChokeCounts[i] && playLog.hasFile())
+                playLog.write (beginLine ("choke").text ("pad", juce::String (kit->pads[i].id)));
+
+            loggedChokeCounts[i] = count;
+        }
     }
 
     if (! playLog.hasFile())

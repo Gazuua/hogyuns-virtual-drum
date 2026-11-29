@@ -51,6 +51,10 @@ public:
     /** 번쩍임과 흔들림을 한 단계(1/60초) 진행하고, 움직인 자리만 다시 그린다. 아직 움직이는 것이 있으면 true. */
     bool fade();
 
+    /** 화면 없이 그림에 그린다 (영상 만들기). 처음이거나 target의 크기가 다르면 전부, 그 뒤로는 지난번에 그린 뒤로
+        달라진 곳만 다시 그린다. 이 부품의 크기만큼 target의 왼쪽 위에 그린다. */
+    void renderTo (juce::Image& target);
+
     void setEditing (bool shouldEdit);
     bool isEditing() const noexcept                       { return editing; }
 
@@ -157,6 +161,9 @@ private:
     /** 이 부분만 다시 그린다. */
     void repaintArea (juce::Rectangle<float> area);
 
+    /** 전부 다시 그린다. */
+    void repaintAll();
+
     void drawItem (juce::Graphics&, int index, int layer) const;
     void drawLabel (juce::Graphics&, int index) const;
 
@@ -181,6 +188,10 @@ private:
     juce::Image labelImage;        // 이름과 키 캡. 이름이 바뀔 때도
     bool stageDirty = true, labelImageDirty = true;
     juce::Path corners;            // 둥근 모서리 바깥. 창 바탕색으로 덮는다
+
+    // renderTo()가 다시 그릴 곳. 화면에 그릴 때는 JUCE가 따로 챙기므로 쓰지 않는다.
+    juce::RectangleList<int> offscreenDirty;
+    bool offscreenAll = true;
 
     bool editing = false;
     bool showLabels = true;

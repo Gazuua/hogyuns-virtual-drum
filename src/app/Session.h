@@ -18,6 +18,7 @@
 #include "RawKeyboard.h"
 #include "SessionLog.h"
 #include "TakeRecorder.h"
+#include "VideoExport.h"
 #include "core/Engine.h"
 #include "core/InputTiming.h"
 #include "core/Mapping.h"
@@ -271,6 +272,27 @@ public:
     juce::File getRecordingsFolder() const                   { return dataRoot.getChildFile ("recordings"); }
 
     //==============================================================================
+    // 영상 만들기: 연주 로그의 한 구간을 드럼 그림과 소리로 다시 만들어 MP4로 저장한다 (VideoExport.h).
+    // 녹음 폴더에 "곡 이름 날짜-시각.mp4"로 저장한다. 시작하지 못하면 이유를 돌려준다.
+    // output을 주면 그 파일로 저장한다.
+    juce::String startVideo (const juce::File& logFile, double startSeconds, double endSeconds, const juce::String& title,
+                             const juce::File& output = {});
+    void cancelVideo();
+    bool isMakingVideo() const noexcept                      { return videoExport.isRunning(); }
+    float getVideoProgress() const noexcept                  { return videoExport.getProgress(); }
+    juce::File getVideoFile() const                          { return videoExport.getOutput(); }
+
+    /** 마지막으로 만든 영상의 결과: "저장: 파일 이름" 또는 실패한 이유. 만드는 중이거나 만든 적이 없으면 빈 글. */
+    juce::String getVideoMessage() const                     { return videoMessage; }
+    bool didVideoFail() const                                { return videoExport.getError().isNotEmpty(); }
+
+    /** 녹화: 누른 때부터 멈춘 때까지 친 것을 영상으로 만든다 (곡 없이 칠 때는 이쪽). 못 하면 이유를 돌려준다. */
+    juce::String beginVideoMark();
+    juce::String endVideoMark();
+    bool isVideoMarking() const noexcept                     { return videoMarkStart >= 0.0; }
+    double getVideoMarkSeconds() const noexcept              { return isVideoMarking() ? sessionLog.nowSeconds() - videoMarkStart : 0.0; }
+
+    //==============================================================================
     // 연주 기록과 다시 재생 (TakeRecorder)
     void startTake();
     void stopTake();
@@ -415,6 +437,9 @@ private:
     juce::File trackFile;
 
     TakeRecorder takes { engine, track };
+    VideoExport videoExport;
+    juce::String videoMessage;
+    double videoMarkStart = -1.0;    // 녹화를 누른 때의 로그 시각. 녹화 중이 아니면 음수
     hvd::MetronomeTiming timing;
     float outputPeak = 0.0f;
     AppSettings appSettings;

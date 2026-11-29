@@ -119,6 +119,9 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/LookAndFeel.cpp
     src/app/LoopTrainer.cpp
     src/app/LoudnessTool.cpp
+    src/app/KitLayout.cpp
+    src/app/Mp4Writer.cpp
+    src/app/VideoExport.cpp
     src/app/Main.cpp
     src/app/MainComponent.cpp
     src/app/MasterGainSlider.cpp

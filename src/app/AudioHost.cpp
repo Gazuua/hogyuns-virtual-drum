@@ -11,20 +11,7 @@ namespace
 const juce::String lowLatencyTypeName ("Windows Audio (Low Latency Mode)");
 constexpr int scratchFrames = 4096;    // 이보다 큰 장치 버퍼는 나눠서 처리한다
 
-/** 0.9를 넘는 부분만 부드럽게 눌러, 여러 소리가 겹쳐도 거칠게 찢어지지 않게 한다.
-    드럼은 그 앞의 리미터가 0.9 아래로 붙잡으므로, 여기까지 오는 것은 드럼에 반주나 메트로놈이
-    더해져 넘칠 때뿐이다. 마지막 안전망이다. */
-inline float softClip (float value) noexcept
-{
-    constexpr float knee = 0.9f;
-    const auto magnitude = std::abs (value);
-
-    if (magnitude <= knee)
-        return value;
-
-    const auto shaped = knee + (1.0f - knee) * std::tanh ((magnitude - knee) / (1.0f - knee));
-    return value < 0.0f ? -shaped : shaped;
-}
+using hvd::softClip;
 
 } // namespace
 

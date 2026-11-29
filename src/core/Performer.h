@@ -21,6 +21,10 @@ namespace hvd
     스레드 규칙: setMapping()과 swappedForScreen()은 화면 스레드에서, keyDown(), keyUp(), mouseHit(), choke()는
     입력 스레드 하나에서 부른다.
 */
+/** 누르고 있는 키로 본 페달 상태에서 pad가 무엇으로 바뀌어 울리는지. Performer::swappedForScreen과 같은 규칙이다.
+    held[키 번호]가 참이면 그 키를 누르고 있다. */
+std::uint16_t padAfterPedals (const Mapping& mapping, const std::array<bool, numKeyCodes>& held, bool footswitch, std::uint16_t pad) noexcept;
+
 class Performer
 {
 public:

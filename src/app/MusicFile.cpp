@@ -282,3 +282,42 @@ bool writeAsOgg (const juce::File& source, const juce::File& target)
 
     return temp.moveFileTo (target);
 }
+
+std::unique_ptr<hvd::TrackData> readTrackData (const juce::File& file, double maxSeconds, juce::String& error)
+{
+    auto data = std::make_unique<hvd::TrackData>();
+
+    error = readMusic (file, maxSeconds,
+        [&] (const MusicInfo& info)
+        {
+            data->sampleRate = info.sampleRate;
+            data->samples.resize (static_cast<std::size_t> (info.numFrames) * 2);
+            return juce::String();
+        },
+        [&] (const MusicChunk& chunk)
+        {
+            // MP3의 어림한 길이가 실제보다 길었다. 읽은 데까지만 쓴다.
+            if (chunk.cutShort)
+            {
+                data->samples.resize (static_cast<std::size_t> (chunk.position) * 2);
+                return juce::String();
+            }
+
+            const auto* left = chunk.buffer.getReadPointer (0);
+            const auto* right = chunk.buffer.getReadPointer (1);
+            auto* target = data->samples.data() + static_cast<std::size_t> (chunk.position) * 2;
+
+            for (int i = 0; i < chunk.numFrames; ++i)
+            {
+                target[i * 2] = static_cast<std::int16_t> (juce::jlimit (-32768.0f, 32767.0f, left[i] * 32767.0f));
+                target[i * 2 + 1] = static_cast<std::int16_t> (juce::jlimit (-32768.0f, 32767.0f, right[i] * 32767.0f));
+            }
+
+            return juce::String();
+        });
+
+    if (error.isNotEmpty())
+        return nullptr;
+
+    return data;
+}

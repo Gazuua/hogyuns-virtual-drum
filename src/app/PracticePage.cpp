@@ -10,6 +10,7 @@ namespace
 
 constexpr int listWidth = 280;
 constexpr int listRowHeight = 44;
+constexpr int videoButtonWidth = 104;    // 제목 줄의 [영상 만들기]
 constexpr float axisMs = 80.0f;     // 악기별 줄의 가로 범위: ±80ms
 constexpr float chartMs = 70.0f;    // 흐름의 세로 범위: ±70ms
 constexpr int minSectionHits = 3;   // 타격이 이보다 적은 구간은 그리지 않는다
@@ -334,6 +335,12 @@ PracticePage::PracticePage (Session& sessionToUse)
 
     ui::setupLabel (*this, hoverLabel, {}, ui::Text::caption);
     showHover (nullptr);
+
+    ui::setupButton (*this, videoButton, ko ("영상 만들기"), [this] { toggleVideo(); });
+    videoButton.setTooltip (ko ("이 연주를 드럼 그림과 소리로 다시 만들어 녹음 폴더에 MP4로 저장"));
+    ui::setupLabel (*this, videoLabel, {}, ui::Text::caption);
+    videoLabel.setJustificationType (juce::Justification::centredRight);
+    updateVideo();
 }
 
 juce::Rectangle<int> PracticePage::detailArea() const
@@ -377,6 +384,15 @@ void PracticePage::resized()
     const auto layout = layoutDetail();
     const auto showDetail = juce::isPositiveAndBelow (shown, getNumTakes()) && rows[static_cast<std::size_t> (shown)].hasChart;
 
+    // 제목 줄 오른쪽: [영상 만들기] 그리고 친 때. 그 아랫줄 오른쪽에 만드는 중인지와 결과.
+    const auto hasTake = juce::isPositiveAndBelow (shown, getNumTakes());
+    auto titleRow = layout.title;
+    titleRow.removeFromRight (150 + ui::space::small);
+    videoButton.setBounds (titleRow.removeFromRight (videoButtonWidth));
+    videoButton.setVisible (hasTake);
+    videoLabel.setBounds (layout.subtitle.withTrimmedLeft (layout.subtitle.getWidth() / 2));
+    videoLabel.setVisible (hasTake);
+
     timingRows.setVisible (showDetail);
     flowChart.setVisible (showDetail);
     hoverLabel.setVisible (showDetail);
@@ -407,6 +423,7 @@ void PracticePage::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (ui::type::caption));
     auto title = layout.title;
     g.drawText (whenLine, title.removeFromRight (150), juce::Justification::centredRight);
+    title.removeFromRight (videoButtonWidth + ui::space::small * 2);
 
     g.setColour (ui::theme().text);
     g.setFont (juce::FontOptions (ui::type::section, juce::Font::bold));
@@ -414,7 +431,8 @@ void PracticePage::paint (juce::Graphics& g)
 
     g.setColour (ui::theme().textMuted);
     g.setFont (juce::FontOptions (ui::type::caption));
-    g.drawText (subtitleText, layout.subtitle, juce::Justification::centredLeft, true);
+    g.drawText (subtitleText, videoLabel.getText().isEmpty() ? layout.subtitle : layout.subtitle.withWidth (layout.subtitle.getWidth() / 2 - ui::space::small),
+                juce::Justification::centredLeft, true);
 
     if (! row.hasChart)
     {
@@ -751,6 +769,50 @@ void PracticePage::showHover (const hvd::PracticeSection* section)
 
     text << dot << ko ("누르면 이 구간 연습");
     hoverLabel.setText (text, juce::dontSendNotification);
+}
+
+void PracticePage::tick()
+{
+    updateVideo();
+}
+
+void PracticePage::updateVideo()
+{
+    const auto making = session.isMakingVideo();
+    const auto text = making ? ko ("영상 만드는 중 ") + ui::formatPercent (session.getVideoProgress() * 100.0) : session.getVideoMessage();
+
+    videoButton.setButtonText (making ? ko ("취소") : ko ("영상 만들기"));
+
+    if (text != videoLabel.getText())
+    {
+        const auto wasEmpty = videoLabel.getText().isEmpty();
+        videoLabel.setText (text, juce::dontSendNotification);
+        videoLabel.setTooltip (making || session.didVideoFail() ? text : session.getVideoFile().getFullPathName());
+
+        // 아랫줄의 설명은 이 글이 있을 때 절반만 쓴다.
+        if (wasEmpty != text.isEmpty())
+            repaint();
+    }
+}
+
+void PracticePage::toggleVideo()
+{
+    if (session.isMakingVideo())
+    {
+        session.cancelVideo();
+        return;
+    }
+
+    if (! juce::isPositiveAndBelow (shown, static_cast<int> (rows.size())))
+        return;
+
+    // 첫 타격 조금 앞부터 마지막 타격 뒤 심벌이 사라질 때까지.
+    const auto& take = rows[static_cast<std::size_t> (shown)].take;
+    const auto error = session.startVideo (take.logFile, take.logStartSeconds - VideoExport::leadSeconds,
+                                           take.logEndSeconds + VideoExport::tailSeconds, take.getTitle());
+
+    if (error.isNotEmpty())
+        ui::showMessage (ko ("영상을 만들지 못했습니다"), error);
 }
 
 void PracticePage::practiceSection (const hvd::PracticeSection& section)

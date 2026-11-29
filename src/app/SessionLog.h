@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <vector>
 
 #include "AudioHost.h"
 #include "PlayLog.h"
@@ -35,6 +36,9 @@ public:
 
     /** 지금 시각으로 줄을 시작한다. */
     PlayLog::Line beginLine (const char* event) const;
+
+    /** 지금의 로그 시각(줄마다 적는 t). 녹화의 시작과 끝을 잡는 데 쓴다. */
+    double nowSeconds() const noexcept                       { return logSecondsAt (engine.getClock()); }
 
     /** 상황을 알리는 줄. 아직 친 것이 없어 파일이 없으면 버린다. */
     void writeNote (const PlayLog::Line& line)               { playLog.write (line); }
@@ -94,6 +98,7 @@ private:
     int loggedBeatsPerBar = 0;
     bool loggedMetronome = false;
     std::uint32_t loggedBeatCount = 0;
+    std::vector<std::uint32_t> loggedChokeCounts;    // 패드마다 지금까지 본 멈춤 횟수
     int logPollCount = 0;
 
     JUCE_DECLARE_NON_COPYABLE (SessionLog)

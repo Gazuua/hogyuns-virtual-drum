@@ -88,6 +88,15 @@ std::uint16_t swapForPedals (const Mapping& mapping, IsHeld&& isHeld, bool foots
 
 } // namespace
 
+std::uint16_t padAfterPedals (const Mapping& mapping, const std::array<bool, numKeyCodes>& held, bool footswitch, std::uint16_t pad) noexcept
+{
+    return swapForPedals (mapping, [&mapping, &held] (std::size_t i)
+    {
+        const auto key = mapping.pedals[i].key;
+        return key < numKeyCodes && held[key];
+    }, footswitch, pad);
+}
+
 std::uint16_t Performer::swapped (std::uint16_t pad) const noexcept
 {
     return swapForPedals (*active, [this] (std::size_t i) { return i < pedalHeld.size() && pedalHeld[i] > 0; },

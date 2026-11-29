@@ -6,6 +6,8 @@
 #include <memory>
 #include <vector>
 
+#include "core/TrackPlayer.h"
+
 /** MP3 파일에서 음악 데이터가 실제로 시작하는 자리(바이트)를 찾는다.
 
     어떤 태그 편집 프로그램은 ID3 태그와 첫 MP3 프레임 사이에 자기만의 덩어리를 끼워 넣는다. 그 안의 글자
@@ -56,6 +58,10 @@ juce::String readMusic (const juce::File& file, double maxSeconds,
     maxSeconds보다 긴 곡은 앞부분만 읽는다. 곡이 일찍 끝나면 읽은 데까지만 담는다. */
 juce::String decodeStereo (const juce::File& file, std::vector<float>& left, std::vector<float>& right, double& sampleRate,
                            double maxSeconds = 1200.0);
+
+/** 음악 파일을 반주로 틀 수 있게 16비트 스테레오로 통째로 읽는다 (긴 곡을 float로 두면 메모리를 두 배로 쓴다).
+    maxSeconds보다 긴 곡은 앞부분만 읽는다. 실패하면 nullptr을 돌려주고 error에 이유를 적는다. */
+std::unique_ptr<hvd::TrackData> readTrackData (const juce::File& file, double maxSeconds, juce::String& error);
 
 /** 소리 파일을 16비트 스테레오 WAV로 풀어 쓴다 (앞 20분까지). 곡이 일찍 끝나면 그 덩어리까지 써서 끝에 무음이 조금 붙는다. */
 juce::String writeAsWav (const juce::File& source, const juce::File& target);

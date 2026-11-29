@@ -111,7 +111,7 @@ void KitView::setItems (std::vector<Item> newItems)
     hovered = -1;
     labelsDirty = true;
     stageDirty = true;
-    repaint();
+    repaintAll();
 }
 
 void KitView::flash (int pad, float strength, int spot)
@@ -228,7 +228,7 @@ void KitView::refreshLabels()
     if (! showLabels || labelsDirty || labels.size() != items.size())
     {
         labelsDirty = true;
-        repaint();
+        repaintAll();
         return;
     }
 
@@ -325,14 +325,14 @@ void KitView::setEditing (bool shouldEdit)
     editing = shouldEdit;
     dragged = -1;
     setMouseCursor (editing ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
-    repaint();
+    repaintAll();
 }
 
 void KitView::setShowingLabels (bool shouldShow)
 {
     showLabels = shouldShow;
     labelsDirty = true;    // 꺼 둔 동안 이름이 바뀌었을 수 있다
-    repaint();
+    repaintAll();
 }
 
 juce::Point<float> KitView::centreOf (const Item& item) const
@@ -460,6 +460,39 @@ void KitView::repaintArea (juce::Rectangle<float> area)
 
     const auto pixels = area.getSmallestIntegerContainer().getIntersection (getLocalBounds());
     repaint (pixels);
+
+    if (! offscreenAll)
+        offscreenDirty.addWithoutMerging (pixels);
+}
+
+void KitView::repaintAll()
+{
+    repaint();
+    offscreenAll = true;
+    offscreenDirty.clear();
+}
+
+void KitView::renderTo (juce::Image& target)
+{
+    const auto bounds = getLocalBounds();
+
+    if (bounds.isEmpty() || target.getWidth() < bounds.getWidth() || target.getHeight() < bounds.getHeight())
+        return;
+
+    if (! offscreenAll && offscreenDirty.isEmpty())
+        return;
+
+    juce::Graphics g (target);
+
+    if (offscreenAll)
+        g.reduceClipRegion (bounds);
+    else
+        g.reduceClipRegion (offscreenDirty);
+
+    paint (g);
+
+    offscreenAll = false;
+    offscreenDirty.clear();
 }
 
 //==============================================================================
@@ -865,7 +898,7 @@ void KitView::mouseDown (const juce::MouseEvent& event)
         {
             dragged = index;
             dragOffset = centreOf (items[static_cast<std::size_t> (index)]) - event.position;
-            repaint();
+            repaintAll();
         }
     }
     else if (event.mods.isRightButtonDown())
@@ -890,7 +923,7 @@ void KitView::mouseDrag (const juce::MouseEvent& event)
     item.y = juce::jlimit (0.03f, 0.97f, centre.y / static_cast<float> (getHeight()));
     labelsDirty = true;
     stageDirty = true;
-    repaint();
+    repaintAll();
 }
 
 void KitView::mouseUp (const juce::MouseEvent&)
@@ -908,7 +941,7 @@ void KitView::mouseUp (const juce::MouseEvent&)
     }
 
     dragged = -1;
-    repaint();
+    repaintAll();
 }
 
 void KitView::mouseMove (const juce::MouseEvent& event)
@@ -961,5 +994,5 @@ void KitView::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWh
     if (onItemChanged)
         onItemChanged (index);
 
-    repaint();
+    repaintAll();
 }

@@ -576,6 +576,11 @@ void MainComponent::refreshStatus()
     if (audio.isRecording())
         text << ui::separator() << ko ("● 녹음 중");
 
+    if (session.isVideoMarking())
+        text << ui::separator() << ko ("● 녹화 중");
+    else if (session.isMakingVideo())
+        text << ui::separator() << ko ("영상 만드는 중 ") << ui::formatPercent (session.getVideoProgress() * 100.0);
+
     // 글자 입력 칸에 커서가 있으면 연주가 멈춘다. 넓은 칸은 칸 안에 알리고, 좁은 칸(값 상자 등)은 여기에 적는다.
     if (auto* editor = dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent());
         editor != nullptr && editor->getWidth() < ui::typingHintMinWidth)

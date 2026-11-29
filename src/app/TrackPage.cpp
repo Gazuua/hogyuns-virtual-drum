@@ -151,6 +151,8 @@ TrackPage::TrackPage (Session& sessionToUse)
     ui::setupLabel (*this, recordTitle, ko ("녹음"), ui::Text::section);
     ui::setupButton (*this, recordButton, {}, [this] { toggleRecording(); });
     recordButton.setTooltip (ko ("드럼 소리를 WAV로 저장. 메트로놈은 빠진다"));
+    ui::setupButton (*this, videoButton, {}, [this] { toggleVideo(); });
+    videoButton.setTooltip (ko ("지금부터 친 것을 드럼 그림과 함께 영상(MP4)으로 저장. 이미 친 연주는 연습 기록에서 만든다"));
     ui::setupButton (*this, recordFolderButton, ko ("폴더 열기"), [this]
     {
         session.getRecordingsFolder().createDirectory();
@@ -197,6 +199,7 @@ TrackPage::TrackPage (Session& sessionToUse)
     // 버튼 종류: 재생이 주요, 녹음은 켜지면 빨간 바탕, 폴더 열기·초기화는 조용한 버튼
     ui::setButtonKind (playButton, ui::ButtonKind::primary);
     ui::setButtonKind (recordButton, ui::ButtonKind::danger);
+    ui::setButtonKind (videoButton, ui::ButtonKind::danger);
     ui::setButtonKind (takeRecordButton, ui::ButtonKind::danger);
     ui::setButtonKind (recordFolderButton, ui::ButtonKind::quiet);
     ui::setButtonKind (timingResetButton, ui::ButtonKind::quiet);
@@ -328,6 +331,8 @@ void TrackPage::resized()
     recordButton.setBounds (row.removeFromLeft (96));
     row.removeFromLeft (ui::space::medium);
     recordTrackToggle.setBounds (row.removeFromLeft (120));
+    row.removeFromLeft (ui::space::medium);
+    videoButton.setBounds (row.removeFromLeft (96));
     recordFolderButton.setBounds (row.removeFromRight (84));
     record.removeFromTop (ui::space::small);
     recordLabel.setBounds (record.removeFromTop (22));
@@ -398,6 +403,11 @@ void TrackPage::refresh()
     recordButton.setButtonText (recording ? ko ("정지") : ko ("녹음"));
     recordButton.setToggleState (recording, juce::dontSendNotification);    // 녹음 중이면 빨간 바탕
     recordTrackToggle.setEnabled (! recording);
+
+    // 녹화: 누르는 동안 "정지", 영상을 만드는 동안 "취소"
+    const auto marking = session.isVideoMarking();
+    videoButton.setButtonText (marking ? ko ("정지") : session.isMakingVideo() ? ko ("취소") : ko ("녹화"));
+    videoButton.setToggleState (marking, juce::dontSendNotification);
 
     const auto takeRecording = session.isTakeRecording();
     const auto takePlaying = session.isTakePlaying();
@@ -488,6 +498,20 @@ void TrackPage::toggleRecording()
         ui::showMessage (ko ("녹음을 시작하지 못했습니다"), error);
 }
 
+void TrackPage::toggleVideo()
+{
+    if (session.isMakingVideo())
+    {
+        session.cancelVideo();
+        return;
+    }
+
+    const auto error = session.isVideoMarking() ? session.endVideoMark() : session.beginVideoMark();
+
+    if (error.isNotEmpty())
+        ui::showMessage (ko ("녹화하지 못했습니다"), error);
+}
+
 void TrackPage::exportMidi()
 {
     const auto suggested = session.getRecordingsFolder().getChildFile ("take-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S") + ".mid");
@@ -539,7 +563,22 @@ void TrackPage::tick()
     // 녹음: 파일 이름만 적고, 전체 경로는 툴팁으로
     auto& audio = session.getAudio();
 
-    if (audio.isRecording())
+    if (session.isVideoMarking())
+    {
+        recordLabel.setText (ko ("녹화 중  ") + ui::formatTime (session.getVideoMarkSeconds()), juce::dontSendNotification);
+        recordLabel.setTooltip ({});
+    }
+    else if (session.isMakingVideo())
+    {
+        recordLabel.setText (ko ("영상 만드는 중 ") + ui::formatPercent (session.getVideoProgress() * 100.0), juce::dontSendNotification);
+        recordLabel.setTooltip ({});
+    }
+    else if (session.getVideoMessage().isNotEmpty() && ! audio.isRecording())
+    {
+        recordLabel.setText (session.getVideoMessage(), juce::dontSendNotification);
+        recordLabel.setTooltip (session.didVideoFail() ? session.getVideoMessage() : session.getVideoFile().getFullPathName());
+    }
+    else if (audio.isRecording())
     {
         recordLabel.setText (ko ("녹음 중  ") + ui::formatTime (audio.getRecordedSeconds()) + ui::separator() + audio.getRecordingFile().getFileName(),
                              juce::dontSendNotification);

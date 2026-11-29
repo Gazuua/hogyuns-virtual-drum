@@ -30,6 +30,7 @@ public:
     ~TrackPage() override;
 
     void tick() override;
+    void toggleVideo();
     void resized() override;
     void paint (juce::Graphics&) override;
 
@@ -70,7 +71,7 @@ private:
 
     // 녹음
     juce::Label recordTitle, recordLabel;
-    juce::TextButton recordButton, recordFolderButton;
+    juce::TextButton recordButton, videoButton, recordFolderButton;
     juce::ToggleButton recordTrackToggle;
 
     // MIDI

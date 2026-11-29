@@ -1,0 +1,970 @@
+#include "VideoExport.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <map>
+
+#include "Documents.h"
+#include "Format.h"
+#include "KeymapLoader.h"
+#include "KitLayout.h"
+#include "KitLoader.h"
+#include "KitView.h"
+#include "Mp4Writer.h"
+#include "MusicFile.h"
+#include "Text.h"
+#include "Theme.h"
+#include "core/Engine.h"
+#include "core/KeyCode.h"
+#include "core/Mapping.h"
+#include "core/PeakLimiter.h"
+#include "core/Performer.h"
+#include "core/TrackPlayer.h"
+
+namespace
+{
+
+constexpr double audioRate = 48000.0;
+constexpr int audioBlock = 512;
+constexpr int maxQueuedFrames = 6;                  // 그려 놓고 인코딩을 기다리는 프레임 (1080p 한 장이 8MB)
+constexpr double maxTrackSeconds = 20.0 * 60.0;     // 반주를 여는 것과 같은 한도
+constexpr double maxLengthSeconds = 30.0 * 60.0;
+constexpr double drawBudgetMs = 12.0;               // 화면 스레드가 한 번에 그리는 시간. 그 사이사이에 화면이 움직인다
+
+struct Hit
+{
+    double seconds = 0.0;
+    int pad = 0;
+    float velocity = 1.0f;
+};
+
+struct KeyMove
+{
+    double seconds = 0.0;
+    hvd::KeyCode key = hvd::invalidKey;
+    bool down = false;
+};
+
+struct Choke
+{
+    double seconds = 0.0;
+    int pad = 0;
+};
+
+/** 이 시각부터의 반주 상태. */
+struct Transport
+{
+    double seconds = 0.0;
+    int track = -1;         // 곡 번호. 없으면 -1
+    bool playing = false;
+    double song = 0.0;      // 이 시각의 곡 위치
+    float speed = 1.0f;
+
+    double songAt (double at) const noexcept    { return playing ? song + static_cast<double> (speed) * (at - seconds) : song; }
+};
+
+std::int64_t sampleOf (double seconds) noexcept
+{
+    return static_cast<std::int64_t> (std::llround (seconds * audioRate));
+}
+
+} // namespace
+
+//==============================================================================
+struct VideoExport::Prepared
+{
+    std::unique_ptr<hvd::Kit> kit;
+    KitDocument document;
+    std::shared_ptr<const hvd::Mapping> mapping;
+    juce::String kitName;
+
+    std::vector<Hit> hits;
+    std::vector<KeyMove> keys;                             // 구간이 시작할 때 누르고 있던 키는 0초의 누름으로 들어 있다
+    std::vector<Choke> chokes;
+    std::vector<Transport> transport;                      // 첫 항목이 0초의 상태
+    std::vector<std::unique_ptr<hvd::TrackData>> tracks;   // 못 읽은 곡은 nullptr
+    juce::StringArray trackTitles;
+    bool footswitch = false;
+    double length = 0.0;
+
+    std::vector<std::int16_t> audio;                       // 왼쪽, 오른쪽 번갈아
+    double worstSyncMs = 0.0;
+};
+
+struct VideoExport::Drawing
+{
+    KitView view;
+    juce::Image canvas;
+    juce::Rectangle<int> stripArea;
+    std::vector<int> shownAs;
+    std::vector<int> acting;
+    std::array<bool, hvd::numKeyCodes> held {};
+    bool pedalsDirty = true;
+    std::size_t nextHit = 0, nextKey = 0, nextChoke = 0, nextTransport = 0;
+    Transport state;
+    juce::String stripShown;    // 지금 아래 줄에 그려져 있는 내용
+};
+
+//==============================================================================
+VideoExport::VideoExport() : juce::Thread ("video export")
+{
+}
+
+VideoExport::~VideoExport()
+{
+    cancel();
+}
+
+bool VideoExport::start (const Request& newRequest)
+{
+    if (isRunning())
+        return false;
+
+    request = newRequest;
+    request.width = juce::jlimit (320, 3840, request.width) & ~1;
+    request.height = juce::jlimit (240, 2160, request.height) & ~1;
+    request.framesPerSecond = request.framesPerSecond <= 30 ? 30 : 60;
+
+    error.clear();
+    report.clear();
+    threadError.clear();
+    threadReport.clear();
+    drawMilliseconds = 0.0;
+    nextFrame = 0;
+    totalFrames = juce::jmax (1, static_cast<int> (std::ceil ((request.endSeconds - request.startSeconds) * request.framesPerSecond)));
+    allFramesQueued = false;
+    queue.clear();
+
+    cancelled.store (false);
+    progress.store (0.0f);
+    running.store (true);
+    stage.store (preparing);
+
+    startThread();
+    startTimer (5);
+    return true;
+}
+
+void VideoExport::cancel()
+{
+    if (! isRunning())
+        return;
+
+    cancelled.store (true);
+    stopTimer();
+    signalThreadShouldExit();
+    queueSignal.notify_all();
+    stopThread (20000);
+
+    drawing.reset();
+    prepared.reset();
+    queue.clear();
+    spare.clear();
+    stage.store (idle);
+    running.store (false);
+}
+
+void VideoExport::finish()
+{
+    stopTimer();
+    stopThread (20000);
+
+    drawing.reset();
+    prepared.reset();
+    queue.clear();
+    spare.clear();
+
+    error = threadError;
+    report = threadReport;
+    report << "drawing " << juce::String (drawMilliseconds / juce::jmax (1, totalFrames), 2) << " ms per frame\n";
+
+    stage.store (idle);
+    running.store (false);
+
+    if (onFinished != nullptr)
+        onFinished();
+}
+
+//==============================================================================
+void VideoExport::run()
+{
+    const auto began = juce::Time::getMillisecondCounterHiRes();
+    auto made = std::make_unique<Prepared>();
+    auto failure = prepare (*made);
+    const auto preparedAt = juce::Time::getMillisecondCounterHiRes();
+
+    if (failure.isEmpty() && ! threadShouldExit())
+    {
+        threadReport << "kit " << (made->kit != nullptr ? juce::String (made->kit->pads.size()) : juce::String ("0")) << " pads, "
+                     << "hits " << static_cast<int> (made->hits.size()) << ", chokes " << static_cast<int> (made->chokes.size())
+                     << ", keys " << static_cast<int> (made->keys.size()) << ", transport " << static_cast<int> (made->transport.size())
+                     << ", tracks " << static_cast<int> (made->tracks.size()) << "\n"
+                     << "length " << juce::String (made->length, 2) << " s, footswitch " << (made->footswitch ? "yes" : "no")
+                     << ", keymap " << (made->mapping != nullptr ? "read" : "missing") << "\n"
+                     << "prepared in " << juce::String ((preparedAt - began) / 1000.0, 2) << " s"
+                     << ", track sync within " << juce::String (made->worstSyncMs, 2) << " ms\n";
+
+        prepared = std::move (made);
+        stage.store (frames);
+        failure = encode();
+
+        threadReport << "encoded in " << juce::String ((juce::Time::getMillisecondCounterHiRes() - preparedAt) / 1000.0, 2) << " s\n";
+    }
+
+    const auto partial = request.output.getSiblingFile ("~" + request.output.getFileName());
+
+    if (failure.isEmpty() && ! threadShouldExit())
+    {
+        request.output.deleteFile();
+
+        if (! partial.moveFileTo (request.output))
+            failure = ko ("영상 파일을 저장하지 못했습니다: ") + request.output.getFullPathName();
+    }
+    else
+    {
+        partial.deleteFile();
+    }
+
+    threadError = failure;
+    stage.store (done);
+}
+
+juce::String VideoExport::prepare (Prepared& p)
+{
+    p.length = request.endSeconds - request.startSeconds;
+
+    if (! request.logFile.existsAsFile())
+        return ko ("연주 로그 파일이 없습니다");
+
+    if (p.length < 0.5)
+        return ko ("구간이 너무 짧습니다");
+
+    if (p.length > maxLengthSeconds)
+        return ko ("30분을 넘는 구간은 영상으로 만들 수 없습니다");
+
+    //==============================================================================
+    // 1. 로그. 줄 순서가 시각 순서와 조금 다를 수 있어 시각으로 다시 줄 세운다.
+    struct Line
+    {
+        double t = 0.0;
+        juce::var value;
+    };
+
+    std::vector<Line> lines;
+
+    {
+        juce::StringArray raw;
+        raw.addLines (request.logFile.loadFileAsString());
+        lines.reserve (static_cast<std::size_t> (raw.size()));
+
+        for (const auto& text : raw)
+        {
+            if (text.isEmpty())
+                continue;
+
+            // 풋스위치가 있었는지는 파일 어디에서든 페달 키가 보였는지로 안다.
+            p.footswitch = p.footswitch || text.contains ("\"key\":\"Pedal");
+
+            juce::var parsed;
+
+            if (juce::JSON::parse (text, parsed).wasOk() && parsed.isObject())
+                lines.push_back ({ static_cast<double> (parsed["t"]), parsed });
+        }
+    }
+
+    std::stable_sort (lines.begin(), lines.end(), [] (const Line& a, const Line& b) { return a.t < b.t; });
+
+    struct RawHit
+    {
+        double seconds = 0.0;
+        juce::String pad;
+        float velocity = 1.0f;
+    };
+
+    std::vector<RawHit> rawHits, rawChokes;
+    juce::StringArray trackPaths;
+    juce::String kitFolder, keymapName;
+    std::array<bool, hvd::numKeyCodes> held {};
+    Transport current;    // seconds는 로그의 시각
+    auto inside = false;
+    auto sawChokeLines = false;
+
+    const auto trackIndexOf = [&trackPaths] (const juce::String& path)
+    {
+        if (path.isEmpty() || ! juce::File::isAbsolutePath (path))
+            return -1;
+
+        if (const auto index = trackPaths.indexOf (path); index >= 0)
+            return index;
+
+        trackPaths.add (path);
+        return trackPaths.size() - 1;
+    };
+
+    // 구간이 시작하는 순간의 상태를 첫 항목으로 넣는다.
+    const auto enter = [&]
+    {
+        auto first = current;
+        first.song = current.songAt (request.startSeconds);
+        first.seconds = 0.0;
+        p.transport.push_back (first);
+
+        for (std::size_t key = 0; key < held.size(); ++key)
+            if (held[key])
+                p.keys.push_back ({ 0.0, static_cast<hvd::KeyCode> (key), true });
+
+        inside = true;
+    };
+
+    for (const auto& line : lines)
+    {
+        if (line.t > request.endSeconds)
+            break;
+
+        if (! inside && line.t >= request.startSeconds)
+            enter();
+
+        const auto& value = line.value;
+        const auto event = value["e"].toString();
+        const auto at = line.t - request.startSeconds;
+
+        if (event == "hit")
+        {
+            if (inside)
+                rawHits.push_back ({ at, value["pad"].toString(), static_cast<float> (static_cast<double> (value["v"])) });
+        }
+        else if (event == "down" || event == "up")
+        {
+            if (const auto key = hvd::keyFromName (value["key"].toString().toStdString()); key.has_value() && *key < hvd::numKeyCodes)
+            {
+                held[*key] = event == "down";
+
+                if (inside)
+                    p.keys.push_back ({ at, *key, event == "down" });
+            }
+        }
+        else if (event == "choke")
+        {
+            sawChokeLines = true;
+
+            if (inside)
+                rawChokes.push_back ({ at, value["pad"].toString(), 0.0f });
+        }
+        else if (event == "kit")
+        {
+            // 처음 칠 때 적는 상황 줄은 첫 타격보다 조금 늦게 찍힌다. 그래서 구간 안에서 처음 나온 것도 받는다.
+            if (! inside || kitFolder.isEmpty())
+                kitFolder = value["folder"].toString();
+        }
+        else if (event == "keymap")
+        {
+            if (! inside || keymapName.isEmpty())
+                keymapName = value["name"].toString();
+        }
+        else if (event == "track" || event == "play" || event == "pause" || event == "seek" || event == "speed")
+        {
+            if (event == "track")
+            {
+                current.track = trackIndexOf (value["file"].toString());
+                current.playing = false;
+                current.song = 0.0;
+            }
+            else
+            {
+                if (value.hasProperty ("song"))
+                    current.song = static_cast<double> (value["song"]);
+
+                if (value.hasProperty ("speed"))
+                    current.speed = juce::jlimit (0.25f, 4.0f, static_cast<float> (static_cast<double> (value["speed"])));
+
+                if (event == "play")
+                    current.playing = true;
+                else if (event == "pause")
+                    current.playing = false;
+            }
+
+            current.seconds = line.t;
+
+            if (inside)
+            {
+                auto state = current;
+                state.seconds = at;
+                p.transport.push_back (state);
+            }
+        }
+    }
+
+    if (! inside)
+        enter();
+
+    lines.clear();
+    progress.store (0.02f);
+
+    if (threadShouldExit())
+        return {};
+
+    //==============================================================================
+    // 2. 킷과 키 배열. 로그에 적힌 것을 쓰고, 그 파일이 없으면 지금 고른 것을 쓴다.
+    const auto kitsFolder = request.dataRoot.getChildFile ("kits");
+    auto kitFile = kitsFolder.getChildFile (kitFolder).getChildFile ("kit.json");
+
+    if (kitFolder.isEmpty() || ! kitFile.existsAsFile())
+        kitFile = kitsFolder.getChildFile (request.fallbackKit).getChildFile ("kit.json");
+
+    auto loaded = loadKit (kitFile);
+
+    if (loaded.kit == nullptr)
+        return ko ("킷을 읽지 못했습니다: ") + loaded.error;
+
+    p.kit = std::move (loaded.kit);
+    p.document.load (kitFile);
+    p.kitName = fromUtf8 (p.kit->name);
+
+    const auto keymapsFolder = request.dataRoot.getChildFile ("keymaps");
+    auto keymapFile = keymapsFolder.getChildFile (keymapName + ".json");
+
+    if (keymapName.isEmpty() || ! keymapFile.existsAsFile())
+        keymapFile = keymapsFolder.getChildFile (request.fallbackKeymap + ".json");
+
+    if (const auto keymap = loadKeymap (keymapFile); keymap.ok)
+    {
+        std::vector<std::string> warnings;
+        p.mapping = hvd::resolveMapping (keymap.spec, *p.kit, warnings);
+    }
+
+    for (const auto& raw : rawHits)
+        if (const auto pad = p.kit->findPad (raw.pad.toStdString()); pad >= 0)
+            p.hits.push_back ({ raw.seconds, pad, juce::jlimit (0.0f, 1.0f, raw.velocity) });
+
+    for (const auto& raw : rawChokes)
+        if (const auto pad = p.kit->findPad (raw.pad.toStdString()); pad >= 0)
+            p.chokes.push_back ({ raw.seconds, pad });
+
+    // 멈춤을 따로 적지 않던 때의 로그는 멈춤 키를 누른 것으로 안다 (마우스로 잡은 것은 알 수 없다).
+    if (! sawChokeLines && p.mapping != nullptr)
+        for (const auto& key : p.keys)
+            if (key.down)
+                for (const auto& action : p.mapping->onPress[key.key])
+                    if (action.type == hvd::KeyAction::Type::choke)
+                        p.chokes.push_back ({ key.seconds, static_cast<int> (action.pad) });
+
+    std::stable_sort (p.chokes.begin(), p.chokes.end(), [] (const Choke& a, const Choke& b) { return a.seconds < b.seconds; });
+    progress.store (0.05f);
+
+    if (threadShouldExit())
+        return {};
+
+    //==============================================================================
+    // 3. 반주. 못 읽는 곡(옮겼거나 지운 파일)은 빼고 드럼만 낸다.
+    for (int index = 0; index < trackPaths.size(); ++index)
+    {
+        const juce::File file (trackPaths[index]);
+        p.trackTitles.add (file.getFileNameWithoutExtension());
+
+        // 로그에는 앞서 틀었던 곡도 있다. 이 구간에서 튼 곡만 읽는다.
+        const auto used = std::any_of (p.transport.begin(), p.transport.end(), [index] (const Transport& state) { return state.track == index; });
+        juce::String trackError;
+        p.tracks.push_back (used ? readTrackData (file, maxTrackSeconds, trackError) : nullptr);
+
+        if (threadShouldExit())
+            return {};
+    }
+
+    progress.store (0.10f);
+
+    //==============================================================================
+    // 4. 소리. 연주할 때의 길(AudioHost::processChunk)과 같다: 드럼 × 전체 음량 → 리미터 → + 반주 → 부드럽게 누르기.
+    const auto total = static_cast<std::int64_t> (std::ceil (p.length * audioRate));
+    p.audio.assign (static_cast<std::size_t> (total) * 2, 0);
+
+    auto engine = std::make_unique<hvd::Engine>();
+    engine->prepare (audioRate);
+    engine->setSmoothLayerSteps (request.smoothLayers);
+    engine->setFxSettings (p.document.getFx());
+
+    {
+        hvd::EngineCommand command;
+        command.type = hvd::EngineCommand::Type::setKit;
+        command.kit = p.kit.get();
+        engine->postFromControl (command);
+    }
+
+    hvd::PeakLimiter limiter;
+    limiter.prepare (audioRate);
+
+    auto player = std::make_unique<hvd::TrackPlayer>();
+    player->prepare (audioRate);
+    player->setGain (request.trackGain);
+
+    // 반주기는 옮겨 가라고 한 자리와 실제로 소리가 나기 시작하는 자리가 조금 다르다 (속도 바꾸기의 창).
+    // 같은 곡과 속도로 잠깐 돌려 그 차이를 재고, 옮길 때 그만큼 빼 준다.
+    std::map<std::pair<const hvd::TrackData*, float>, double> seekOffsets;
+
+    const auto seekOffsetOf = [&seekOffsets] (const hvd::TrackData* data, float speed)
+    {
+        const auto key = std::make_pair (data, speed);
+
+        if (const auto found = seekOffsets.find (key); found != seekOffsets.end())
+            return found->second;
+
+        auto probe = std::make_unique<hvd::TrackPlayer>();
+        probe->prepare (audioRate);
+        probe->setTrack (data);
+        probe->setSpeed (speed);
+
+        const auto from = juce::jmin (5.0, data->seconds() * 0.5);
+        probe->seekWithLeadIn (from);
+        probe->setPlaying (true);
+
+        std::array<float, audioBlock> left {}, right {};
+        auto rendered = 0;
+        auto offset = 0.0;
+
+        for (int i = 0; i < 16; ++i)
+        {
+            probe->render (left.data(), right.data(), audioBlock);
+
+            if (i >= 8)
+                offset = probe->getRenderStartPosition() - (from + static_cast<double> (speed) * rendered / audioRate);
+
+            rendered += audioBlock;
+        }
+
+        seekOffsets[key] = offset;
+        return offset;
+    };
+
+    auto currentTrack = -2;
+    Transport state;
+    std::int64_t stateSample = 0;
+    auto blocksSinceChange = 0;
+
+    const auto apply = [&] (const Transport& next, std::int64_t at)
+    {
+        state = next;
+        stateSample = at;
+        blocksSinceChange = 0;
+
+        const auto* data = next.track >= 0 && next.track < static_cast<int> (p.tracks.size())
+                               ? p.tracks[static_cast<std::size_t> (next.track)].get() : nullptr;
+
+        if (next.track != currentTrack)
+        {
+            player->setTrack (data);
+            currentTrack = next.track;
+        }
+
+        if (data == nullptr || data->frames() < 4)
+        {
+            player->setPlaying (false);
+            return;
+        }
+
+        player->setSpeed (next.speed);
+        player->seekWithLeadIn (next.song - seekOffsetOf (data, player->getSpeed()));
+        player->setPlaying (next.playing);
+    };
+
+    std::array<float, audioBlock> left {}, right {};
+    std::size_t nextHit = 0, nextChoke = 0, nextTransport = 0;
+
+    for (std::int64_t position = 0; position < total;)
+    {
+        if (threadShouldExit())
+            return {};
+
+        // 이 자리에서 바뀌는 것: 반주의 진행, 멈춤
+        while (nextTransport < p.transport.size() && sampleOf (p.transport[nextTransport].seconds) <= position)
+            apply (p.transport[nextTransport++], position);
+
+        while (nextChoke < p.chokes.size() && sampleOf (p.chokes[nextChoke].seconds) <= position)
+        {
+            hvd::EngineCommand command;
+            command.type = hvd::EngineCommand::Type::chokePad;
+            command.pad = static_cast<std::uint16_t> (p.chokes[nextChoke++].pad);
+            engine->postFromControl (command);
+        }
+
+        // 다음에 바뀌는 자리까지만 낸다. 타격은 엔진이 샘플 자리에 맞춰 넣으므로 조각을 나누지 않아도 된다.
+        auto count = std::min<std::int64_t> (audioBlock, total - position);
+
+        if (nextTransport < p.transport.size())
+            count = std::min (count, std::max<std::int64_t> (1, sampleOf (p.transport[nextTransport].seconds) - position));
+
+        if (nextChoke < p.chokes.size())
+            count = std::min (count, std::max<std::int64_t> (1, sampleOf (p.chokes[nextChoke].seconds) - position));
+
+        while (nextHit < p.hits.size() && sampleOf (p.hits[nextHit].seconds) < position + count)
+        {
+            const auto& hit = p.hits[nextHit++];
+
+            hvd::EngineCommand command;
+            command.type = hvd::EngineCommand::Type::hitAt;
+            command.pad = static_cast<std::uint16_t> (hit.pad);
+            command.velocity = hit.velocity;
+            command.time = static_cast<std::uint64_t> (std::max (position, sampleOf (hit.seconds)));
+            command.origin.source = hvd::HitSource::replay;
+            engine->postFromControl (command);
+        }
+
+        const auto frames = static_cast<int> (count);
+        std::fill_n (left.data(), frames, 0.0f);
+        std::fill_n (right.data(), frames, 0.0f);
+
+        float* const drums[] = { left.data(), right.data() };
+        engine->render (drums, 2, frames);
+
+        for (int i = 0; i < frames; ++i)
+        {
+            left[static_cast<std::size_t> (i)] *= request.masterGain;
+            right[static_cast<std::size_t> (i)] *= request.masterGain;
+        }
+
+        limiter.process (left.data(), right.data(), frames);
+        player->render (left.data(), right.data(), frames);
+
+        // 반주가 로그의 자리에 놓였는지 (도구의 보고서에 적는다). 옮긴 직후와 곡 끝은 빼고 본다.
+        if (state.playing && player->wasRenderActive() && ++blocksSinceChange > 12)
+        {
+            const auto expected = state.songAt (state.seconds + static_cast<double> (position - stateSample) / audioRate);
+            const auto actual = player->getRenderStartPosition();
+
+            if (actual > 0.5 && actual < player->getLength() - 1.0)
+                p.worstSyncMs = std::max (p.worstSyncMs, std::abs (actual - expected) * 1000.0);
+        }
+
+        auto* target = p.audio.data() + static_cast<std::size_t> (position) * 2;
+
+        for (int i = 0; i < frames; ++i)
+        {
+            const auto l = juce::jlimit (-1.0f, 1.0f, hvd::softClip (left[static_cast<std::size_t> (i)]));
+            const auto r = juce::jlimit (-1.0f, 1.0f, hvd::softClip (right[static_cast<std::size_t> (i)]));
+            target[i * 2] = static_cast<std::int16_t> (std::lround (l * 32767.0f));
+            target[i * 2 + 1] = static_cast<std::int16_t> (std::lround (r * 32767.0f));
+        }
+
+        position += count;
+        progress.store (0.10f + 0.20f * static_cast<float> (position) / static_cast<float> (total));
+    }
+
+    // 끝은 뚝 끊기지 않게 0.25초에 걸쳐 줄인다.
+    const auto fade = std::min<std::int64_t> (total, static_cast<std::int64_t> (0.25 * audioRate));
+
+    for (std::int64_t i = 0; i < fade; ++i)
+    {
+        const auto gain = static_cast<float> (fade - i) / static_cast<float> (fade);
+        auto* frame = p.audio.data() + static_cast<std::size_t> (total - fade + i) * 2;
+        frame[0] = static_cast<std::int16_t> (std::lround (static_cast<float> (frame[0]) * gain));
+        frame[1] = static_cast<std::int16_t> (std::lround (static_cast<float> (frame[1]) * gain));
+    }
+
+    // 엔진과 반주기는 킷과 곡을 가리키고 있으므로 그것들보다 먼저 없앤다.
+    player.reset();
+    engine.reset();
+    return {};
+}
+
+juce::String VideoExport::encode()
+{
+    const auto& p = *prepared;
+    const auto partial = request.output.getSiblingFile ("~" + request.output.getFileName());
+    partial.getParentDirectory().createDirectory();
+    partial.deleteFile();
+
+    Mp4Writer::Settings settings;
+    settings.width = request.width;
+    settings.height = request.height;
+    settings.framesPerSecond = request.framesPerSecond;
+    // 1080p 60프레임에 8Mbps (1분에 60MB쯤). 그림이 거의 멈춰 있어 이 정도면 글자와 테두리가 깨끗하다.
+    settings.videoBitsPerSecond = juce::roundToInt (8.0e6 * (request.width * request.height) / (1920.0 * 1080.0)
+                                                    * (request.framesPerSecond >= 60 ? 1.0 : 0.7));
+    settings.audioSampleRate = static_cast<int> (audioRate);
+
+    Mp4Writer writer;
+
+    if (const auto failure = writer.open (partial.getFullPathName().toWideCharPointer(), settings); ! failure.empty())
+        return ko ("영상 파일을 만들지 못했습니다: ") + juce::String (failure);
+
+    threadReport << "encoder " << (writer.isUsingHardware() ? "hardware allowed" : "software") << ", "
+                 << request.width << "x" << request.height << " at " << request.framesPerSecond << " fps\n";
+
+    const auto totalAudio = static_cast<std::int64_t> (p.audio.size() / 2);
+    std::int64_t audioWritten = 0;
+    auto written = 0;
+    std::string failure;
+
+    while (failure.empty())
+    {
+        std::vector<std::uint8_t> frame;
+
+        {
+            std::unique_lock lock (queueLock);
+            queueSignal.wait_for (lock, std::chrono::milliseconds (50), [this] { return ! queue.empty() || allFramesQueued || threadShouldExit(); });
+
+            if (threadShouldExit())
+                break;
+
+            if (queue.empty())
+            {
+                if (allFramesQueued)
+                    break;
+
+                continue;
+            }
+
+            frame = std::move (queue.front());
+            queue.pop_front();
+        }
+
+        failure = writer.writeFrame (frame.data(), request.width * 4);
+        ++written;
+
+        // 이 프레임 동안의 소리
+        if (failure.empty())
+        {
+            const auto until = std::min (totalAudio, static_cast<std::int64_t> (written) * static_cast<std::int64_t> (audioRate) / request.framesPerSecond);
+
+            if (until > audioWritten)
+            {
+                failure = writer.writeAudio (p.audio.data() + static_cast<std::size_t> (audioWritten) * 2, static_cast<int> (until - audioWritten));
+                audioWritten = until;
+            }
+        }
+
+        {
+            const std::scoped_lock lock (queueLock);
+            spare.push_back (std::move (frame));
+        }
+
+        progress.store (0.30f + 0.70f * static_cast<float> (written) / static_cast<float> (juce::jmax (1, totalFrames)));
+    }
+
+    if (failure.empty() && ! threadShouldExit() && audioWritten < totalAudio)
+        failure = writer.writeAudio (p.audio.data() + static_cast<std::size_t> (audioWritten) * 2, static_cast<int> (totalAudio - audioWritten));
+
+    const auto closing = writer.close();
+
+    if (failure.empty())
+        failure = closing;
+
+    threadReport << "frames " << written << " of " << totalFrames << "\n";
+    return failure.empty() ? juce::String() : ko ("영상을 쓰다가 실패했습니다: ") + juce::String (failure);
+}
+
+//==============================================================================
+void VideoExport::timerCallback()
+{
+    const auto now = stage.load();
+
+    if (now == done)
+    {
+        finish();
+        return;
+    }
+
+    if (now != frames || nextFrame >= totalFrames)
+        return;
+
+    if (drawing == nullptr)
+        beginDrawing();
+
+    const auto began = juce::Time::getMillisecondCounterHiRes();
+
+    while (nextFrame < totalFrames)
+    {
+        {
+            const std::scoped_lock lock (queueLock);
+
+            if (static_cast<int> (queue.size()) >= maxQueuedFrames)
+                break;
+        }
+
+        drawFrame (nextFrame++);
+
+        if (juce::Time::getMillisecondCounterHiRes() - began > drawBudgetMs)
+            break;
+    }
+
+    drawMilliseconds += juce::Time::getMillisecondCounterHiRes() - began;
+
+    if (nextFrame >= totalFrames)
+    {
+        {
+            const std::scoped_lock lock (queueLock);
+            allFramesQueued = true;
+        }
+
+        queueSignal.notify_all();
+    }
+}
+
+void VideoExport::beginDrawing()
+{
+    const auto& p = *prepared;
+    drawing = std::make_unique<Drawing>();
+    auto& d = *drawing;
+
+    // 위는 드럼 그림, 아래 한 줄은 곡 이름과 진행.
+    const auto stripHeight = juce::roundToInt (static_cast<float> (request.height) * 0.085f) & ~1;
+    d.stripArea = { 0, request.height - stripHeight, request.width, stripHeight };
+
+    d.view.setShowingLabels (request.showLabels);
+    d.view.setSize (request.width, request.height - stripHeight);
+
+    auto built = kitlayout::buildItems (*p.kit, p.mapping.get(), p.document);
+    d.shownAs = std::move (built.shownAs);
+    d.view.setItems (std::move (built.items));
+
+    d.canvas = juce::Image (juce::Image::ARGB, request.width, request.height, true);
+
+    {
+        juce::Graphics g (d.canvas);
+        g.fillAll (ui::theme().background);
+    }
+
+    d.state = p.transport.front();
+    d.nextTransport = 1;
+}
+
+void VideoExport::drawFrame (int frame)
+{
+    const auto& p = *prepared;
+    auto& d = *drawing;
+    const auto& t = ui::theme();
+
+    // 프레임이 보이는 시간의 가운데까지 일어난 일을 그린다.
+    const auto seconds = (static_cast<double> (frame) + 0.5) / request.framesPerSecond;
+
+    // 1. 페달: 누르고 있는 키에 따라 하이햇의 모양과 이름이 바뀐다. 타격을 밝히기 전에 정해 둔다 (연주 화면과 같은 순서).
+    while (d.nextKey < p.keys.size() && p.keys[d.nextKey].seconds <= seconds)
+    {
+        const auto& move = p.keys[d.nextKey++];
+        d.held[move.key] = move.down;
+        d.pedalsDirty = true;
+    }
+
+    if (d.pedalsDirty)
+    {
+        d.acting.clear();
+
+        for (const auto& item : d.view.getItems())
+            d.acting.push_back (item.fixed || p.mapping == nullptr || item.pad < 0
+                                    ? item.pad
+                                    : static_cast<int> (hvd::padAfterPedals (*p.mapping, d.held, p.footswitch, static_cast<std::uint16_t> (item.pad))));
+
+        d.view.setActingPads (d.acting);
+        d.pedalsDirty = false;
+    }
+
+    // 2. 친 자리를 밝히고, 잡은 심벌은 멈춘다.
+    while (d.nextHit < p.hits.size() && p.hits[d.nextHit].seconds <= seconds)
+    {
+        const auto& hit = p.hits[d.nextHit++];
+        const auto shown = static_cast<std::size_t> (hit.pad) < d.shownAs.size() ? d.shownAs[static_cast<std::size_t> (hit.pad)] : hit.pad;
+        d.view.flash (shown, 0.35f + 0.65f * hit.velocity);
+    }
+
+    while (d.nextChoke < p.chokes.size() && p.chokes[d.nextChoke].seconds <= seconds)
+        d.view.damp (p.chokes[d.nextChoke++].pad);
+
+    // 3. 번쩍임과 흔들림은 1/60초씩 나아간다.
+    for (int step = 0; step < 60 / request.framesPerSecond; ++step)
+        d.view.fade();
+
+    d.view.renderTo (d.canvas);
+
+    // 4. 아래 줄: 곡 이름, 진행 막대, 시간. 달라졌을 때만 다시 그린다.
+    while (d.nextTransport < p.transport.size() && p.transport[d.nextTransport].seconds <= seconds)
+        d.state = p.transport[d.nextTransport++];
+
+    const auto* track = d.state.track >= 0 && d.state.track < static_cast<int> (p.tracks.size())
+                            ? p.tracks[static_cast<std::size_t> (d.state.track)].get() : nullptr;
+
+    juce::String title, time;
+    auto fraction = 0.0;
+
+    if (track != nullptr)
+    {
+        const auto length = track->seconds();
+        const auto song = juce::jlimit (0.0, length, d.state.songAt (seconds));
+        title = p.trackTitles[d.state.track];
+        time = ui::formatMinutes (song) + " / " + ui::formatMinutes (length);
+        fraction = length > 0.0 ? song / length : 0.0;
+    }
+    else
+    {
+        title = p.kitName;
+        time = ui::formatMinutes (seconds) + " / " + ui::formatMinutes (p.length);
+        fraction = seconds / p.length;
+    }
+
+    const auto height = static_cast<float> (d.stripArea.getHeight());
+    const auto margin = juce::roundToInt (height * 0.5f);
+    const juce::Font titleFont (juce::FontOptions (height * 0.30f));
+    const juce::Font timeFont (juce::FontOptions (height * 0.26f));
+    const auto titleWidth = juce::jmin (juce::roundToInt (static_cast<float> (request.width) * 0.38f),
+                                        juce::GlyphArrangement::getStringWidthInt (titleFont, title) + 2);
+    const auto timeWidth = juce::GlyphArrangement::getStringWidthInt (timeFont, "00:00 / 00:00") + 2;
+
+    auto row = d.stripArea.reduced (margin, 0);
+    const auto titleArea = row.removeFromLeft (titleWidth);
+    const auto timeArea = row.removeFromRight (timeWidth);
+    const auto barHeight = juce::jmax (4, juce::roundToInt (height * 0.07f));
+    const auto barArea = row.reduced (margin, 0).withSizeKeepingCentre (juce::jmax (8, row.getWidth() - margin * 2), barHeight);
+    const auto filled = juce::roundToInt (static_cast<double> (barArea.getWidth()) * juce::jlimit (0.0, 1.0, fraction));
+
+    if (const auto shown = title + "|" + time + "|" + juce::String (filled); shown != d.stripShown)
+    {
+        d.stripShown = shown;
+
+        juce::Graphics g (d.canvas);
+        g.reduceClipRegion (d.stripArea);
+        g.fillAll (t.background);
+
+        g.setColour (t.text);
+        g.setFont (titleFont);
+        g.drawText (title, titleArea, juce::Justification::centredLeft, true);
+
+        g.setColour (t.textMuted);
+        g.setFont (timeFont);
+        g.drawText (time, timeArea, juce::Justification::centredRight, false);
+
+        const auto radius = static_cast<float> (barHeight) * 0.5f;
+        g.setColour (t.track);
+        g.fillRoundedRectangle (barArea.toFloat(), radius);
+        g.setColour (t.info);
+        g.fillRoundedRectangle (barArea.withWidth (juce::jmax (barHeight, filled)).toFloat(), radius);
+    }
+
+    // 5. 화소를 복사해 인코딩 스레드로 넘긴다.
+    std::vector<std::uint8_t> pixels;
+
+    {
+        const std::scoped_lock lock (queueLock);
+
+        if (! spare.empty())
+        {
+            pixels = std::move (spare.back());
+            spare.pop_back();
+        }
+    }
+
+    const auto rowBytes = static_cast<std::size_t> (request.width) * 4;
+    pixels.resize (rowBytes * static_cast<std::size_t> (request.height));
+
+    {
+        const juce::Image::BitmapData bits (d.canvas, juce::Image::BitmapData::readOnly);
+
+        for (int y = 0; y < request.height; ++y)
+            std::memcpy (pixels.data() + static_cast<std::size_t> (y) * rowBytes, bits.getLinePointer (y), rowBytes);
+    }
+
+    {
+        const std::scoped_lock lock (queueLock);
+        queue.push_back (std::move (pixels));
+    }
+
+    queueSignal.notify_one();
+}
