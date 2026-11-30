@@ -111,6 +111,7 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
 
             ++take.numPlayed;
             take.logEndSeconds = seconds;
+            take.moments.push_back ({ seconds, song, speed });
             take.numByKey += source == "key" ? 1 : 0;
             take.numByMouse += source == "mouse" ? 1 : 0;
             take.numByMidi += source == "midi" ? 1 : 0;
@@ -198,4 +199,29 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
 
     std::erase_if (takes, [minimumHits] (const PracticeTake& take) { return take.numPlayed < minimumHits; });
     return takes;
+}
+
+bool logRangeOf (const PracticeTake& take, double songStart, double songEnd, double& logStart, double& logEnd)
+{
+    const PracticeTake::Moment* first = nullptr;
+    const PracticeTake::Moment* last = nullptr;
+
+    for (const auto& moment : take.moments)
+    {
+        if (moment.songSeconds < songStart || moment.songSeconds > songEnd)
+            continue;
+
+        if (first == nullptr)
+            first = &moment;
+
+        last = &moment;
+    }
+
+    if (first == nullptr)
+        return false;
+
+    // 구간의 끝은 그 안의 첫 타격과 마지막 타격에서 곡의 속도로 거슬러 잡는다.
+    logStart = first->logSeconds - (first->songSeconds - songStart) / juce::jmax (0.25f, first->speed);
+    logEnd = last->logSeconds + (songEnd - last->songSeconds) / juce::jmax (0.25f, last->speed);
+    return logEnd > logStart;
 }

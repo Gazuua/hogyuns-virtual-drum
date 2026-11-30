@@ -55,6 +55,13 @@ public:
         달라진 곳만 다시 그린다. 이 부품의 크기만큼 target의 왼쪽 위에 그린다. */
     void renderTo (juce::Image& target);
 
+    /** 악기를 놓는 자리. 보통은 이 부품 전체이고(빈 값), 세로 영상처럼 그림이 길쭉할 때는 그 안의 가로로 긴 자리를 준다.
+        바닥은 부품 전체에 깔리고, 자리의 x·y(0 ~ 1)와 크기는 이 네모를 기준으로 잡힌다. 네모가 부품 밖으로 나가도 된다. */
+    void setLayoutArea (juce::Rectangle<float> area);
+
+    /** 모든 악기가 그려지는 곳을 감싼 네모 (지금의 자리 기준). */
+    juce::Rectangle<float> getContentBounds() const;
+
     void setEditing (bool shouldEdit);
     bool isEditing() const noexcept                       { return editing; }
 
@@ -141,6 +148,7 @@ private:
     void refreshLabels();
     void setHovered (int index);
 
+    juce::Rectangle<float> layout() const;
     juce::Point<float> centreOf (const Item& item) const;
     float radiusOf (const Item& item) const;
 
@@ -188,6 +196,8 @@ private:
     juce::Image labelImage;        // 이름과 키 캡. 이름이 바뀔 때도
     bool stageDirty = true, labelImageDirty = true;
     juce::Path corners;            // 둥근 모서리 바깥. 창 바탕색으로 덮는다
+
+    juce::Rectangle<float> layoutArea;    // 비어 있으면 부품 전체
 
     // renderTo()가 다시 그릴 곳. 화면에 그릴 때는 JUCE가 따로 챙기므로 쓰지 않는다.
     juce::RectangleList<int> offscreenDirty;

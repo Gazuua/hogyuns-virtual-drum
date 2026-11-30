@@ -335,14 +335,39 @@ void KitView::setShowingLabels (bool shouldShow)
     repaintAll();
 }
 
+juce::Rectangle<float> KitView::layout() const
+{
+    return layoutArea.isEmpty() ? getLocalBounds().toFloat() : layoutArea;
+}
+
+void KitView::setLayoutArea (juce::Rectangle<float> area)
+{
+    layoutArea = area;
+    floorImage = {};
+    labelsDirty = true;
+    stageDirty = true;
+    repaintAll();
+}
+
+juce::Rectangle<float> KitView::getContentBounds() const
+{
+    juce::Rectangle<float> all;
+
+    for (int i = 0; i < static_cast<int> (items.size()); ++i)
+        all = all.isEmpty() ? bodyBoundsOf (i) : all.getUnion (bodyBoundsOf (i));
+
+    return all;
+}
+
 juce::Point<float> KitView::centreOf (const Item& item) const
 {
-    return { item.x * static_cast<float> (getWidth()), item.y * static_cast<float> (getHeight()) };
+    const auto area = layout();
+    return { area.getX() + item.x * area.getWidth(), area.getY() + item.y * area.getHeight() };
 }
 
 float KitView::radiusOf (const Item& item) const
 {
-    return juce::jmax (12.0f, item.size * static_cast<float> (getHeight()) * 0.5f);
+    return juce::jmax (12.0f, item.size * layout().getHeight() * 0.5f);
 }
 
 juce::Rectangle<float> KitView::hitEllipseOf (const Item& item) const
@@ -417,10 +442,11 @@ KitView::Stick KitView::stickOf (int index, float progress) const
 {
     // 북은 가운데 조금 아래를, 심벌은 드러머 쪽 가장자리를 친다. 친 뒤에는 손 쪽으로 튀어 오른다.
     const auto& item = items[static_cast<std::size_t> (index)];
-    const auto width = static_cast<float> (getWidth()), height = static_cast<float> (getHeight());
+    const auto area = layout();
+    const auto width = area.getWidth(), height = area.getHeight();
     const auto centre = centreOf (item);
     const auto radius = radiusOf (item);
-    const auto hand = Point (width * (item.x < 0.5f ? 0.40f : 0.60f), height * 1.25f);
+    const auto hand = Point (area.getX() + width * (item.x < 0.5f ? 0.40f : 0.60f), area.getY() + height * 1.25f);
 
     auto toHand = hand - centre;
     toHand = toHand / juce::jmax (1.0f, toHand.getDistanceFromOrigin());
@@ -772,7 +798,7 @@ void KitView::renderStage()
         floorImage = juce::Image (juce::Image::RGB, width, height, false);
         juce::Graphics g (floorImage);
         g.addTransform (toPixels);
-        kitart::drawFloor (g, getLocalBounds().toFloat());
+        kitart::drawFloor (g, getLocalBounds().toFloat(), layout());
     }
 
     if (stageImage.getWidth() != width || stageImage.getHeight() != height)
@@ -919,8 +945,9 @@ void KitView::mouseDrag (const juce::MouseEvent& event)
 
     auto& item = items[static_cast<std::size_t> (dragged)];
     const auto centre = event.position + dragOffset;
-    item.x = juce::jlimit (0.02f, 0.98f, centre.x / static_cast<float> (getWidth()));
-    item.y = juce::jlimit (0.03f, 0.97f, centre.y / static_cast<float> (getHeight()));
+    const auto area = layout();
+    item.x = juce::jlimit (0.02f, 0.98f, (centre.x - area.getX()) / area.getWidth());
+    item.y = juce::jlimit (0.03f, 0.97f, (centre.y - area.getY()) / area.getHeight());
     labelsDirty = true;
     stageDirty = true;
     repaintAll();

@@ -36,12 +36,15 @@ public:
         float trackGain = 0.7f;             // 반주 음량
         bool smoothLayers = true;
         bool showLabels = true;             // 그림에 이름과 키를 적을지
-        int width = 1920, height = 1080;    // 짝수
+        int width = 1920, height = 1080;    // 짝수. 세로가 더 길면 세로 영상의 배치로 그린다 (1080 x 1920)
         int framesPerSecond = 60;           // 60 또는 30
     };
 
     /** 연주 하나를 영상으로 만들 때 첫 타격 앞과 마지막 타격 뒤에 두는 시간(초). 뒤는 심벌이 사라질 만큼. */
     static constexpr double leadSeconds = 1.5, tailSeconds = 3.0;
+
+    /** 곡의 한 구간만 만들 때 구간 끝 뒤에 두는 시간(초). 마지막 타격이 조금 울리고 줄어든다. */
+    static constexpr double sectionTailSeconds = 1.0;
 
     VideoExport();
     ~VideoExport() override;

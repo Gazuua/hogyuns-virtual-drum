@@ -11,6 +11,7 @@ namespace
 constexpr int listWidth = 280;
 constexpr int listRowHeight = 44;
 constexpr int videoButtonWidth = 104;    // 제목 줄의 [영상 만들기]
+constexpr int portraitToggleWidth = 64;   // 그 왼쪽의 [세로]
 constexpr float axisMs = 80.0f;     // 악기별 줄의 가로 범위: ±80ms
 constexpr float chartMs = 70.0f;    // 흐름의 세로 범위: ±70ms
 constexpr int minSectionHits = 3;   // 타격이 이보다 적은 구간은 그리지 않는다
@@ -154,6 +155,16 @@ void FlowChart::setData (std::vector<Point> newPoints, std::vector<hvd::Practice
     points = std::move (newPoints);
     sections = std::move (newSections);
     hovered = -1;
+    pressed = -1;
+    dragging = false;
+
+    if (selectFrom >= 0)
+    {
+        selectFrom = selectTo = -1;
+
+        if (onSelectionChanged != nullptr)
+            onSelectionChanged();
+    }
 
     firstSeconds = 0.0;
     lastSeconds = 1.0;
@@ -240,6 +251,17 @@ void FlowChart::paint (juce::Graphics& g)
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xOf (section.startSeconds), plot.getY(), xOf (section.endSeconds), plot.getBottom()));
     }
 
+    // 끌어서 고른 구간 (영상으로 만들 곳)
+    if (double from = 0.0, to = 0.0; getSelection (from, to))
+    {
+        const auto area = juce::Rectangle<float>::leftTopRightBottom (xOf (from), plot.getY(), xOf (to), plot.getBottom());
+        g.setColour (ui::theme().accent.withAlpha (0.16f));
+        g.fillRect (area);
+        g.setColour (ui::theme().accent.withAlpha (0.8f));
+        g.fillRect (area.withWidth (1.5f));
+        g.fillRect (area.withLeft (area.getRight() - 1.5f));
+    }
+
     // 타격 하나하나
     g.setColour (ui::theme().text.withAlpha (0.22f));
 
@@ -286,12 +308,120 @@ void FlowChart::mouseMove (const juce::MouseEvent& event)
     }
 }
 
+int FlowChart::sectionAt (float x, bool nearest) const
+{
+    auto best = -1;
+    auto bestDistance = 0.0f;
+
+    for (std::size_t i = 0; i < sections.size(); ++i)
+    {
+        const auto left = xOf (sections[i].startSeconds), right = xOf (sections[i].endSeconds);
+
+        if (x >= left && x < right)
+            return static_cast<int> (i);
+
+        const auto distance = x < left ? left - x : x - right;
+
+        if (nearest && (best < 0 || distance < bestDistance))
+        {
+            best = static_cast<int> (i);
+            bestDistance = distance;
+        }
+    }
+
+    return best;
+}
+
+bool FlowChart::getSelection (double& startSeconds, double& endSeconds) const
+{
+    if (! juce::isPositiveAndBelow (selectFrom, static_cast<int> (sections.size())) || ! juce::isPositiveAndBelow (selectTo, static_cast<int> (sections.size())))
+        return false;
+
+    startSeconds = sections[static_cast<std::size_t> (selectFrom)].startSeconds;
+    endSeconds = sections[static_cast<std::size_t> (selectTo)].endSeconds;
+    return endSeconds > startSeconds;
+}
+
+void FlowChart::clearSelection()
+{
+    if (selectFrom < 0)
+        return;
+
+    selectFrom = selectTo = -1;
+    repaint();
+
+    if (onSelectionChanged != nullptr)
+        onSelectionChanged();
+}
+
+void FlowChart::setSelection (int fromSection, int toSection)
+{
+    const auto count = static_cast<int> (sections.size());
+
+    if (! juce::isPositiveAndBelow (fromSection, count) || ! juce::isPositiveAndBelow (toSection, count))
+    {
+        clearSelection();
+        return;
+    }
+
+    selectFrom = juce::jmin (fromSection, toSection);
+    selectTo = juce::jmax (fromSection, toSection);
+    repaint();
+
+    if (onSelectionChanged != nullptr)
+        onSelectionChanged();
+}
+
 void FlowChart::mouseDown (const juce::MouseEvent& event)
 {
     mouseMove (event);
+    dragging = false;
+    pressed = -1;
 
-    if (hovered >= 0 && onSectionClicked != nullptr)
-        onSectionClicked (sections[static_cast<std::size_t> (hovered)]);
+    // 오른쪽 단추: 고른 구간을 푼다.
+    if (event.mods.isPopupMenu())
+    {
+        clearSelection();
+        return;
+    }
+
+    if (plotArea().contains (event.position))
+        pressed = sectionAt (event.position.x, false);
+}
+
+void FlowChart::mouseDrag (const juce::MouseEvent& event)
+{
+    if (pressed < 0)
+        return;
+
+    // 조금이라도 끌면 구간을 고르는 것이다. 누른 칸부터 지금 칸까지.
+    const auto now = sectionAt (event.position.x, true);
+
+    if (! dragging && now == pressed && event.getDistanceFromDragStart() < 6)
+        return;
+
+    dragging = true;
+    const auto from = juce::jmin (pressed, now), to = juce::jmax (pressed, now);
+
+    if (from != selectFrom || to != selectTo)
+    {
+        selectFrom = from;
+        selectTo = to;
+        repaint();
+
+        if (onSelectionChanged != nullptr)
+            onSelectionChanged();
+    }
+}
+
+void FlowChart::mouseUp (const juce::MouseEvent& event)
+{
+    // 끌지 않고 눌렀다 뗐으면 그 구간을 누른 것이다.
+    if (! dragging && pressed >= 0 && sectionAt (event.position.x, false) == pressed && onSectionClicked != nullptr)
+        onSectionClicked (sections[static_cast<std::size_t> (pressed)]);
+
+    pressed = -1;
+    dragging = false;
 }
 
 void FlowChart::mouseExit (const juce::MouseEvent&)
@@ -332,12 +462,20 @@ PracticePage::PracticePage (Session& sessionToUse)
     addAndMakeVisible (flowChart);
     flowChart.onHover = [this] (const hvd::PracticeSection* section) { showHover (section); };
     flowChart.onSectionClicked = [this] (const hvd::PracticeSection& section) { practiceSection (section); };
+    flowChart.onSelectionChanged = [this]
+    {
+        updateVideo();
+        showHover (nullptr);
+    };
 
     ui::setupLabel (*this, hoverLabel, {}, ui::Text::caption);
     showHover (nullptr);
 
     ui::setupButton (*this, videoButton, ko ("영상 만들기"), [this] { toggleVideo(); });
-    videoButton.setTooltip (ko ("이 연주를 드럼 그림과 소리로 다시 만들어 녹음 폴더에 MP4로 저장"));
+    videoButton.setTooltip (ko ("이 연주를 드럼 그림과 소리로 다시 만들어 녹음 폴더에 MP4로 저장. 흐름 그래프를 끌어 구간을 고르면 그 구간만"));
+    ui::setupToggle (*this, portraitToggle, ko ("세로"), [this] { session.setSetting ("videoPortrait", portraitToggle.getToggleState()); },
+                     static_cast<bool> (session.getSetting ("videoPortrait", false)));
+    portraitToggle.setTooltip (ko ("세로로 긴 영상(1080 x 1920)으로 만든다"));
     ui::setupLabel (*this, videoLabel, {}, ui::Text::caption);
     videoLabel.setJustificationType (juce::Justification::centredRight);
     updateVideo();
@@ -390,6 +528,9 @@ void PracticePage::resized()
     titleRow.removeFromRight (150 + ui::space::small);
     videoButton.setBounds (titleRow.removeFromRight (videoButtonWidth));
     videoButton.setVisible (hasTake);
+    titleRow.removeFromRight (ui::space::small);
+    portraitToggle.setBounds (titleRow.removeFromRight (portraitToggleWidth));
+    portraitToggle.setVisible (hasTake);
     videoLabel.setBounds (layout.subtitle.withTrimmedLeft (layout.subtitle.getWidth() / 2));
     videoLabel.setVisible (hasTake);
 
@@ -423,7 +564,7 @@ void PracticePage::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (ui::type::caption));
     auto title = layout.title;
     g.drawText (whenLine, title.removeFromRight (150), juce::Justification::centredRight);
-    title.removeFromRight (videoButtonWidth + ui::space::small * 2);
+    title.removeFromRight (videoButtonWidth + portraitToggleWidth + ui::space::small * 3);
 
     g.setColour (ui::theme().text);
     g.setFont (juce::FontOptions (ui::type::section, juce::Font::bold));
@@ -751,10 +892,16 @@ void PracticePage::showTake (int index)
 
 void PracticePage::showHover (const hvd::PracticeSection* section)
 {
-    // 그래프 위에 마우스를 올린 동안에만 그 구간의 수치를 적는다.
+    // 그래프 위에 마우스를 올린 동안에만 그 구간의 수치를 적는다. 아니면 끌어서 고른 구간을 적는다.
     if (section == nullptr)
     {
-        hoverLabel.setText ({}, juce::dontSendNotification);
+        juce::String text;
+
+        if (double from = 0.0, to = 0.0; flowChart.getSelection (from, to))
+            text << ui::formatMinutes (from) << " ~ " << ui::formatMinutes (to) << ko (" 고름") << ui::separator()
+                 << ko ("[구간 영상]으로 저장") << ui::separator() << ko ("오른쪽 단추로 풀기");
+
+        hoverLabel.setText (text, juce::dontSendNotification);
         return;
     }
 
@@ -767,7 +914,7 @@ void PracticePage::showHover (const hvd::PracticeSection* section)
         text << dot << ko ("치우침 ") << ui::formatLean (stats.medianMs) << dot << ko ("흩어짐 ") << ui::plusMinus() << ui::formatMs (stats.spreadMs())
              << dot << ko ("박에 맞음 ") << ui::formatPercent (stats.withinPercent);
 
-    text << dot << ko ("누르면 이 구간 연습");
+    text << dot << ko ("누르면 이 구간 연습") << dot << ko ("끌면 영상으로 만들 구간");
     hoverLabel.setText (text, juce::dontSendNotification);
 }
 
@@ -776,12 +923,34 @@ void PracticePage::tick()
     updateVideo();
 }
 
+bool PracticePage::selectSections (int fromSection, int toSection, double& logStart, double& logEnd)
+{
+    flowChart.setSelection (fromSection, toSection);
+    double from = 0.0, to = 0.0;
+
+    return juce::isPositiveAndBelow (shown, static_cast<int> (rows.size())) && flowChart.getSelection (from, to)
+        && logRangeOf (rows[static_cast<std::size_t> (shown)].take, from, to, logStart, logEnd);
+}
+
+bool PracticePage::escapePressed()
+{
+    // Esc: 끌어서 고른 구간을 푼다.
+    double from = 0.0, to = 0.0;
+
+    if (! flowChart.getSelection (from, to))
+        return false;
+
+    flowChart.clearSelection();
+    return true;
+}
+
 void PracticePage::updateVideo()
 {
     const auto making = session.isMakingVideo();
     const auto text = making ? ko ("영상 만드는 중 ") + ui::formatPercent (session.getVideoProgress() * 100.0) : session.getVideoMessage();
 
-    videoButton.setButtonText (making ? ko ("취소") : ko ("영상 만들기"));
+    double from = 0.0, to = 0.0;
+    videoButton.setButtonText (making ? ko ("취소") : flowChart.getSelection (from, to) ? ko ("구간 영상") : ko ("영상 만들기"));
 
     if (text != videoLabel.getText())
     {
@@ -806,10 +975,23 @@ void PracticePage::toggleVideo()
     if (! juce::isPositiveAndBelow (shown, static_cast<int> (rows.size())))
         return;
 
-    // 첫 타격 조금 앞부터 마지막 타격 뒤 심벌이 사라질 때까지.
+    // 첫 타격 조금 앞부터 마지막 타격 뒤 심벌이 사라질 때까지. 그래프에서 구간을 골랐으면 그 구간만.
     const auto& take = rows[static_cast<std::size_t> (shown)].take;
-    const auto error = session.startVideo (take.logFile, take.logStartSeconds - VideoExport::leadSeconds,
-                                           take.logEndSeconds + VideoExport::tailSeconds, take.getTitle());
+    auto start = take.logStartSeconds - VideoExport::leadSeconds;
+    auto end = take.logEndSeconds + VideoExport::tailSeconds;
+
+    if (double from = 0.0, to = 0.0; flowChart.getSelection (from, to))
+    {
+        if (! logRangeOf (take, from, to, start, end))
+        {
+            ui::showMessage (ko ("영상을 만들지 못했습니다"), ko ("고른 구간에 친 것이 없습니다."));
+            return;
+        }
+
+        end += VideoExport::sectionTailSeconds;
+    }
+
+    const auto error = session.startVideo (take.logFile, start, end, take.getTitle());
 
     if (error.isNotEmpty())
         ui::showMessage (ko ("영상을 만들지 못했습니다"), error);

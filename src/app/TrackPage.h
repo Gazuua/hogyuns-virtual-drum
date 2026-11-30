@@ -72,7 +72,7 @@ private:
     // 녹음
     juce::Label recordTitle, recordLabel;
     juce::TextButton recordButton, videoButton, recordFolderButton;
-    juce::ToggleButton recordTrackToggle;
+    juce::ToggleButton recordTrackToggle, portraitToggle;
 
     // MIDI
     juce::Label takeTitle, takeLabel;

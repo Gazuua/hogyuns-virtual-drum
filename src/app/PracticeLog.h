@@ -27,6 +27,15 @@ struct PracticeTake
     double lastSeconds = 0.0;              // 어디까지 쳤는지
     float slowestSpeed = 1.0f;             // 가장 느리게 튼 속도
 
+    /** 사람이 친 타격마다의 (로그의 시각, 곡 위치, 그때의 속도). 곡의 구간을 로그의 시각으로 바꾸는 데 쓴다. */
+    struct Moment
+    {
+        double logSeconds = 0.0, songSeconds = 0.0;
+        float speed = 1.0f;
+    };
+
+    std::vector<Moment> moments;
+
     std::vector<hvd::PracticeHit> hits;    // 박자를 잴 타격. 프로그램이 대신 친 것과 누르고 있어서 이어진 타격은 뺐다
     int numPlayed = 0;                     // 사람이 낸 타격 모두 (누르고 있어서 이어진 타격 포함)
     int numByKey = 0;                      // 키보드와 페달로
@@ -36,6 +45,10 @@ struct PracticeTake
 
     juce::String getTitle() const          { return song.getFileNameWithoutExtension(); }
 };
+
+/** 곡의 구간(초)이 그 연주에서 로그의 어느 시각이었는지. 그 구간에 친 것이 없으면 false.
+    구간을 되풀이해 쳤으면 처음 들어간 때부터 마지막으로 나온 때까지다. */
+bool logRangeOf (const PracticeTake& take, double songStart, double songEnd, double& logStart, double& logEnd);
 
 /** 로그 파일 하나에서 연주들을 읽는다. 시간 순이다. 타격이 minimumHits보다 적은 연주는 버린다. */
 std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int minimumHits = 20);

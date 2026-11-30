@@ -930,6 +930,22 @@ bool checkPracticeLog (const juce::File& folder, const juce::File& song, const h
     expect (std::abs (secondReport.all.medianMs + 20.0f) < 1.0f, "at half speed, ten milliseconds of the song early is twenty milliseconds early");
     expect (firstReport.sections.size() >= 2, "the take is split into sections of the song");
 
+    // 곡의 구간을 로그의 시각으로 바꾸기 (구간만 영상으로 만들 때)
+    double wholeStart = 0.0, wholeEnd = 0.0, partStart = 0.0, partEnd = 0.0;
+    expect (logRangeOf (first, first.firstSeconds, first.lastSeconds, wholeStart, wholeEnd)
+            && std::abs (wholeStart - first.logStartSeconds) < 0.001 && std::abs (wholeEnd - first.logEndSeconds) < 0.001,
+            "the whole song range of a take maps to its whole time in the log");
+
+    if (firstReport.sections.size() >= 2)
+    {
+        const auto& section = firstReport.sections[1];
+        expect (logRangeOf (first, section.startSeconds, section.endSeconds, partStart, partEnd)
+                && partStart > wholeStart && partEnd <= wholeEnd + 0.5 && partEnd > partStart,
+                "a section of the song maps to a part of the take in the log");
+    }
+
+    expect (! logRangeOf (first, first.lastSeconds + 100.0, first.lastSeconds + 110.0, partStart, partEnd), "a range nobody played in has no place in the log");
+
     const auto after = folder.findChildFiles (juce::File::findFiles, false, "play-*.jsonl");
     expect (after.size() == before.size() + 1, "the check left one more log in the folder");
     return ok;
@@ -1196,6 +1212,15 @@ public:
                     const auto& take = takes[static_cast<std::size_t> (number - 1)];
                     request.startSeconds = take.logStartSeconds - VideoExport::leadSeconds;
                     request.endSeconds = take.logEndSeconds + VideoExport::tailSeconds;
+
+                    // --song-from <초> --song-to <초>: 그 연주에서 곡의 이 구간만 (연습 기록에서 구간을 골라 만드는 것과 같다)
+                    if (valueOf ("--song-from").isNotEmpty() && valueOf ("--song-to").isNotEmpty())
+                    {
+                        if (logRangeOf (take, valueOf ("--song-from").getDoubleValue(), valueOf ("--song-to").getDoubleValue(), request.startSeconds, request.endSeconds))
+                            request.endSeconds += VideoExport::sectionTailSeconds;
+                        else
+                            note << "nothing was played in that part of the song\n";
+                    }
                     note << "take " << number << " of " << static_cast<int> (takes.size()) << ", " << take.numPlayed << " hits\n";
                 }
                 else
@@ -1478,6 +1503,8 @@ private:
         int laneIndex = -1, lanePad = -1;      // 리듬 게임에서 마우스로 누를 레인과 그 패드
         std::uint32_t lanePadHits = 0;
         int waited = 0;
+        double videoStart = 0.0;               // 영상으로 만들어 보는 구간의 시작 (로그의 시각)
+        juce::var portraitBefore;              // 세로 영상 설정의 원래 값
 
         void expect (bool condition, const juce::String& what)
         {
@@ -1900,6 +1927,16 @@ private:
                 test->expect (practice.getNumTakes() == 2, "practice page lists the takes found in the log folder");
                 test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws a take");
 
+                // 흐름 그래프에서 구간을 고르면 버튼이 구간 영상으로 바뀌고, 그 구간의 로그 시각이 나온다. Esc로 푼다.
+                double sectionStart = 0.0, sectionEnd = 0.0;
+                test->expect (practice.selectSections (0, 1, sectionStart, sectionEnd) && sectionEnd > sectionStart, "sections picked in the flow chart map to the log");
+                practice.tick();
+                const auto pickedText = practice.getVideoButtonText();
+                test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws the picked sections");
+                test->expect (practice.escapePressed(), "escape clears the picked sections");
+                practice.tick();
+                test->expect (pickedText != practice.getVideoButtonText(), "the video button tells a section clip from the whole take");
+
                 // 15. 영상 만들기: 로그의 첫 연주 3초를 영상으로 만들어 본다 (로그 읽기, 소리 다시 내기, 그림, MP4 쓰기).
                 // 이 검사가 남긴 로그에서 첫 타격을 찾아 그 앞뒤를 쓴다.
                 auto firstHit = -1.0;
@@ -1925,17 +1962,18 @@ private:
                 }
 
                 const auto videoFile = test->temp.getChildFile ("take.mp4");
-                test->expect (session.startVideo (session.getPlayLogFile(), firstHit - 0.5, firstHit + 2.5, "selftest", videoFile).isEmpty(),
+                test->videoStart = firstHit - 0.5;
+                test->expect (session.startVideo (session.getPlayLogFile(), test->videoStart, test->videoStart + 3.0, "selftest", videoFile).isEmpty(),
                               "video export started");
-                waitForVideo (test, videoFile);
+                waitForVideo (test, videoFile, false);
             });
         });
     }
 
     /** 영상이 다 만들어지면 파일을 확인하고 검사를 맺는다. */
-    void waitForVideo (const std::shared_ptr<SelfTest>& test, const juce::File& videoFile)
+    void waitForVideo (const std::shared_ptr<SelfTest>& test, const juce::File& videoFile, bool portrait)
     {
-        juce::Timer::callAfterDelay (50, [this, test, videoFile]
+        juce::Timer::callAfterDelay (50, [this, test, videoFile, portrait]
         {
             if (headless == nullptr)
                 return;
@@ -1944,7 +1982,7 @@ private:
 
             if (session.isMakingVideo())
             {
-                waitForVideo (test, videoFile);
+                waitForVideo (test, videoFile, portrait);
                 return;
             }
 
@@ -1955,9 +1993,23 @@ private:
 
             test->report << "video: " << (session.didVideoFail() ? session.getVideoMessage() : juce::String ("made")) << ", "
                          << videoFile.getSize() / 1024 << " KB\n";
-            test->expect (! session.didVideoFail() && session.getVideoMessage().isNotEmpty(), "video export finished");
+            test->expect (! session.didVideoFail() && session.getVideoMessage().isNotEmpty(), portrait ? "portrait video export finished" : "video export finished");
             test->expect (videoFile.getSize() > 20 * 1024 && juce::String (head + 4, 4) == "ftyp", "the video is an MP4 file");
-            finishSelfTest (test);
+
+            if (portrait)
+            {
+                session.setSetting ("videoPortrait", test->portraitBefore);    // 검사가 바꾼 설정을 되돌린다
+                finishSelfTest (test);
+                return;
+            }
+
+            // 같은 구간을 세로 영상으로 한 번 더 (세로 배치로 그리는 길).
+            const auto tall = test->temp.getChildFile ("take-portrait.mp4");
+            test->portraitBefore = session.getSetting ("videoPortrait", false);
+            session.setSetting ("videoPortrait", true);
+            test->expect (session.startVideo (session.getPlayLogFile(), test->videoStart, test->videoStart + 2.0, "selftest", tall).isEmpty(),
+                          "portrait video export started");
+            waitForVideo (test, tall, true);
         });
     }
 

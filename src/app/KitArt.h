@@ -49,7 +49,8 @@ juce::Colour headLabelColour();
 
 //==============================================================================
 /** 나무 바닥, 러그, 무대 조명. */
-void drawFloor (juce::Graphics&, juce::Rectangle<float> bounds);
+void drawFloor (juce::Graphics&, juce::Rectangle<float> bounds, juce::Rectangle<float> rugArea);
+inline void drawFloor (juce::Graphics& g, juce::Rectangle<float> bounds)    { drawFloor (g, bounds, bounds); }
 
 /** 악기 아래 바닥에 지는 그림자 (그림의 맨 아래 층). */
 void drawShadowOf (juce::Graphics&, Kind, Point centre, float radius);

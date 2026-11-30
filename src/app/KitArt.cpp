@@ -586,7 +586,7 @@ juce::Colour headLabelColour()
 }
 
 //==============================================================================
-void drawFloor (juce::Graphics& g, juce::Rectangle<float> bounds)
+void drawFloor (juce::Graphics& g, juce::Rectangle<float> bounds, juce::Rectangle<float> rugArea)
 {
     const auto width = bounds.getWidth(), height = bounds.getHeight();
     const auto& stage = ui::theme().stage;
@@ -609,29 +609,31 @@ void drawFloor (juce::Graphics& g, juce::Rectangle<float> bounds)
         g.fillRect (0.0f, bottom - 1.0f, width, 1.0f);
     }
 
-    // 러그: 드럼 세트 밑에 까는 깔개
+    // 러그: 드럼 세트 밑에 까는 깔개. 드럼을 놓는 자리(rugArea)에 맞춘다. 보통은 그림 전체다.
+    const auto rx = rugArea.getX(), ry = rugArea.getY(), rw = rugArea.getWidth(), rh = rugArea.getHeight();
+
     juce::Path rug;
-    rug.startNewSubPath (width * 0.13f, height * 0.20f);
-    rug.lineTo (width * 0.87f, height * 0.20f);
-    rug.lineTo (width * 0.975f, height * 0.985f);
-    rug.lineTo (width * 0.025f, height * 0.985f);
+    rug.startNewSubPath (rx + rw * 0.13f, ry + rh * 0.20f);
+    rug.lineTo (rx + rw * 0.87f, ry + rh * 0.20f);
+    rug.lineTo (rx + rw * 0.975f, ry + rh * 0.985f);
+    rug.lineTo (rx + rw * 0.025f, ry + rh * 0.985f);
     rug.closeSubPath();
 
     const auto rounded = rug.createPathWithRoundedCorners (16.0f);
 
     g.setColour (stage.rugShadow);
     g.fillPath (rounded, juce::AffineTransform::translation (0.0f, 5.0f));
-    g.setGradientFill (juce::ColourGradient (stage.rugFar, 0.0f, height * 0.2f, stage.rugNear, 0.0f, height, false));
+    g.setGradientFill (juce::ColourGradient (stage.rugFar, 0.0f, ry + rh * 0.2f, stage.rugNear, 0.0f, ry + rh, false));
     g.fillPath (rounded);
 
     // 러그의 테두리 무늬
     for (const auto inset : { 0.035f, 0.055f })
     {
         juce::Path border;
-        border.startNewSubPath (width * (0.13f + inset * 0.75f), height * (0.20f + inset));
-        border.lineTo (width * (0.87f - inset * 0.75f), height * (0.20f + inset));
-        border.lineTo (width * (0.975f - inset), height * (0.985f - inset * 0.8f));
-        border.lineTo (width * (0.025f + inset), height * (0.985f - inset * 0.8f));
+        border.startNewSubPath (rx + rw * (0.13f + inset * 0.75f), ry + rh * (0.20f + inset));
+        border.lineTo (rx + rw * (0.87f - inset * 0.75f), ry + rh * (0.20f + inset));
+        border.lineTo (rx + rw * (0.975f - inset), ry + rh * (0.985f - inset * 0.8f));
+        border.lineTo (rx + rw * (0.025f + inset), ry + rh * (0.985f - inset * 0.8f));
         border.closeSubPath();
 
         g.setColour (stage.rugTrim.withMultipliedAlpha (inset < 0.04f ? 1.0f : 0.45f));

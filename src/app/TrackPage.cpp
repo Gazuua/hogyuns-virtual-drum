@@ -200,6 +200,9 @@ TrackPage::TrackPage (Session& sessionToUse)
     ui::setButtonKind (playButton, ui::ButtonKind::primary);
     ui::setButtonKind (recordButton, ui::ButtonKind::danger);
     ui::setButtonKind (videoButton, ui::ButtonKind::danger);
+    ui::setupToggle (*this, portraitToggle, ko ("세로"), [this] { session.setSetting ("videoPortrait", portraitToggle.getToggleState()); },
+                     static_cast<bool> (session.getSetting ("videoPortrait", false)));
+    portraitToggle.setTooltip (ko ("세로로 긴 영상(1080 x 1920)으로 만든다"));
     ui::setButtonKind (takeRecordButton, ui::ButtonKind::danger);
     ui::setButtonKind (recordFolderButton, ui::ButtonKind::quiet);
     ui::setButtonKind (timingResetButton, ui::ButtonKind::quiet);
@@ -333,6 +336,8 @@ void TrackPage::resized()
     recordTrackToggle.setBounds (row.removeFromLeft (120));
     row.removeFromLeft (ui::space::medium);
     videoButton.setBounds (row.removeFromLeft (96));
+    row.removeFromLeft (ui::space::medium);
+    portraitToggle.setBounds (row.removeFromLeft (72));
     recordFolderButton.setBounds (row.removeFromRight (84));
     record.removeFromTop (ui::space::small);
     recordLabel.setBounds (record.removeFromTop (22));
@@ -408,6 +413,9 @@ void TrackPage::refresh()
     const auto marking = session.isVideoMarking();
     videoButton.setButtonText (marking ? ko ("정지") : session.isMakingVideo() ? ko ("취소") : ko ("녹화"));
     videoButton.setToggleState (marking, juce::dontSendNotification);
+
+    // [세로]는 연습 기록 화면에도 있다. 거기서 바꾼 것을 따라간다.
+    portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
 
     const auto takeRecording = session.isTakeRecording();
     const auto takePlaying = session.isTakePlaying();

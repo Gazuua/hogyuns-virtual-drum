@@ -44,11 +44,24 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+    /** 끌어서 고른 구간 (이어진 칸들의 처음과 끝, 곡의 초). 고른 것이 없으면 false. 오른쪽 단추로 푼다. */
+    bool getSelection (double& startSeconds, double& endSeconds) const;
+    void clearSelection();
+
+    /** 구간을 번호로 고른다 (양 끝 포함). */
+    void setSelection (int fromSection, int toSection);
+    int getNumSections() const noexcept    { return static_cast<int> (sections.size()); }
+
+    /** 고른 구간이 바뀔 때 불린다. */
+    std::function<void()> onSelectionChanged;
 
     /** 마우스가 가리키는 구간이 바뀔 때 불린다. 가리키는 구간이 없으면 nullptr. */
     std::function<void (const hvd::PracticeSection*)> onHover;
 
-    /** 구간을 눌렀을 때 불린다. */
+    /** 구간을 눌렀을 때 불린다 (끌지 않고 눌렀다 뗀 것). */
     std::function<void (const hvd::PracticeSection&)> onSectionClicked;
 
 private:
@@ -58,8 +71,14 @@ private:
 
     std::vector<Point> points;
     std::vector<hvd::PracticeSection> sections;
+    /** x에 있는 구간의 번호. 없으면 -1이고, nearest이면 가장 가까운 구간. */
+    int sectionAt (float x, bool nearest) const;
+
     double firstSeconds = 0.0, lastSeconds = 1.0;
     int hovered = -1;
+    int pressed = -1;                       // 누른 구간
+    int selectFrom = -1, selectTo = -1;     // 고른 구간들 (양 끝 포함)
+    bool dragging = false;
 };
 
 /** 연습 기록 화면: 곡을 틀고 따라 친 연주들(연주 로그에서 읽는다)과, 고른 연주의 박자를 보여 준다. */
@@ -73,11 +92,17 @@ public:
     void resized() override;
     void pageShown() override;
     void tick() override;
+    bool escapePressed() override;
 
     /** 로그 폴더를 다시 읽는다. */
     void reload();
 
     int getNumTakes() const noexcept    { return static_cast<int> (rows.size()); }
+
+    /** 보이는 연주의 흐름 그래프에서 구간을 고르고, 그것이 로그의 어느 시각인지 알려 준다 (검사용).
+        영상으로 만들 때와 같은 계산이다. 못 고르면 false. */
+    bool selectSections (int fromSection, int toSection, double& logStart, double& logEnd);
+    juce::String getVideoButtonText() const    { return videoButton.getButtonText(); }
 
 private:
     struct Row
@@ -137,6 +162,7 @@ private:
 
     juce::Label countLabel, hoverLabel, videoLabel;
     juce::TextButton videoButton;
+    juce::ToggleButton portraitToggle;
     juce::ListBox list;
     ui::IconButton reloadButton { ui::IconButton::Icon::refresh, ko ("새로 고침") };
     ui::IconButton folderButton { ui::IconButton::Icon::folder, ko ("연주 로그 폴더 열기") };

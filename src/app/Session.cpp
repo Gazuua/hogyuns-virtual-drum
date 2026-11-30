@@ -1061,6 +1061,13 @@ juce::String Session::startVideo (const juce::File& logFile, double startSeconds
     request.smoothLayers = static_cast<bool> (getSetting ("smoothLayers", true));
     request.showLabels = static_cast<bool> (getSetting ("kitLabels", true));
 
+    // 세로 영상(쇼츠용): 1080 x 1920
+    if (static_cast<bool> (getSetting ("videoPortrait", false)))
+    {
+        request.width = 1080;
+        request.height = 1920;
+    }
+
     // 파일 이름: "곡 이름 20261129-231500.mp4". 곡이 없으면 녹음처럼 "hvd-..."
     const auto stamp = juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
     const auto name = juce::File::createLegalFileName (title.trim()).substring (0, 80).trim();

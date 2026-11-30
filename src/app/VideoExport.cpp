@@ -107,6 +107,7 @@ struct VideoExport::Drawing
     KitView view;
     juce::Image canvas;
     juce::Rectangle<int> stripArea;
+    bool portrait = false;
     std::vector<int> shownAs;
     std::vector<int> acting;
     std::array<bool, hvd::numKeyCodes> held {};
@@ -829,7 +830,8 @@ void VideoExport::beginDrawing()
     drawing = std::make_unique<Drawing>();
     auto& d = *drawing;
 
-    // 위는 드럼 그림, 아래 한 줄은 곡 이름과 진행.
+    // 위는 드럼 그림, 아래는 곡 이름과 진행. 가로 영상은 한 줄, 세로 영상은 두 줄(곡 이름 / 진행 막대와 시간).
+    d.portrait = request.height > request.width;
     const auto stripHeight = juce::roundToInt (static_cast<float> (request.height) * 0.085f) & ~1;
     d.stripArea = { 0, request.height - stripHeight, request.width, stripHeight };
 
@@ -839,6 +841,24 @@ void VideoExport::beginDrawing()
     auto built = kitlayout::buildItems (*p.kit, p.mapping.get(), p.document);
     d.shownAs = std::move (built.shownAs);
     d.view.setItems (std::move (built.items));
+
+    if (d.portrait)
+    {
+        // 드럼은 가로로 긴 자리에 놓인다. 악기들이 화면 폭에 꽉 차게 그 자리를 키워 가운데에 두고, 위아래는 바닥으로 채운다.
+        constexpr float aspect = 1920.0f / 988.0f;    // 가로 영상의 드럼 그림과 같은 비율
+        const auto viewWidth = static_cast<float> (request.width);
+        const auto viewHeight = static_cast<float> (request.height - stripHeight);
+
+        d.view.setLayoutArea ({ 0.0f, 0.0f, 1000.0f * aspect, 1000.0f });
+
+        if (const auto content = d.view.getContentBounds(); ! content.isEmpty())
+        {
+            const auto side = viewWidth * 0.03f;
+            const auto scale = (viewWidth - 2.0f * side) / content.getWidth();
+            const auto top = (viewHeight - content.getHeight() * scale) * 0.5f;
+            d.view.setLayoutArea ({ side - content.getX() * scale, top - content.getY() * scale, 1000.0f * aspect * scale, 1000.0f * scale });
+        }
+    }
 
     d.canvas = juce::Image (juce::Image::ARGB, request.width, request.height, true);
 
@@ -923,19 +943,33 @@ void VideoExport::drawFrame (int frame)
         fraction = seconds / p.length;
     }
 
-    const auto height = static_cast<float> (d.stripArea.getHeight());
-    const auto margin = juce::roundToInt (height * 0.5f);
-    const juce::Font titleFont (juce::FontOptions (height * 0.30f));
-    const juce::Font timeFont (juce::FontOptions (height * 0.26f));
-    const auto titleWidth = juce::jmin (juce::roundToInt (static_cast<float> (request.width) * 0.38f),
-                                        juce::GlyphArrangement::getStringWidthInt (titleFont, title) + 2);
+    const auto rowHeight = static_cast<float> (d.stripArea.getHeight()) * (d.portrait ? 0.5f : 1.0f);
+    const auto margin = juce::roundToInt (rowHeight * 0.5f);
+    const juce::Font titleFont (juce::FontOptions (rowHeight * (d.portrait ? 0.46f : 0.30f)));
+    const juce::Font timeFont (juce::FontOptions (rowHeight * (d.portrait ? 0.38f : 0.26f)));
     const auto timeWidth = juce::GlyphArrangement::getStringWidthInt (timeFont, "00:00 / 00:00") + 2;
+    const auto barHeight = juce::jmax (4, juce::roundToInt (rowHeight * 0.07f));
 
     auto row = d.stripArea.reduced (margin, 0);
-    const auto titleArea = row.removeFromLeft (titleWidth);
-    const auto timeArea = row.removeFromRight (timeWidth);
-    const auto barHeight = juce::jmax (4, juce::roundToInt (height * 0.07f));
-    const auto barArea = row.reduced (margin, 0).withSizeKeepingCentre (juce::jmax (8, row.getWidth() - margin * 2), barHeight);
+    juce::Rectangle<int> titleArea, timeArea, barArea;
+
+    if (d.portrait)
+    {
+        // 윗줄: 곡 이름. 아랫줄: 진행 막대와 시간.
+        titleArea = row.removeFromTop (row.getHeight() / 2);
+        timeArea = row.removeFromRight (timeWidth);
+        row.removeFromRight (margin);
+        barArea = row.withSizeKeepingCentre (juce::jmax (8, row.getWidth()), barHeight);
+    }
+    else
+    {
+        const auto titleWidth = juce::jmin (juce::roundToInt (static_cast<float> (request.width) * 0.38f),
+                                            juce::GlyphArrangement::getStringWidthInt (titleFont, title) + 2);
+        titleArea = row.removeFromLeft (titleWidth);
+        timeArea = row.removeFromRight (timeWidth);
+        barArea = row.reduced (margin, 0).withSizeKeepingCentre (juce::jmax (8, row.getWidth() - margin * 2), barHeight);
+    }
+
     const auto filled = juce::roundToInt (static_cast<double> (barArea.getWidth()) * juce::jlimit (0.0, 1.0, fraction));
 
     if (const auto shown = title + "|" + time + "|" + juce::String (filled); shown != d.stripShown)
