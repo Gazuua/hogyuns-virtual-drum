@@ -136,6 +136,7 @@ pwsh scripts/test.ps1           # 빌드하고 자동 테스트
 | `kits/` | 드럼 킷. `kits/default/`가 기본 킷 |
 | `keymaps/` | 키 배열 |
 | `scripts/`, `tools/` | 빌드, 샘플·채보 만드는 도구 |
+| `assets/` | 프로그램 아이콘. SVG 그림에서 `python -I tools/make_icon.py`로 `.ico`를 만듦 (Edge나 Chrome, ffmpeg 필요) |
 
 프로그램이 만드는 `charts/`, `logs/`, `backups/`, `recordings/`는 저장소에 넣지 않습니다. 설정은 `%APPDATA%\HogyunsVirtualDrum\`에 있습니다.
 

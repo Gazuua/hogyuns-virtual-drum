@@ -16,6 +16,7 @@
 #include "Text.h"
 #include "TrackControls.h"
 #include "VideoExport.h"
+#include "WindowIcon.h"
 
 #include "../../tests/CoreTests.h"
 
@@ -1440,6 +1441,7 @@ public:
                 main->restoreWindowState (*this);
 
             setVisible (true);
+            applyWindowIcons (getWindowHandle());
 
             if (auto* content = getContentComponent())
                 content->grabKeyboardFocus();
@@ -2038,6 +2040,7 @@ private:
         checkWindow->setTopLeftPosition (120, 120);
         checkWindow->setAlwaysOnTop (true);    // 다른 창이 가리면 WindowFromPoint가 그 창을 찾아 잴 수 없다
         checkWindow->setVisible (true);
+        applyWindowIcons (checkWindow->getWindowHandle());
 
         auto check = std::make_shared<MouseCheck>();
 
@@ -2047,6 +2050,9 @@ private:
 
             if (auto* peer = checkWindow->getPeer())
             {
+                // 제목 줄과 작업 표시줄의 아이콘이 실행 파일에 든 것의 제 크기 그림인지
+                check->expect (countWindowIcons (peer->getNativeHandle()) == 2, "the window carries the program icon in both sizes");
+
                 const auto& displays = juce::Desktop::getInstance().getDisplays();
                 const auto fromJuce = displays.logicalToPhysical (checkProbe->localAreaToGlobal (checkProbe->getLocalBounds().toFloat()));
                 int x = 0, y = 0;

@@ -143,6 +143,9 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/Theme.cpp
     src/app/TrackControls.cpp
     src/app/TrackPage.cpp
+    src/app/WindowIcon.cpp
+    # 실행 파일의 아이콘 (assets/icon.ico, `python -I tools/make_icon.py`로 만든다)
+    assets/app.rc
     # 코어 자동 테스트. `--coretests <보고서>` 옵션으로 돌린다.
     tests/CoreTests.cpp)
 
