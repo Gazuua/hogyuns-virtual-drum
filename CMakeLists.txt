@@ -87,19 +87,28 @@ target_compile_definitions(hvd_juce
         JUCE_USE_CURL=0
         # 내장 사운드만 쓰므로 ASIO는 넣지 않는다. WASAPI(공유, 저지연 공유, 독점)를 쓴다.
         JUCE_ASIO=0
+        # DirectSound도 넣지 않는다. 장치를 훑을 때 옛 소리 API(winmm)를 거치는데, 그 API는 Windows MIDI 서비스가
+        # 뜨는 동안(부팅하고 처음 10초) 통째로 잠겨 있어 오디오 장치 열기가 그만큼 멈춘다.
+        JUCE_DIRECTSOUND=0
         # MP3 샘플과 반주도 읽을 수 있게 한다.
         JUCE_USE_MP3AUDIOFORMAT=1
         # 출력은 스테레오만 쓴다. JUCE는 장치를 열 때 채널 수를 64개까지 하나씩 물어보는데,
         # 독점 모드에서는 그것만 1초가 걸린다. scripts/juce-patches의 수정이 이 값을 읽는다.
-        JUCE_WASAPI_MAX_CHANNELS_TO_QUERY=2)
+        JUCE_WASAPI_MAX_CHANNELS_TO_QUERY=2
+        # 부팅하고 처음 MIDI 장치를 물으면 Windows MIDI 서비스가 뜰 때까지 10초를 기다린다.
+        # 창이 그것을 기다리지 않게, 서비스가 꺼져 있으면 다른 스레드에서 깨운다 (같은 폴더의 수정).
+        JUCE_WINMM_MIDI_WAKE_SERVICE_IN_BACKGROUND=1)
 
-# 위 값을 읽는 수정이 JUCE에 붙어 있는지 본다. scripts/build.ps1과 fetch-juce.ps1이 붙인다.
-file(STRINGS "${JUCE_MODULES_DIR}/juce_audio_devices/native/juce_WASAPI_windows.cpp" HVD_JUCE_PATCHED
+# 위 두 값을 읽는 수정이 JUCE에 붙어 있는지 본다. scripts/build.ps1과 fetch-juce.ps1이 붙인다.
+file(STRINGS "${JUCE_MODULES_DIR}/juce_audio_devices/native/juce_WASAPI_windows.cpp" HVD_JUCE_PATCHED_AUDIO
      REGEX "JUCE_WASAPI_MAX_CHANNELS_TO_QUERY" LIMIT_COUNT 1)
+file(STRINGS "${JUCE_MODULES_DIR}/juce_audio_devices/native/juce_Midi_windows.cpp" HVD_JUCE_PATCHED_MIDI
+     REGEX "JUCE_WINMM_MIDI_WAKE_SERVICE_IN_BACKGROUND" LIMIT_COUNT 1)
 
-if(NOT HVD_JUCE_PATCHED)
+if(NOT HVD_JUCE_PATCHED_AUDIO OR NOT HVD_JUCE_PATCHED_MIDI)
     message(WARNING "external/JUCE is missing the patches in scripts/juce-patches (run scripts/patch-juce.ps1). "
-                    "The program still works, but opening the audio device in exclusive mode takes about a second longer.")
+                    "The program still works, but it starts about a second slower in exclusive mode, "
+                    "and ten seconds slower the first time after Windows boots.")
 endif()
 
 target_compile_options(hvd_juce PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/bigobj;/EHsc;/W1>")

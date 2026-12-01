@@ -1,0 +1,92 @@
+diff --git a/modules/juce_audio_devices/native/juce_Midi_windows.cpp b/modules/juce_audio_devices/native/juce_Midi_windows.cpp
+index dfd8fff..cacb55a 100644
+--- a/modules/juce_audio_devices/native/juce_Midi_windows.cpp
++++ b/modules/juce_audio_devices/native/juce_Midi_windows.cpp
+@@ -3490,9 +3490,64 @@ struct WindowsMidiHelpers
+             explicit EndpointsImplNative (ump::EndpointsListener& l)
+                 : listener (l)
+             {
++               #if JUCE_WINMM_MIDI_WAKE_SERVICE_IN_BACKGROUND
++                // HVD patch (scripts/juce-patches): on Windows versions where MIDI goes through the
++                // on-demand "midisrv" service, the first winmm MIDI call after boot blocks until the
++                // service has started, which takes about ten seconds. Don't make the message thread
++                // wait for that: wake the service from another thread, start with an empty device
++                // list, and scan once the service is up. Listeners hear about the devices then, in
++                // the same way as when a device is plugged in.
++                if (isMidiServiceStillDown())
++                {
++                    wakeMidiServiceInBackground();
++                    return;
++                }
++               #endif
++
+                 updateCachedEndpoints();
+             }
+ 
++           #if JUCE_WINMM_MIDI_WAKE_SERVICE_IN_BACKGROUND
++            static bool isMidiServiceStillDown()
++            {
++                auto down = false;
++
++                if (const auto manager = OpenSCManagerW (nullptr, nullptr, SC_MANAGER_CONNECT))
++                {
++                    // Older versions of Windows have no such service: winmm answers by itself there.
++                    if (const auto service = OpenServiceW (manager, L"midisrv", SERVICE_QUERY_STATUS))
++                    {
++                        SERVICE_STATUS status{};
++                        down = QueryServiceStatus (service, &status) && status.dwCurrentState != SERVICE_RUNNING;
++                        CloseServiceHandle (service);
++                    }
++
++                    CloseServiceHandle (manager);
++                }
++
++                return down;
++            }
++
++            void wakeMidiServiceInBackground()
++            {
++                wakingMidiService = true;
++
++                std::thread ([weak = std::weak_ptr<EndpointsImplNative*> (self)]
++                {
++                    midiInGetNumDevs();    // returns when the service is running
++
++                    MessageManager::callAsync ([weak]
++                    {
++                        if (const auto locked = weak.lock())
++                        {
++                            (*locked)->wakingMidiService = false;
++                            (*locked)->onMidiDeviceListChanged();
++                        }
++                    });
++                }).detach();
++            }
++           #endif
++
+             void updateCachedEndpoints()
+             {
+                 JUCE_ASSERT_MESSAGE_THREAD;
+@@ -3512,6 +3567,11 @@ struct WindowsMidiHelpers
+ 
+             void onMidiDeviceListChanged() override
+             {
++               #if JUCE_WINMM_MIDI_WAKE_SERVICE_IN_BACKGROUND
++                if (wakingMidiService)
++                    return;    // a scan now would block until the service is up; one follows when it is
++               #endif
++
+                 const auto old = cachedEndpoints;
+                 updateCachedEndpoints();
+ 
+@@ -3521,6 +3581,10 @@ struct WindowsMidiHelpers
+ 
+             ump::EndpointsListener& listener;
+             std::map<ump::EndpointId, ump::EndpointAndStaticInfo> cachedEndpoints;
++           #if JUCE_WINMM_MIDI_WAKE_SERVICE_IN_BACKGROUND
++            bool wakingMidiService = false;
++            std::shared_ptr<EndpointsImplNative*> self = std::make_shared<EndpointsImplNative*> (this);
++           #endif
+             MidiDeviceChangeDetector detector { *this };
+         };
+     };
