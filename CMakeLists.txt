@@ -88,7 +88,19 @@ target_compile_definitions(hvd_juce
         # 내장 사운드만 쓰므로 ASIO는 넣지 않는다. WASAPI(공유, 저지연 공유, 독점)를 쓴다.
         JUCE_ASIO=0
         # MP3 샘플과 반주도 읽을 수 있게 한다.
-        JUCE_USE_MP3AUDIOFORMAT=1)
+        JUCE_USE_MP3AUDIOFORMAT=1
+        # 출력은 스테레오만 쓴다. JUCE는 장치를 열 때 채널 수를 64개까지 하나씩 물어보는데,
+        # 독점 모드에서는 그것만 1초가 걸린다. scripts/juce-patches의 수정이 이 값을 읽는다.
+        JUCE_WASAPI_MAX_CHANNELS_TO_QUERY=2)
+
+# 위 값을 읽는 수정이 JUCE에 붙어 있는지 본다. scripts/build.ps1과 fetch-juce.ps1이 붙인다.
+file(STRINGS "${JUCE_MODULES_DIR}/juce_audio_devices/native/juce_WASAPI_windows.cpp" HVD_JUCE_PATCHED
+     REGEX "JUCE_WASAPI_MAX_CHANNELS_TO_QUERY" LIMIT_COUNT 1)
+
+if(NOT HVD_JUCE_PATCHED)
+    message(WARNING "external/JUCE is missing the patches in scripts/juce-patches (run scripts/patch-juce.ps1). "
+                    "The program still works, but opening the audio device in exclusive mode takes about a second longer.")
+endif()
 
 target_compile_options(hvd_juce PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/bigobj;/EHsc;/W1>")
 
@@ -139,6 +151,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/Session.cpp
     src/app/SessionLog.cpp
     src/app/SfzImport.cpp
+    src/app/StartupTrace.cpp
     src/app/TakeRecorder.cpp
     src/app/Theme.cpp
     src/app/TrackControls.cpp

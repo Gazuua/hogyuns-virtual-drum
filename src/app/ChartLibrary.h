@@ -131,14 +131,16 @@ private:
 
     void setStage (Worker& worker, const juce::String& stage);
     void loadIndex();
-    void saveIndex() const;
+    void saveIndex();
+    juce::var& getIndex();    // 처음 쓸 때 읽는다
     void applySummary (Song& song, const juce::var& entry) const;
     juce::var makeEntry (const Song& song) const;
     static void summarise (const hvd::Chart& chart, Song& song);
 
     juce::File chartsFolder, musicFolder;
     std::vector<Song> songs;
-    juce::var index;          // id → 요약. charts/index.json 에 저장한다
+    juce::var index;          // id → 요약. charts/index.json 에 저장한다. getIndex()로만 쓴다
+    bool indexLoaded = false; // 2천 곡이 넘으면 읽는 데 수십 ms가 걸려, 켤 때가 아니라 처음 쓸 때 읽는다
     bool scanned = false;
 
     // 분석 스레드들과 주고받는 것 (lock으로 지킨다)

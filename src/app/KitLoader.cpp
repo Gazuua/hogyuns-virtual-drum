@@ -25,7 +25,37 @@ double padNumber (const juce::var& pad, const hvd::PadField& field)
     return json::numberOr (pad[field.name], field.fallback);
 }
 
+/** 미리 읽기 시작해 둔 킷 (화면 스레드만 건드린다). */
+struct Preload
+{
+    juce::File file;
+    std::future<KitLoadResult> result;
+};
+
+Preload& preload()
+{
+    static Preload instance;
+    return instance;
+}
+
 } // namespace
+
+void preloadKit (const juce::File& kitFile)
+{
+    auto& pending = preload();
+    pending.file = kitFile;
+    pending.result = std::async (std::launch::async, [kitFile] { return loadKit (kitFile); });
+}
+
+std::future<KitLoadResult> takePreloadedKit (const juce::File& kitFile)
+{
+    auto& pending = preload();
+
+    if (! pending.result.valid() || pending.file != kitFile)
+        return {};
+
+    return std::move (pending.result);
+}
 
 KitLoadResult loadKit (const juce::File& kitFile)
 {

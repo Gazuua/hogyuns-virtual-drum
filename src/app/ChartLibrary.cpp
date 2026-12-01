@@ -23,7 +23,6 @@ ChartLibrary::ChartLibrary (const juce::File& dataRootToUse, const juce::File& c
       musicFolder (juce::File::getSpecialLocation (juce::File::userMusicDirectory)),
       separator (dataRootToUse)
 {
-    loadIndex();
 }
 
 ChartLibrary::~ChartLibrary()
@@ -43,10 +42,20 @@ void ChartLibrary::loadIndex()
         index = parsed;
 }
 
-void ChartLibrary::saveIndex() const
+juce::var& ChartLibrary::getIndex()
 {
+    if (! std::exchange (indexLoaded, true))
+        loadIndex();
+
+    return index;
+}
+
+void ChartLibrary::saveIndex()
+{
+    // 읽은 적이 없으면 먼저 읽는다. 빈 것을 덮어써 최고 기록을 지우는 일이 없게 getIndex()를 거친다.
+    const auto text = juce::JSON::toString (getIndex());
     getChartsFolder().createDirectory();
-    getChartsFolder().getChildFile ("index.json").replaceWithText (juce::JSON::toString (index));
+    getChartsFolder().getChildFile ("index.json").replaceWithText (text);
 }
 
 juce::var ChartLibrary::makeEntry (const Song& song) const
@@ -162,7 +171,7 @@ void ChartLibrary::rescan()
         if (song.folder == ".")
             song.folder = {};
 
-        applySummary (song, index[juce::Identifier (song.id)]);
+        applySummary (song, getIndex()[juce::Identifier (song.id)]);
         songs.push_back (std::move (song));
     }
 
@@ -226,7 +235,7 @@ void ChartLibrary::recordResult (int songIndex, int level, int score, char grade
     song.bestScore[i] = score;
     song.bestGrade[i] = juce::String::charToString (static_cast<juce::juce_wchar> (grade));
 
-    if (auto* object = index.getDynamicObject())
+    if (auto* object = getIndex().getDynamicObject())
         object->setProperty (juce::Identifier (song.id), makeEntry (song));
 
     saveIndex();
@@ -405,7 +414,7 @@ void ChartLibrary::poll()
             found->noteCounts = result.summary.noteCounts;
             found->hasBacking = getChartsFolder().getChildFile (found->id + ".backing.ogg").existsAsFile();
 
-            if (auto* object = index.getDynamicObject())
+            if (auto* object = getIndex().getDynamicObject())
                 object->setProperty (juce::Identifier (found->id), makeEntry (*found));
         }
     }

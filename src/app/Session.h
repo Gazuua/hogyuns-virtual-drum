@@ -18,6 +18,7 @@
 #include "RawKeyboard.h"
 #include "SessionLog.h"
 #include "TakeRecorder.h"
+#include "KitLoader.h"
 #include "VideoExport.h"
 #include "core/Engine.h"
 #include "core/InputTiming.h"
@@ -48,6 +49,7 @@ public:
         juce::File playLogFolder;           // 연주 로그를 두는 폴더. 비어 있으면 로그를 남기지 않는다
         bool writePlayLog = true;           // false이면 그 폴더의 로그를 읽기만 하고(연습 기록 화면) 새로 남기지는 않는다
         juce::File backupsFolder;           // 킷과 키 배열의 이전 내용을 둘 폴더. 비어 있으면 남기지 않는다
+        juce::File startupLogFile;          // 켜지는 데 걸린 시간을 적을 파일. 평소처럼 켤 때만 준다
     };
 
     explicit Session (const Options& options);
@@ -103,6 +105,12 @@ public:
 
     /** 킷 파일과 샘플을 다시 읽는다. 전에 읽은 샘플 파일은 다시 디코드하지 않으므로, 새 파일이 많을 때만 오래 걸린다. */
     void reloadKit();
+
+    /** 켜지는 시간을 적어 둘 파일 (logs/startup.jsonl). 검사와 도구 실행, 연주 로그를 끈 때는 빈 값. */
+    juce::File getStartupLogFile() const;
+
+    /** 설정에 적힌 킷의 파일 (없으면 기본 킷). 세션을 만들기 전에 킷을 미리 읽기 시작할 때 쓴다. */
+    static juce::File findSavedKitFile (const juce::File& dataRoot);
 
     /** 패드 설정 하나를 바꾼다. 소리에는 바로 반영되고, 파일에는 saveKit()을 불러야 저장된다.
         field: volume, pan, pitch(반음), reverbSend, startMs, velocityCurve */
@@ -363,6 +371,7 @@ private:
     void releaseRetired();
     void drainHitEvents();
     void rebuildMidiTable();
+    void useLoadedKit (KitLoadResult result);    // 읽어 둔 킷으로 바꾼다 (reloadKit의 뒷부분)
     void rememberFileTimes();
 
     /** 파일의 지금 내용을 기억한다. 전에 기억한 것과 달라졌으면 전의 내용을 백업으로 남긴다. */
@@ -451,6 +460,7 @@ private:
     // 연주 로그
     SessionLog sessionLog { *this, engine, track, audio };
     juce::File playLogFolder;
+    juce::File startupLogFile;    // 켜지는 시간 기록. 평소처럼 켜고 연주 로그를 남길 때만
 
     // 리듬 게임의 곡 목록과 채보
     ChartLibrary charts;

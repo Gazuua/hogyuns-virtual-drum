@@ -14,6 +14,9 @@ namespace
 
 constexpr double maxSampleSeconds = 60.0;
 
+// 이보다 큰 파일은 통째로 읽지 않고 전처럼 조금씩 읽는다 (드럼 샘플은 보통 수백 KB다).
+constexpr juce::int64 maxWholeFileBytes = 64 * 1024 * 1024;
+
 // 디코드에 쓸 스레드 수의 한도. 이 PC(16코어)에서 기본 킷(238개)을 처음 읽는 데 4개 190ms, 8개 110ms, 16개 150ms였다.
 constexpr int maxDecodeThreads = 8;
 
@@ -39,10 +42,39 @@ int findOnset (const juce::AudioBuffer<float>& buffer)
     return 0;
 }
 
+/** 파일을 한 번에 통째로 읽어 메모리에서 디코드할 리더를 만든다. data는 리더보다 오래 살아야 한다.
+
+    디코더는 8KB씩 읽는데, 파일이 Windows의 디스크 캐시에 없을 때(부팅하고 처음 켤 때) 그렇게 읽으면
+    한 번에 읽는 것보다 열 배쯤 느리다. NVMe에서 192개 84MB가 1.2초 대 0.1초였다 (2026-12-01). */
+std::unique_ptr<juce::AudioFormatReader> openWhole (juce::AudioFormatManager& formats, const juce::File& file, juce::MemoryBlock& data)
+{
+    {
+        juce::FileInputStream in (file);
+        const auto size = in.openedOk() ? in.getTotalLength() : 0;
+
+        if (size <= 0 || size > maxWholeFileBytes)
+            return std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (file));
+
+        data.setSize (static_cast<std::size_t> (size));
+
+        if (in.read (data.getData(), static_cast<int> (size)) != static_cast<int> (size))
+            return {};
+    }
+
+    // AudioFormatManager::createReaderFor (File)처럼 확장자가 맞는 형식부터 차례로 열어 본다.
+    for (int i = 0; i < formats.getNumKnownFormats(); ++i)
+        if (auto* format = formats.getKnownFormat (i); format->canHandleFile (file))
+            if (auto* reader = format->createReaderFor (new juce::MemoryInputStream (data, false), true))
+                return std::unique_ptr<juce::AudioFormatReader> (reader);
+
+    return {};
+}
+
 bool decodeFile (juce::AudioFormatManager& formats, const juce::File& file,
                  hvd::Sample& sample, int& trimmedFrames, juce::String& error)
 {
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    juce::MemoryBlock data;    // 리더가 읽는 동안 살아 있어야 하므로 리더보다 먼저 둔다
+    auto reader = openWhole (formats, file, data);
 
     if (reader == nullptr)
     {

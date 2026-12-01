@@ -2,6 +2,7 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <future>
 #include <memory>
 
 #include "core/Kit.h"
@@ -22,3 +23,11 @@ struct KitLoadResult
 /** kit.json과 거기 적힌 샘플 파일들을 읽어 엔진이 쓸 수 있는 킷을 만든다.
     샘플 경로는 kit.json이 있는 폴더를 기준으로 한다. 전에 읽은 샘플 파일이 그대로면 다시 디코드하지 않는다 (SampleCache.h). */
 KitLoadResult loadKit (const juce::File& kitFile);
+
+/** 킷을 다른 스레드에서 읽기 시작한다. 프로그램을 켤 때 창을 만들고 오디오 장치를 여는 동안 함께 읽어 두려는 것이다.
+    화면 스레드에서 부른다. */
+void preloadKit (const juce::File& kitFile);
+
+/** preloadKit으로 읽기 시작한 것이 이 파일이면 그 일을 넘겨받는다 (get()이 다 읽을 때까지 기다린다).
+    아니면 valid()가 false인 값. 한 번만 받을 수 있다. */
+std::future<KitLoadResult> takePreloadedKit (const juce::File& kitFile);

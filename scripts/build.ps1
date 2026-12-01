@@ -40,6 +40,12 @@ if (-not $env:VSCMD_VER) {
 
 $buildDir = Join-Path $root (Join-Path 'build' $Config.ToLower())
 
+# JUCE에 얹는 수정(scripts/juce-patches)이 빠져 있으면 붙인다.
+if (Test-Path (Join-Path $root 'external\JUCE\.git')) {
+    & (Join-Path $PSScriptRoot 'patch-juce.ps1')
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 if ($Clean -and (Test-Path $buildDir)) {
     Remove-Item -Recurse -Force $buildDir
 }

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <utility>
 
 #include "Json.h"
@@ -9,6 +10,7 @@
 #include "KitLoader.h"
 #include "MusicFile.h"
 #include "SampleCache.h"
+#include "StartupTrace.h"
 #include "Text.h"
 
 namespace
@@ -77,6 +79,8 @@ Session::Session (const Options& options)
       charts (options.dataRoot, options.chartsFolder),
       loopTrainer (track, charts)
 {
+    startuptrace::mark ("charts");    // 여기까지: 설정과 채보 목록 읽기 (멤버들이 만들어지며)
+
     for (auto& pad : midiPads)
         pad.store (-1, std::memory_order_relaxed);
 
@@ -88,6 +92,7 @@ Session::Session (const Options& options)
     if (options.playLogFolder != juce::File() && options.writePlayLog && static_cast<bool> (getSetting ("playLog", true)))
     {
         sessionLog.start (options.playLogFolder);
+        startupLogFile = options.startupLogFile;
     }
 
     kitFolder = getKitsFolder().getChildFile (getSetting ("kit", "default").toString());
@@ -121,10 +126,19 @@ Session::Session (const Options& options)
     // 세기 레이어의 경계에서 크기를 잇는다. 끄려면 settings.json에 "smoothLayers": false
     engine.setSmoothLayerSteps (static_cast<bool> (getSetting ("smoothLayers", true)));
 
+    // 킷은 오디오 장치를 여는 동안 다른 스레드에서 읽는다. 둘 다 0.1초쯤 걸리고 서로 기다릴 일이 없다.
+    // 평소처럼 켤 때는 창을 만들기 전에 이미 읽기 시작해 두었다 (Main의 preloadKit).
+    auto earlyKit = takePreloadedKit (getKitFile());
+
+    if (! earlyKit.valid())
+        earlyKit = std::async (std::launch::async, [file = getKitFile()] { return loadKit (file); });
+
     audioError = audio.start (remember);
     audio.getDeviceManager().addMidiInputDeviceCallback ({}, this);
+    startuptrace::mark ("audio");
 
-    reloadKit();
+    useLoadedKit (earlyKit.get());
+    startuptrace::mark ("kit");
 
     // 등록해 둔 페달
     if (const auto saved = getSetting ("pedal", {}); saved.isObject())
@@ -152,6 +166,8 @@ Session::Session (const Options& options)
     {
         keyboardRegistered = true;    // 검사 모드에서는 입력 스레드를 쓰지 않는다
     }
+
+    startuptrace::mark ("input");
 }
 
 Session::~Session()
@@ -395,12 +411,32 @@ juce::String Session::importKit (const juce::File& zipFile)
 
 void Session::reloadKit()
 {
+    stopTakePlayback();
+    useLoadedKit (loadKit (getKitFile()));
+}
+
+juce::File Session::getStartupLogFile() const
+{
+    return startupLogFile;
+}
+
+juce::File Session::findSavedKitFile (const juce::File& dataRoot)
+{
+    juce::var settings;
+    juce::JSON::parse (getSettingsFile().loadFileAsString(), settings);
+
+    const auto kits = dataRoot.getChildFile ("kits");
+    const auto saved = kits.getChildFile (settings.getProperty ("kit", "default").toString()).getChildFile ("kit.json");
+    return saved.existsAsFile() ? saved : kits.getChildFile ("default").getChildFile ("kit.json");
+}
+
+void Session::useLoadedKit (KitLoadResult result)
+{
     kitEdited = false;    // 고쳐 두고 아직 저장하지 않은 것은 다시 읽는 문서와 함께 버린다
     kitMessages.clear();
     stopTakePlayback();
 
     const auto kitFile = getKitFile();
-    auto result = loadKit (kitFile);
 
     for (const auto& warning : result.warnings)
         kitMessages.add (ko ("킷: ") + warning);

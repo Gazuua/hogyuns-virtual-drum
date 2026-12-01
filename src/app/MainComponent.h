@@ -83,6 +83,7 @@ private:
     void tapTempoFromButton();
     void showAudioSettings();
     void layoutNotices();
+    void writeStartupLog();
 
     Session session;
     juce::TooltipWindow tooltips { this, 600 };
@@ -95,6 +96,9 @@ private:
     int beatFlashTicks = 0;
     juce::int64 lastButtonTapMs = 0;
     int tick = 0;
+
+    // 켜지는 시간 기록: 처음 그려진 다음 틱에 한 번 적는다.
+    bool firstPaintSeen = false, startupLogged = false;
 
     // 끊김(늦은 콜백) 칩: 켜고 2초 동안 생긴 것은 장치가 자리 잡는 동안의 것이라 세지 않는다.
     int lateCallbackBaseline = -1;

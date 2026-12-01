@@ -1,0 +1,20 @@
+diff --git a/modules/juce_audio_devices/native/juce_WASAPI_windows.cpp b/modules/juce_audio_devices/native/juce_WASAPI_windows.cpp
+index 1050717..1ef36f6 100644
+--- a/modules/juce_audio_devices/native/juce_WASAPI_windows.cpp
++++ b/modules/juce_audio_devices/native/juce_WASAPI_windows.cpp
+@@ -831,7 +831,15 @@ private:
+ 
+     int queryMaxNumChannels (IAudioClient* clientToUse) const
+     {
++        // HVD patch (scripts/juce-patches): in exclusive mode each of these queries goes all the way down
++        // to the driver, and trying every channel count up to 64 with every rate and sample format takes
++        // about a second each time a device is opened. A program that only needs the device's default
++        // channels can cap the search with JUCE_WASAPI_MAX_CHANNELS_TO_QUERY.
++       #ifdef JUCE_WASAPI_MAX_CHANNELS_TO_QUERY
++        static constexpr auto maxNumChannelsToQuery = static_cast<int> (JUCE_WASAPI_MAX_CHANNELS_TO_QUERY);
++       #else
+         static constexpr auto maxNumChannelsToQuery = static_cast<int> (AudioChannelSet::maxChannelsOfNamedLayout);
++       #endif
+         const auto fallbackNumChannels = defaultNumChannels;
+ 
+         if (fallbackNumChannels >= maxNumChannelsToQuery)

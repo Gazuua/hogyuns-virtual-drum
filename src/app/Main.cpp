@@ -13,6 +13,7 @@
 #include "PracticePage.h"
 #include "SampleCache.h"
 #include "SfzImport.h"
+#include "StartupTrace.h"
 #include "Text.h"
 #include "TrackControls.h"
 #include "VideoExport.h"
@@ -1109,6 +1110,7 @@ public:
 
     void initialise (const juce::String&) override
     {
+        startuptrace::mark ("main");    // 여기까지: 실행 파일과 DLL 읽기, JUCE 준비
         const auto args = getCommandLineParameterArray();
 
         // --theme <id>: 화면 테마(midnight, graphite, light). 주지 않으면 기본 테마이고,
@@ -1398,6 +1400,11 @@ public:
         options.keymapFile = keymapFile;
         options.playLogFolder = options.dataRoot.getChildFile ("logs");    // 연주 로그. 검사와 도구 실행에서는 남기지 않는다
         options.backupsFolder = options.dataRoot.getChildFile ("backups"); // 킷과 키 배열의 이전 내용. 마찬가지다
+        options.startupLogFile = options.playLogFolder.getChildFile ("startup.jsonl");    // 켜지는 데 걸린 시간
+        // 킷(샘플 디코드)은 창을 만들고 오디오 장치를 여는 동안 다른 스레드에서 읽어 둔다.
+        preloadKit (Session::findSavedKitFile (options.dataRoot));
+
+        startuptrace::mark ("look");
         mainWindow = std::make_unique<MainWindow> (getApplicationName(), options);
     }
 
@@ -1430,6 +1437,7 @@ public:
                                                           .findColour (juce::ResizableWindow::backgroundColourId),
                               allButtons)
         {
+            startuptrace::mark ("frame");    // 여기까지: 창 틀 만들기
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent (options), true);
             setResizable (true, true);
@@ -1442,6 +1450,7 @@ public:
 
             setVisible (true);
             applyWindowIcons (getWindowHandle());
+            startuptrace::mark ("shown");
 
             if (auto* content = getContentComponent())
                 content->grabKeyboardFocus();
@@ -1591,6 +1600,29 @@ private:
         // 4. 실제 화면 구성 요소로 킷, 키 배열, 오디오 장치를 연다
         headless = std::make_unique<MainComponent> (options);
         auto& session = headless->getSession();
+
+        // 켜지는 시간 기록: 세션이 구간을 순서대로 적었는지 (오디오 → 킷 → 화면)
+        {
+            juce::StringArray names;
+            auto inOrder = true;
+            auto last = 0.0;
+
+            for (const auto& mark : startuptrace::marks())
+            {
+                names.add (juce::String (mark.name));
+                inOrder = inOrder && mark.ms >= last;
+                last = mark.ms;
+            }
+
+            test->report << "\n[startup]\n";
+
+            for (const auto& mark : startuptrace::marks())
+                test->report << juce::String (mark.name).paddedRight (' ', 8) << juce::String (mark.ms, 1).paddedLeft (' ', 8) << " ms\n";
+
+            test->expect (inOrder && names.indexOf ("audio") >= 0 && names.indexOf ("audio") < names.indexOf ("kit") && names.indexOf ("kit") < names.indexOf ("pages"),
+                          "startup phases are timed in order");
+            test->expect (session.getStartupLogFile() == juce::File(), "a test run leaves no startup log");
+        }
 
         test->report << "\n[kit and keymap]\ndata root: " << options.dataRoot.getFullPathName() << "\n";
 

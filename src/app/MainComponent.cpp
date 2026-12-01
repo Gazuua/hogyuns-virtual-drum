@@ -6,6 +6,7 @@
 #include "MixerPage.h"
 #include "PlayPage.h"
 #include "PracticePage.h"
+#include "StartupTrace.h"
 #include "TrackPage.h"
 
 namespace
@@ -262,6 +263,7 @@ MainComponent::MainComponent (const Options& options)
     refreshStatus();
     updateTempoControls();
     startTimerHz (60);
+    startuptrace::mark ("pages");
 }
 
 MainComponent::~MainComponent()
@@ -305,6 +307,9 @@ void MainComponent::showPage (int index)
 
 void MainComponent::paint (juce::Graphics& g)
 {
+    if (! std::exchange (firstPaintSeen, true))
+        startuptrace::mark ("paint");
+
     const auto& t = ui::theme();
     g.fillAll (t.background);
 
@@ -658,8 +663,46 @@ void MainComponent::showAudioSettings()
     settingsDialog = options.launchAsync();
 }
 
+void MainComponent::writeStartupLog()
+{
+    startuptrace::mark ("ready");    // 처음 그린 뒤 메시지 루프가 도는 때: 이제 쓸 수 있다
+
+    const auto file = session.getStartupLogFile();
+
+    if (file == juce::File())
+        return;
+
+    // 한 줄에 한 번의 실행. ms는 프로세스가 만들어진 뒤로 흐른 시간이다.
+    auto* times = new juce::DynamicObject();
+
+    for (const auto& mark : startuptrace::marks())
+        times->setProperty (juce::Identifier (juce::String (mark.name)), std::round (mark.ms * 10.0) / 10.0);
+
+    auto* line = new juce::DynamicObject();
+    line->setProperty ("at", juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M:%S"));
+    line->setProperty ("build", juce::File::getSpecialLocation (juce::File::currentExecutableFile).getLastModificationTime().formatted ("%Y-%m-%d %H:%M"));
+    line->setProperty ("sinceBoot", juce::roundToInt (startuptrace::secondsSinceBoot()));
+
+    if (auto* device = session.getAudio().getDeviceManager().getCurrentAudioDevice())
+        line->setProperty ("audio", device->getTypeName() + ", " + juce::String (device->getCurrentBufferSizeSamples()) + " samples");
+
+    // 이때까지 돈 오디오 콜백 수. 0이 아니면 소리가 이미 나오고 있다.
+    line->setProperty ("callbacks", session.getAudio().getCallbackCount());
+
+    line->setProperty ("kit", session.getKitFolderName());
+    line->setProperty ("samples", session.getKitStats().numSamples);
+    line->setProperty ("ms", juce::var (times));
+
+    file.getParentDirectory().createDirectory();
+    const auto format = juce::JSON::FormatOptions().withSpacing (juce::JSON::Spacing::singleLine).withMaxDecimalPlaces (1);
+    file.appendText (juce::JSON::toString (juce::var (line), format) + "\n", false, false, "\n");
+}
+
 void MainComponent::timerCallback()
 {
+    if (firstPaintSeen && ! std::exchange (startupLogged, true))
+        writeStartupLog();
+
     session.poll();
 
     // 글자를 입력하는 칸에 커서가 있는 동안에는 키를 눌러도 연주하지 않는다.
