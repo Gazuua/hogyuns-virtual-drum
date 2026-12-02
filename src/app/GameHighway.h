@@ -37,6 +37,9 @@ public:
     /** 화면 타이머가 부른다. 효과를 한 단계 진행한다. */
     void advance();
 
+    /** 번쩍임이나 판정 글처럼 아직 사라지는 중인 효과가 있는지. 없으면 멈춤·결과 화면은 다시 그릴 것이 없다. */
+    bool isAnimating() const noexcept;
+
     /** 결과 화면에서 버튼을 놓을 자리. */
     juce::Rectangle<int> getResultButtonArea() const;
 

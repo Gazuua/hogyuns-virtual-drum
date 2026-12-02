@@ -972,6 +972,9 @@ void GamePage::updatePlayButtons()
     const auto paused = runner.getState() == GameRunner::State::paused;
     pauseButton.setButtonText (paused ? ko ("계속 (Esc)") : ko ("멈춤 (Esc)"));
     stopButton.setVisible (playView && paused);
+
+    // 멈춤 덮개를 그리거나 걷는다. 판이 진행 중이 아니면 tick이 다시 그리지 않는다.
+    highway.repaint();
 }
 
 void GamePage::setPlayView (bool shouldShowPlay)
@@ -1074,10 +1077,14 @@ void GamePage::tick()
     for (const auto& item : runner.takeFeedback())
         highway.addFeedback (item);
 
+    // 멈춤과 결과 화면은 번쩍임과 판정 글이 사라지고 나면 바뀌는 것이 없으니 다시 그리지 않는다.
+    const auto after = runner.getState();
     highway.advance();
-    highway.repaint();
 
-    if (before != GameRunner::State::finished && runner.getState() == GameRunner::State::finished)
+    if (after == GameRunner::State::playing || after != before || highway.isAnimating())
+        highway.repaint();
+
+    if (before != GameRunner::State::finished && after == GameRunner::State::finished)
         finished();
 }
 

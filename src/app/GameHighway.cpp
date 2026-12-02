@@ -103,7 +103,16 @@ void GameHighway::advance()
         popup.age = juce::jmin (1.0f, popup.age + 1.0f / 30.0f);
 
     missPopup.age = juce::jmin (1.0f, missPopup.age + 1.0f / 30.0f);
-    comboPulse *= 0.85f;
+    comboPulse = comboPulse < 0.01f ? 0.0f : comboPulse * 0.85f;
+}
+
+bool GameHighway::isAnimating() const noexcept
+{
+    const auto fading = [] (const Popup& popup) { return popup.age < 1.0f && popup.judgement != hvd::Judgement::pending; };
+
+    return comboPulse > 0.0f || missPopup.age < 1.0f
+        || std::any_of (flashes.begin(), flashes.end(), [] (float flash) { return flash > 0.0f; })
+        || std::any_of (popups.begin(), popups.end(), fading);
 }
 
 GameHighway::Layout GameHighway::getLayout() const
