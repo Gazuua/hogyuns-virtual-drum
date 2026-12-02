@@ -255,6 +255,25 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
                     && ! keymap.getBinding (tab).hasProperty ("releasedSwap"),
                 "a swap pair is changed alone and an empty swap is not written");
 
+        // 빠른 지정: 패드 하나를 치는 키에 지정하면 동작을 더하지 않고 패드를 바꾼다.
+        auto* quickPad = findById<juce::ComboBox> (keysPage, "quickPad");
+        auto* quickButton = findById<juce::Button> (keysPage, "quickAssign");
+
+        if (quickPad != nullptr && quickButton != nullptr && quickButton->onClick != nullptr)
+        {
+            quickPad->setSelectedItemIndex (0, juce::dontSendNotification);    // Kick
+            quickButton->onClick();
+            session.handleKey (key ("KeyD"), true);
+            session.handleKey (key ("KeyD"), false);
+            session.poll();
+
+            const auto lines = linesOf ("KeyD");
+            expect (lines.size() == 1 && lines[0]["pad"] == "kick" && ! lines[0].hasProperty ("pads"), "quick assign on a key with one pad changes that pad");
+        }
+        else
+        {
+            expect (false, "the quick assign controls are found");
+        }
     }
 
     return ok;

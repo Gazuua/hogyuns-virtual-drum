@@ -80,6 +80,19 @@ juce::var makeHitBinding (hvd::KeyCode key, const juce::String& pad)
     return juce::var (binding);
 }
 
+/** 키 배열 문서에서 그 키의 줄 번호들. */
+std::vector<int> linesOfKey (const KeymapDocument& keymap, hvd::KeyCode key)
+{
+    const auto name = fromUtf8 (hvd::keyName (key));
+    std::vector<int> lines;
+
+    for (int i = 0; i < keymap.getNumBindings(); ++i)
+        if (keymap.getBinding (i)["key"].toString() == name)
+            lines.push_back (i);
+
+    return lines;
+}
+
 /** 장치의 보고 간격을 화면에 보여 줄 글로. */
 juce::String intervalText (const hvd::ReportInterval& interval)
 {
@@ -144,6 +157,8 @@ KeysPage::KeysPage (Session& sessionToUse)
     quickPadCombo.setTooltip (ko ("고른 패드를 칠 키를 정합니다"));
     ui::setupButton (*this, quickButton, ko ("키 지정"), [this] { startQuickAssign(); });
     quickButton.setTooltip (ko ("누르고 나서 칠 키를 누르세요"));
+    quickPadCombo.setComponentID ("quickPad");
+    quickButton.setComponentID ("quickAssign");
 
     // 키를 고르지 않았거나 동작이 없는 키: 패널 가운데에 한 줄과 버튼
     ui::setupLabel (*this, emptyHint, {}, ui::Text::hint);
@@ -1095,16 +1110,72 @@ void KeysPage::startQuickAssign()
 
     session.armKeyCapture ([this, pad] (hvd::KeyCode key)
     {
-        if (key == 0x01)    // Esc: 그만둔다
-            return;
+        if (key != 0x01)    // Esc: 그만둔다
+            assignKey (key, pad);
+    });
+}
 
-        session.getKeymapDocument().addBinding (makeHitBinding (key, pad));
+void KeysPage::assignKey (hvd::KeyCode key, const juce::String& pad)
+{
+    auto& keymap = session.getKeymapDocument();
+    const auto lines = linesOfKey (keymap, key);
 
+    const auto showLine = [this, key] (int slot)
+    {
         selectedKey = key;
         keyboard.setSelected (key);
-        selectedSlot = key < bindingsByKey.size() ? static_cast<int> (bindingsByKey[key].size()) : 0;
+        selectedSlot = slot;
         commit();
-    });
+    };
+
+    // 동작이 없는 키는 새로 넣고, 패드 하나를 치는 줄 하나뿐인 키는 그 패드만 바꾼다 (세기와 주법은 그대로).
+    if (lines.empty())
+    {
+        keymap.addBinding (makeHitBinding (key, pad));
+        showLine (0);
+        return;
+    }
+
+    if (const auto action = keymap.getBinding (lines.front())["action"].toString();
+        lines.size() == 1 && (action.isEmpty() || action == "hit"))
+    {
+        keymap.setBindingPads (lines.front(), juce::StringArray (pad));
+        showLine (0);
+        return;
+    }
+
+    // 동작이 여럿이거나 패드 치기가 아니면 물어본다.
+    auto* window = new juce::AlertWindow (ko ("키 지정"),
+                                          fromUtf8 (hvd::keyLabel (key)) + ko (" 키에는 동작이 ") + juce::String (static_cast<int> (lines.size()))
+                                              + ko ("개 있습니다. 모두 바꿀까요, 하나 더할까요?"),
+                                          juce::MessageBoxIconType::QuestionIcon, this);
+    window->addButton (ko ("바꾸기"), 1);
+    window->addButton (ko ("더하기"), 2);
+    window->addButton (ko ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<KeysPage> safe (this);
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, key, pad] (int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+
+        auto& document = safe->session.getKeymapDocument();
+        const auto existing = linesOfKey (document, key);
+
+        if (result == 1)
+        {
+            safe->session.keepKeymapBackup();    // 그 키의 동작을 모두 지운다
+
+            for (auto it = existing.rbegin(); it != existing.rend(); ++it)
+                document.removeBinding (*it);
+        }
+
+        document.addBinding (makeHitBinding (key, pad));
+        safe->selectedKey = key;
+        safe->keyboard.setSelected (key);
+        safe->selectedSlot = result == 1 ? 0 : static_cast<int> (existing.size());
+        safe->commit();
+    }), true);
 }
 
 void KeysPage::showPadsMenu()

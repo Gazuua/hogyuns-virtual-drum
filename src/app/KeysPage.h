@@ -83,6 +83,9 @@ private:
     void addBinding();
     void removeBinding();
     void startQuickAssign();
+
+    /** 빠른 지정: key가 pad를 치게 한다. 동작이 없으면 더하고, 패드 하나를 치는 줄 하나뿐이면 그 패드를 바꾸고, 아니면 물어본다. */
+    void assignKey (hvd::KeyCode key, const juce::String& pad);
     void showPadsMenu();
     void actionChanged();
     void strokeChanged();
