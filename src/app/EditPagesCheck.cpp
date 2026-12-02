@@ -219,6 +219,42 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
 
         expect (shownMs, "a repeat of 60ms shows as 60ms, not as a note value");
 
+        // 페달 줄에서 칸 하나만 바꾸면 그 항목만 바뀌고, 화면에 안 보이는 둘째 쌍과 다른 항목은 그대로다.
+        keyboard->onKeyClicked (key ("Tab"));
+
+        if (auto* splash = findById<juce::ComboBox> (keysPage, "splashPad"))
+        {
+            splash->setSelectedItemIndex (2, juce::sendNotificationSync);    // 없음, Kick, Snare
+            const auto line = linesOf ("Tab")[0];
+            expect (line["splash"] == "snare" && line["swap"]["hihat_closed"] == "hihat_open" && line["swap"]["crash1"] == "snare"
+                        && line["releasePad"] == "hihat_pedal" && ! line.hasProperty ("releasedSwap"),
+                    "changing one pedal field keeps the others, a second swap pair too");
+        }
+        else
+        {
+            expect (false, "the pedal splash box is found");
+        }
+
+        // 첫 쌍을 바꾸거나 빼도 둘째 쌍은 남고, 쌍이 하나도 없으면 빈 {} 대신 항목을 지운다.
+        auto& keymap = session.getKeymapDocument();
+        auto tab = -1;
+
+        for (int i = 0; i < keymap.getNumBindings(); ++i)
+            if (keymap.getBinding (i)["key"] == "Tab")
+                tab = i;
+
+        keymap.setBindingSwapPair (tab, "swap", "hihat_closed", "hihat_pedal");
+        const auto changed = keymap.getBinding (tab)["swap"];
+        keymap.setBindingSwapPair (tab, "swap", {}, "snare");
+        const auto dropped = keymap.getBinding (tab)["swap"];
+        keymap.setBindingSwapPair (tab, "releasedSwap", {}, {});
+
+        const auto pairs = [] (const juce::var& swap) { return swap.getDynamicObject() != nullptr ? swap.getDynamicObject()->getProperties().size() : -1; };
+        expect (changed["hihat_closed"] == "hihat_pedal" && changed["crash1"] == "snare" && pairs (changed) == 2
+                    && pairs (dropped) == 1 && dropped["crash1"] == "snare"
+                    && ! keymap.getBinding (tab).hasProperty ("releasedSwap"),
+                "a swap pair is changed alone and an empty swap is not written");
+
     }
 
     return ok;

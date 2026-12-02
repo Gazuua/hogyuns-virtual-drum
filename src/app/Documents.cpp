@@ -488,6 +488,31 @@ void KeymapDocument::setBindingProperty (int index, const juce::Identifier& name
         setOrRemove (*binding, name, value);
 }
 
+void KeymapDocument::setBindingSwapPair (int index, const juce::Identifier& name, const juce::String& from, const juce::String& to)
+{
+    auto* binding = getBinding (index).getDynamicObject();
+
+    if (binding == nullptr)
+        return;
+
+    // 화면이 다루는 첫 쌍만 바꾸고, 손으로 적은 다른 쌍은 그 뒤에 그대로 둔다.
+    juce::DynamicObject::Ptr swaps (new juce::DynamicObject());
+
+    if (from.isNotEmpty() && to.isNotEmpty())
+        swaps->setProperty (from, to);
+
+    if (const auto* old = binding->getProperty (name).getDynamicObject())
+    {
+        const auto& pairs = old->getProperties();
+
+        for (int i = 1; i < pairs.size(); ++i)
+            if (pairs.getName (i).toString() != from)
+                swaps->setProperty (pairs.getName (i), pairs.getValueAt (i));
+    }
+
+    setOrRemove (*binding, name, swaps->getProperties().isEmpty() ? juce::var() : juce::var (swaps.get()));
+}
+
 juce::StringArray KeymapDocument::getBindingPads (int index) const
 {
     const auto binding = getBinding (index);

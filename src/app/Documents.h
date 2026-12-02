@@ -113,6 +113,10 @@ public:
     /** 줄의 항목 하나를 바꾼다. value가 비어 있으면 그 항목을 지운다. */
     void setBindingProperty (int index, const juce::Identifier& name, const juce::var& value);
 
+    /** 페달의 패드 바꾸기("swap", "releasedSwap")에서 첫 쌍을 from → to로 바꾼다. 둘 중 하나가 비면 첫 쌍을 뺀다.
+        다른 쌍은 그대로 두고, 남은 쌍이 없으면 항목을 지운다. */
+    void setBindingSwapPair (int index, const juce::Identifier& name, const juce::String& from, const juce::String& to);
+
     /** 줄이 치는 패드들: "pad"와 "pads"를 합친 것 (겹치는 것은 한 번만). */
     juce::StringArray getBindingPads (int index) const;
 

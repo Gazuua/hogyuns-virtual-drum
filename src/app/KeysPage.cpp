@@ -196,51 +196,63 @@ KeysPage::KeysPage (Session& sessionToUse)
         }
     });
 
-    const auto pedalChanged = [this]
+    // 페달 칸은 바꾼 항목만 고친다. 화면에 안 보이는 둘째 쌍과 다른 항목은 그대로 둔다.
+    const auto pedalEdit = [this] (std::function<void (KeymapDocument&, int)> change)
     {
-        const auto index = currentBindingIndex();
-
-        if (updating || index < 0)
-            return;
-
-        // 화면에서는 누르는 동안, 떼고 있는 동안 각각 한 쌍만 다룬다.
-        const auto pairOf = [this] (const PadSwapPicker& picker)
+        return [this, change = std::move (change)]
         {
-            juce::DynamicObject::Ptr swap (new juce::DynamicObject());
-
-            if (const auto from = comboPadId (picker.from), to = comboPadId (picker.to); from.isNotEmpty() && to.isNotEmpty())
-                swap->setProperty (from, to);
-
-            return swap;
+            if (const auto index = currentBindingIndex(); ! updating && index >= 0)
+            {
+                change (session.getKeymapDocument(), index);
+                commit();
+            }
         };
-
-        // 고르지 않은 칸은 그 항목을 지운다 (빈 값).
-        const auto padOrNone = [this] (const juce::ComboBox& combo)
-        {
-            const auto id = comboPadId (combo);
-            return id.isNotEmpty() ? juce::var (id) : juce::var();
-        };
-
-        auto& keymap = session.getKeymapDocument();
-        const auto released = pairOf (releasedSwap);
-        const auto press = comboPadId (pressPadCombo);
-
-        keymap.setBindingProperty (index, "swap", juce::var (pairOf (heldSwap).get()));
-        keymap.setBindingProperty (index, "releasedSwap", released->getProperties().size() > 0 ? juce::var (released.get()) : juce::var());
-        keymap.setBindingPads (index, press.isNotEmpty() ? juce::StringArray (press) : juce::StringArray());
-        keymap.setBindingProperty (index, "releasePad", padOrNone (releasePadCombo));
-        keymap.setBindingProperty (index, "splash", padOrNone (splashPadCombo));
-        commit();
     };
 
-    ui::setupCombo (*this, pressPadCombo, pedalChanged);
-    ui::setupCombo (*this, releasePadCombo, pedalChanged);
-    ui::setupCombo (*this, splashPadCombo, pedalChanged);
+    // 고르지 않은 칸("없음")은 그 항목을 지운다 (빈 값).
+    const auto padOrNone = [this] (const juce::ComboBox& combo)
+    {
+        const auto id = comboPadId (combo);
+        return id.isNotEmpty() ? juce::var (id) : juce::var();
+    };
+
+    ui::setupCombo (*this, pressPadCombo, pedalEdit ([this] (KeymapDocument& keymap, int index)
+    {
+        // 첫 패드만 바꾼다. 손으로 더 적은 패드는 그 뒤에 둔다.
+        auto pads = keymap.getBindingPads (index);
+        pads.remove (0);
+
+        if (const auto pad = comboPadId (pressPadCombo); pad.isNotEmpty())
+        {
+            pads.removeString (pad);
+            pads.insert (0, pad);
+        }
+
+        keymap.setBindingPads (index, pads);
+    }));
+
+    ui::setupCombo (*this, releasePadCombo, pedalEdit ([this, padOrNone] (KeymapDocument& keymap, int index)
+    {
+        keymap.setBindingProperty (index, "releasePad", padOrNone (releasePadCombo));
+    }));
+
+    ui::setupCombo (*this, splashPadCombo, pedalEdit ([this, padOrNone] (KeymapDocument& keymap, int index)
+    {
+        keymap.setBindingProperty (index, "splash", padOrNone (splashPadCombo));
+    }));
+
+    splashPadCombo.setComponentID ("splashPad");
 
     for (auto* picker : { &heldSwap, &releasedSwap })
     {
-        ui::setupCombo (*picker, picker->from, pedalChanged);
-        ui::setupCombo (*picker, picker->to, pedalChanged);
+        const juce::Identifier name (picker == &heldSwap ? "swap" : "releasedSwap");
+        const auto pairChanged = pedalEdit ([this, picker, name] (KeymapDocument& keymap, int index)
+        {
+            keymap.setBindingSwapPair (index, name, comboPadId (picker->from), comboPadId (picker->to));
+        });
+
+        ui::setupCombo (*picker, picker->from, pairChanged);
+        ui::setupCombo (*picker, picker->to, pairChanged);
         ui::setupLabel (*picker, picker->arrow, ko ("→"), ui::Text::hint);
         picker->arrow.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (*picker);
