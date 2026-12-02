@@ -3,7 +3,7 @@
 #   pwsh scripts/build.ps1                  # Release 빌드
 #   pwsh scripts/build.ps1 -Config Debug    # Debug 빌드
 #   pwsh scripts/build.ps1 -Run             # 빌드 후 실행
-#   pwsh scripts/build.ps1 -Clean           # 빌드 폴더를 지우고 다시 빌드
+#   pwsh scripts/build.ps1 -Clean           # 빌드 폴더를 지우고 다시 빌드 (*_previous.exe는 남긴다)
 #   pwsh scripts/build.ps1 -ProductName HogyunsVirtualDrumDev
 #                                           # 프로그램이 켜져 있을 때: 다른 이름의 실행 파일로 빌드
 #   pwsh scripts/build.ps1 -Target hvd_core_tests
@@ -49,8 +49,15 @@ if (Test-Path (Join-Path $root 'external\JUCE\.git')) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+# 되돌림용으로 남겨 둔 지난 실행 파일(*_previous.exe)은 지우지 않는다.
 if ($Clean -and (Test-Path $buildDir)) {
-    Remove-Item -Recurse -Force $buildDir
+    $artefacts = Join-Path $buildDir 'HogyunsVirtualDrum_artefacts'
+    Get-ChildItem $buildDir -Force | Where-Object { $_.FullName -ne $artefacts } | Remove-Item -Recurse -Force
+
+    if (Test-Path $artefacts) {
+        Get-ChildItem $artefacts -Recurse -File -Force | Where-Object { $_.Name -notlike '*_previous.exe' } | Remove-Item -Force
+        Get-ChildItem $artefacts -Recurse -File -Filter '*_previous.exe' | ForEach-Object { "Kept: $($_.FullName)" }
+    }
 }
 
 cmake -S $root -B $buildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DHVD_PRODUCT_NAME=$ProductName"
