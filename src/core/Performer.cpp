@@ -188,11 +188,6 @@ bool Performer::makeRunner (const Stroke& stroke, std::uint16_t pad, std::uint64
             params.intervalSamples = static_cast<double> (elapsed) * 1.0e-9 * sampleRate
                                        / static_cast<double> (stroke.interval.followDivisor);
         }
-        else if (stroke.interval.fallbackBeats > 0.0f)
-        {
-            params.tempoSynced = true;
-            params.intervalBeats = stroke.interval.fallbackBeats;
-        }
         else
         {
             return false;    // 따라갈 간격이 없다. 부르는 쪽이 한 번만 친다

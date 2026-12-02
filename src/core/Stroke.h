@@ -18,8 +18,7 @@ struct Interval
 
     Kind kind = Kind::milliseconds;
     float value = 100.0f;
-    float followDivisor = 1.0f;     // follow: 잰 간격을 이 값으로 나눈다 (2면 두 배 빠르게)
-    float fallbackBeats = 0.0f;     // follow: 잴 간격이 없을 때 쓸 박 단위 간격. 0이면 반복하지 않는다
+    float followDivisor = 1.0f;     // follow: 잰 간격을 이 값으로 나눈다 (2면 두 배 빠르게). 잴 간격이 없으면 한 번만 친다
 };
 
 /** 키 하나를 눌렀을 때 타격이 어떻게 나가는지. */
