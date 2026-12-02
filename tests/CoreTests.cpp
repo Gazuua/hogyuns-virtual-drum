@@ -1629,6 +1629,76 @@ void testMouseTargets()
     CHECK (! hvd::isSameClick (400.0, 1003.0, 1003.0));     // 오래전 기록
 }
 
+void testClickMatcher()
+{
+    // 화면 스레드로 온 클릭과 입력 스레드의 기록 짝짓기 (ms)
+    hvd::ClickMatcher matcher;
+    std::vector<hvd::UiClick> played;
+    const auto play = [&played] (const hvd::UiClick& click) { played.push_back (click); };
+
+    // 둘 다 받은 클릭. 화면 쪽은 3ms 늦게 받는다.
+    const auto clickBoth = [&] (int spot, double timeMs)
+    {
+        matcher.addRaw ({ spot, false, timeMs });
+        matcher.addUi ({ 0, spot, false, timeMs + 3.0, timeMs });
+        return matcher.reconcile (timeMs + 3.0, play);
+    };
+
+    // 화면 쪽이 받지 못한 기록 하나(자리 가장자리, 오른쪽 단추를 누른 채 누른 왼쪽) 뒤에 자리를 바꿔 가며 친다.
+    // 그 기록과 짝지으면 한 칸씩 밀려 모두 어긋나 보인다.
+    matcher.addRaw ({ 5, false, 1000.0 });
+    auto gaveUp = false;
+
+    const std::pair<int, double> clicks[] = { { 1, 1200.0 }, { 2, 1400.0 }, { 3, 1600.0 }, { 1, 1800.0 } };
+
+    for (const auto& [spot, time] : clicks)
+        gaveUp = clickBoth (spot, time) || gaveUp;
+
+    CHECK (! gaveUp);
+    CHECK (played.empty());
+    CHECK (matcher.getNumRaws() == 0 && matcher.getNumWaiting() == 0);    // 짝 없는 기록은 버렸다
+
+    // 입력 스레드가 놓친 클릭: 40ms를 기다린 뒤 대신 친다.
+    matcher.addUi ({ 1, 4, false, 2000.0, 2000.0 });
+    CHECK (! matcher.reconcile (2020.0, play) && played.empty());
+    CHECK (! matcher.reconcile (2041.0, play) && played.size() == 1 && played[0].view == 1 && played[0].spot == 4);
+    played.clear();
+
+    // 화면 스레드가 1.5초 바빴다: 둘 다 늦게 받았지만 누른 때로 제 기록을 찾는다.
+    matcher.addRaw ({ 1, false, 3000.0 });
+    matcher.addRaw ({ 2, false, 3200.0 });
+    matcher.addUi ({ 0, 1, false, 4500.0, 2995.0 });
+    matcher.addUi ({ 0, 2, false, 4501.0, 3205.0 });
+    CHECK (! matcher.reconcile (4501.0, play) && played.empty() && matcher.getNumRaws() == 0);
+
+    // 정말로 다른 자리를 친 일이 세 번 이어지면 맡기기를 그만둔다.
+    const auto mismatch = [&] (double timeMs)
+    {
+        matcher.addRaw ({ 7, false, timeMs });
+        matcher.addUi ({ 0, 8, false, timeMs + 3.0, timeMs });
+        return matcher.reconcile (timeMs + 3.0, play);
+    };
+
+    CHECK (! mismatch (5000.0));
+    CHECK (! mismatch (5300.0));
+    CHECK (mismatch (5600.0));
+
+    // 그만둘 때 입력 스레드가 이미 친 클릭은 다시 치지 않는다. 그 메시지가 늦게 와도 마찬가지다.
+    matcher.addRaw ({ 2, false, 5900.0 });
+    matcher.addRaw ({ 3, false, 6100.0 });
+    matcher.addUi ({ 0, 2, false, 5903.0, 5900.0 });
+    matcher.addUi ({ 0, 9, false, 5950.0, 5950.0 });    // 입력 스레드에는 기록이 없다
+    const auto unplayed = matcher.flush();
+    CHECK (unplayed.size() == 1 && unplayed[0].spot == 9);
+    CHECK (matcher.takePlayed ({ 0, 3, false, 6400.0, 6100.0 }));     // 늦게 온 메시지
+    CHECK (! matcher.takePlayed ({ 0, 3, false, 6500.0, 6500.0 }));   // 새로 누른 클릭
+
+    // 오래된 기록은 버린다.
+    matcher.addRaw ({ 1, false, 7000.0 });
+    matcher.reconcile (7000.0 + hvd::ClickMatcher::keepMs + 1.0, play);
+    CHECK (matcher.getNumRaws() == 0);
+}
+
 void testChordAccent()
 {
     hvd::MappingSpec spec;
@@ -3744,6 +3814,7 @@ int hvd::runCoreTests (std::string& log)
         testFootSplash,
         testMouseHit,
         testMouseTargets,
+        testClickMatcher,
         testChordAccent,
         testTapTempo,
         testMetronome,

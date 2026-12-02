@@ -12,15 +12,8 @@
 class MouseRouter
 {
 public:
-    /** 화면 스레드로 온 클릭. view는 화면이 정하는 구분(그림과 타일 등), spot은 MouseTarget::spot이다. */
-    struct Click
-    {
-        int view = 0;
-        int spot = -1;
-        bool right = false;
-        double timeMs = 0.0;       // 화면 스레드가 받은 때 (juce::Time::getMillisecondCounterHiRes)
-        double pressedMs = 0.0;    // 누른 때의 어림. 화면 스레드가 바빴으면 timeMs보다 한참 이르다
-    };
+    /** 화면 스레드로 온 클릭 (시각은 juce::Time::getMillisecondCounterHiRes()). */
+    using Click = hvd::UiClick;
 
     /** playClick은 화면 쪽이 클릭을 직접 칠 때 부른다 (입력 스레드가 놓쳤거나 맡지 않을 때). */
     MouseRouter (Session& sessionToUse, std::function<void (const Click&)> playClick);
@@ -40,7 +33,8 @@ public:
     /** 화면 스레드로 온 클릭. 입력 스레드가 맡고 있으면 맞춰 보고, 아니면 바로 친다. */
     void handleClick (int view, int spot, bool right);
 
-    /** tick마다 부른다. 40ms 안에 입력 스레드의 기록이 없는 클릭은 대신 치고, 어긋남이 세 번 이어지면 맡기기를 그만둔다. */
+    /** tick마다 부른다. 40ms 안에 입력 스레드의 기록이 없는 클릭은 대신 치고, 어긋남이 세 번 이어지면 맡기기를 그만둔다
+        (hvd::ClickMatcher). */
     void reconcile();
 
     /** 화면을 떠날 때: 자리를 거두고, 아직 맞춰 보지 못한 클릭은 친다. 다른 화면의 같은 자리를 눌러도 드럼이 울리지 않게. */
@@ -54,12 +48,12 @@ public:
     static juce::Rectangle<int> visibleScreenArea (const juce::Component& component);
 
 private:
+    void collectRawClicks();
+
     Session& session;
     std::function<void (const Click&)> playClick;
     std::shared_ptr<const hvd::MouseTargets> published;
-    std::vector<Click> uiClicks;                    // 입력 스레드가 친 것과 아직 맞춰 보지 않은 클릭
-    std::vector<Session::RawClick> rawClicks;       // 입력 스레드가 친 클릭 가운데 아직 짝을 찾지 못한 것
-    int failedClicks = 0;                           // 입력 스레드가 놓쳤거나 다른 자리를 친 클릭이 이어진 수
+    hvd::ClickMatcher matcher;
 
     JUCE_DECLARE_NON_COPYABLE (MouseRouter)
 };

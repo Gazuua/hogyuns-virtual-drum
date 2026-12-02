@@ -152,13 +152,9 @@ public:
     /** 입력 스레드가 넘겨받은 자리의 클릭을 맡고 있는지. true이면 화면 쪽은 그 클릭으로 치지 않는다. */
     bool isMouseTakenByInput() const;
 
-    /** 입력 스레드가 친 클릭 하나. 화면 쪽은 자기가 받은 클릭과 맞춰 보고, 입력 스레드가 놓친 클릭은 대신 친다. */
-    struct RawClick
-    {
-        int spot = -1;          // MouseTarget::spot
-        bool right = false;     // 오른쪽 단추 (멈춤)
-        double timeMs = 0.0;    // juce::Time::getMillisecondCounterHiRes()
-    };
+    /** 입력 스레드가 친 클릭 하나 (시각은 juce::Time::getMillisecondCounterHiRes()). 화면 쪽은 자기가 받은 클릭과 맞춰 보고,
+        입력 스레드가 놓친 클릭은 대신 친다. */
+    using RawClick = hvd::RawClick;
 
     bool popRawClick (RawClick& click) noexcept              { return rawClicks.pop (click); }
 

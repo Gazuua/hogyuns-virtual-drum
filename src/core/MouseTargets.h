@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -72,5 +73,131 @@ inline bool isSameClick (double rawMs, double receivedMs, double pressedMs) noex
 
     return rawMs <= pressedMs + 40.0 && rawMs >= pressedMs - 40.0;
 }
+
+/** 입력 스레드가 친 클릭 하나 (시각은 ms). */
+struct RawClick
+{
+    int spot = -1;          // MouseTarget::spot
+    bool right = false;     // 오른쪽 단추 (멈춤)
+    double timeMs = 0.0;    // 입력 스레드가 받은 때
+};
+
+/** 화면 스레드로 온 클릭 하나 (시각은 ms). */
+struct UiClick
+{
+    int view = 0;               // 화면이 정하는 구분 (그림과 타일 등)
+    int spot = -1;              // MouseTarget::spot
+    bool right = false;
+    double timeMs = 0.0;        // 화면 스레드가 받은 때
+    double pressedMs = 0.0;     // 누른 때의 어림. 화면 스레드가 바빴으면 timeMs보다 한참 이르다
+};
+
+/** 화면 스레드로 온 클릭을 입력 스레드가 친 기록과 짝짓는다. 화면 스레드에서만 쓴다.
+    짝은 누른 때가 가장 가까운 기록이다. 그보다 앞선 짝 없는 기록은 화면 쪽이 받지 못한 클릭
+    (자리 가장자리, 다른 단추를 누른 채 누른 단추)이라 버린다. 오래된 기록과 짝지으면 뒤 클릭이 줄줄이 밀린다. */
+class ClickMatcher
+{
+public:
+    static constexpr double waitMs = 40.0;       // 화면 클릭이 기록을 기다리는 시간. 지나면 입력 스레드가 놓친 것
+    static constexpr double keepMs = 10000.0;    // 짝 없는 기록을 두는 시간. 화면 스레드가 오래 바빴을 때를 위해 넉넉히
+    static constexpr int maxFailures = 3;        // 놓치거나 다른 자리를 친 일이 이만큼 이어지면 맡기기를 그만둔다
+
+    void addRaw (const RawClick& raw)            { raws.push_back (raw); }
+    void addUi (const UiClick& click)            { waiting.push_back (click); }
+
+    /** 기다리는 화면 클릭마다 짝을 찾는다. 짝 없이 waitMs가 지난 클릭은 play로 넘긴다 (입력 스레드가 놓쳤으니 대신 친다).
+        놓치거나 다른 자리를 친 일이 maxFailures번 이어졌으면 true. */
+    template <typename Play>
+    bool reconcile (double nowMs, Play&& play)
+    {
+        for (auto click = waiting.begin(); click != waiting.end();)
+        {
+            if (const auto match = findMatch (*click); match != raws.end())
+            {
+                failures = match->spot == click->spot ? 0 : failures + 1;
+                raws.erase (raws.begin(), match + 1);
+                click = waiting.erase (click);
+            }
+            else if (nowMs - click->timeMs >= waitMs)
+            {
+                play (*click);
+                ++failures;
+                click = waiting.erase (click);
+            }
+            else
+            {
+                ++click;
+            }
+        }
+
+        std::erase_if (raws, [nowMs] (const RawClick& old) { return old.timeMs < nowMs - keepMs; });
+        return failures >= maxFailures;
+    }
+
+    /** 입력 스레드가 맡지 않을 때 온 화면 클릭. 그래도 입력 스레드가 이미 친 기록이 있으면(맡기기를 막 그만둔 때
+        늦게 온 메시지) 그 기록을 지우고 true. */
+    bool takePlayed (const UiClick& click)
+    {
+        const auto match = findMatch (click);
+
+        if (match == raws.end())
+            return false;
+
+        raws.erase (raws.begin(), match + 1);
+        return true;
+    }
+
+    /** 기다리는 화면 클릭을 모두 거둔다. 입력 스레드가 이미 친 것은 빼고, 아직 아무도 치지 않은 것을 돌려준다. */
+    std::vector<UiClick> flush()
+    {
+        std::vector<UiClick> unplayed;
+
+        for (const auto& click : waiting)
+            if (! takePlayed (click))
+                unplayed.push_back (click);
+
+        waiting.clear();
+        failures = 0;
+        return unplayed;
+    }
+
+    void clear() noexcept
+    {
+        raws.clear();
+        waiting.clear();
+        failures = 0;
+    }
+
+    std::size_t getNumRaws() const noexcept      { return raws.size(); }
+    std::size_t getNumWaiting() const noexcept   { return waiting.size(); }
+
+private:
+    std::vector<RawClick> raws;       // 입력 스레드가 친 클릭 가운데 아직 짝을 찾지 못한 것. 시간순
+    std::vector<UiClick> waiting;     // 화면 스레드로 왔으나 아직 기록을 찾지 못한 것
+    int failures = 0;
+
+    /** 같은 단추로 친 기록 가운데 누른 때가 가장 가까운 것. 없으면 raws.end(). */
+    std::vector<RawClick>::iterator findMatch (const UiClick& click)
+    {
+        auto best = raws.end();
+        auto bestDistance = 0.0;
+
+        for (auto candidate = raws.begin(); candidate != raws.end(); ++candidate)
+        {
+            if (candidate->right != click.right || ! isSameClick (candidate->timeMs, click.timeMs, click.pressedMs))
+                continue;
+
+            const auto distance = std::abs (candidate->timeMs - click.pressedMs);
+
+            if (best == raws.end() || distance < bestDistance)
+            {
+                best = candidate;
+                bestDistance = distance;
+            }
+        }
+
+        return best;
+    }
+};
 
 } // namespace hvd

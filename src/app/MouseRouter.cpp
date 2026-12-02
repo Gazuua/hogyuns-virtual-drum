@@ -68,83 +68,56 @@ void MouseRouter::handleClick (int view, int spot, bool right)
     // 화면 스레드가 바빴으면 클릭을 늦게 받는다. 누른 때는 지금 처리하는 마우스 메시지가 생긴 시각으로 어림한다.
     const auto now = juce::Time::getMillisecondCounterHiRes();
     const Click click { view, spot, right, now, now - hvd::RawKeyboard::currentMessageAgeMs() };
+    collectRawClicks();
 
     if (! session.isMouseTakenByInput())
     {
-        playClick (click);
+        // 맡기기를 막 그만뒀으면 입력 스레드가 이미 친 클릭의 메시지가 늦게 올 수 있다. 그것은 다시 치지 않는다.
+        if (! matcher.takePlayed (click))
+            playClick (click);
+
         return;
     }
 
-    uiClicks.push_back (click);
+    matcher.addUi (click);
     reconcile();
+}
+
+void MouseRouter::collectRawClicks()
+{
+    Session::RawClick raw;
+
+    while (session.popRawClick (raw))
+        matcher.addRaw (raw);
 }
 
 void MouseRouter::reconcile()
 {
     // 화면 스레드로 온 클릭마다 입력 스레드가 같은 단추로 친 기록을 찾는다. 입력 스레드는 먼저 받으므로 기록이 먼저 와 있다.
-    // 40ms가 지나도 기록이 없으면 입력 스레드가 놓친 것이니 여기서 친다. 놓치거나 다른 자리를 친 일이 세 번 이어지면
-    // (화면 배율 계산이 어긋난 경우 등) 입력 스레드에 맡기기를 그만둔다.
-    const auto now = juce::Time::getMillisecondCounterHiRes();
-    Session::RawClick raw;
+    // 기록이 없으면 여기서 대신 치고, 놓치거나 다른 자리를 친 일이 이어지면(화면 배율 계산이 어긋난 경우 등) 맡기기를 그만둔다.
+    collectRawClicks();
 
-    while (session.popRawClick (raw))
-        rawClicks.push_back (raw);
+    if (! matcher.reconcile (juce::Time::getMillisecondCounterHiRes(), playClick))
+        return;
 
-    for (auto click = uiClicks.begin(); click != uiClicks.end();)
-    {
-        const auto match = std::find_if (rawClicks.begin(), rawClicks.end(), [&click] (const Session::RawClick& candidate)
-        {
-            return candidate.right == click->right && hvd::isSameClick (candidate.timeMs, click->timeMs, click->pressedMs);
-        });
+    session.giveUpMouseTakeover();
+    published = nullptr;
 
-        if (match != rawClicks.end())
-        {
-            failedClicks = match->spot == click->spot ? 0 : failedClicks + 1;
-            rawClicks.erase (match);
-            click = uiClicks.erase (click);
-        }
-        else if (now - click->timeMs >= 40.0)
-        {
-            playClick (*click);
-            ++failedClicks;
-            click = uiClicks.erase (click);
-        }
-        else
-        {
-            ++click;
-        }
-    }
-
-    // 화면 쪽이 받지 못한 클릭(자리 가장자리, 다른 프로그램의 창)의 기록은 10초 뒤에 버린다. 화면 스레드가 오래 바빴으면
-    // 밀린 클릭이 그 뒤의 tick보다 늦게 오므로 넉넉히 둔다. 오래된 기록은 시각이 맞지 않아 다른 클릭과 짝이 되지 않는다.
-    rawClicks.erase (std::remove_if (rawClicks.begin(), rawClicks.end(),
-                                     [now] (const Session::RawClick& old) { return old.timeMs < now - 10000.0; }),
-                     rawClicks.end());
-
-    if (failedClicks >= 3)
-    {
-        failedClicks = 0;
-        session.giveUpMouseTakeover();
-        published = nullptr;
-
-        for (const auto& click : uiClicks)
-            playClick (click);
-
-        uiClicks.clear();
-        rawClicks.clear();
-    }
+    // 기록은 남겨 둔다. 이미 친 클릭의 메시지가 늦게 오면 handleClick이 걸러 낸다.
+    for (const auto& click : matcher.flush())
+        playClick (click);
 }
 
 void MouseRouter::release()
 {
     published = nullptr;
     session.setMouseTargets (nullptr);
+    collectRawClicks();
 
-    for (const auto& click : uiClicks)
+    for (const auto& click : matcher.flush())
         playClick (click);
 
-    uiClicks.clear();
-    rawClicks.clear();
+    matcher.clear();
 }
 
 bool MouseRouter::isCoveredByOtherWindow (const juce::Component& owner, juce::Rectangle<int> area)
