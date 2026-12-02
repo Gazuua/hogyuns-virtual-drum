@@ -895,6 +895,10 @@ juce::String GamePage::startSong (int songIndex, bool autoplay)
 
     detail << "\n" << (drumless ? ko ("드럼 뺀 반주") : ko ("원곡 그대로"));
 
+    // 최고 기록은 이 설정과 상관없이 한 칸에 남으니, 켠 판인지 보이게 한다.
+    if (setup.relaxedLanes)
+        detail << ui::separator() << ko ("비슷한 악기 인정");
+
     playingFile = song.file;
     playingLevel = level;
 
