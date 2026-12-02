@@ -251,6 +251,8 @@ void RawKeyboard::threadMain()
 }
 
 //==============================================================================
+// 창·메시지 도우미
+
 bool RawKeyboard::clientOriginOf (void* nativeWindowHandle, int& x, int& y, double& scale)
 {
     auto* window = static_cast<HWND> (nativeWindowHandle);
@@ -289,6 +291,9 @@ double RawKeyboard::currentMessageAgeMs() noexcept
     const auto age = static_cast<std::int32_t> (GetTickCount() - static_cast<DWORD> (GetMessageTime()));
     return age > 0 && age < 60000 ? static_cast<double> (age) : 0.0;
 }
+
+//==============================================================================
+// 페달 (화면 스레드)
 
 std::vector<RawKeyboard::Device> RawKeyboard::listDevices()
 {

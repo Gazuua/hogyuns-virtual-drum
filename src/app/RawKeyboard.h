@@ -77,18 +77,24 @@ public:
     void setRequireActiveWindow (bool shouldRequire) noexcept   { requireActiveWindow.store (shouldRequire); }
 
     //==============================================================================
-    // 페달. 아래 함수들은 화면 스레드에서 부른다.
+    // 창·메시지 도우미. 키보드 입력과는 따로지만, windows.h를 이 파일에만 두려고 여기 있다.
+    // 상태가 없어 부르는 스레드에서 바로 돈다.
 
-    /** 검사용: 창의 클라이언트 영역 왼쪽 위의 화면 좌표(모니터의 실제 화소)와 그 창의 화면 배율(DPI / 96). 실패하면 false. */
+    /** 창의 클라이언트 영역 왼쪽 위의 화면 좌표(모니터의 실제 화소)와 그 창의 화면 배율(DPI / 96). 실패하면 false.
+        --mousecheck가 JUCE의 좌표 계산과 견주는 데 쓴다. */
     static bool clientOriginOf (void* nativeWindowHandle, int& x, int& y, double& scale);
 
-    /** 검사용: 이 스레드에서 WindowFromPoint를 부르는 데 걸린 시간(ms). 입력 스레드가 클릭마다 부른다.
-        그 자리의 창이 expectedWindow(의 자식)이면 foundExpected가 true다. x, y는 모니터의 실제 화소. */
+    /** 부른 스레드에서 WindowFromPoint를 부르는 데 걸린 시간(ms). 입력 스레드가 클릭마다 부르는 것과 같은 호출이다.
+        --mousecheck의 일꾼 스레드가 화면 스레드가 바쁠 때 잰다. 그 자리의 창이 expectedWindow(의 자식)이면
+        foundExpected가 true다. x, y는 모니터의 실제 화소. */
     static double windowFromPointMs (int x, int y, void* expectedWindow, bool& foundExpected);
 
-    /** 이 스레드가 지금 처리하는 메시지(마우스 클릭 등)가 생긴 뒤 흐른 시간(ms, 약 16ms 단위). 모르면 0.
-        화면 스레드가 바빠 클릭을 늦게 받았을 때, 누른 때를 어림하는 데 쓴다. */
+    /** 부른 스레드가 지금 처리하는 메시지(마우스 클릭 등)가 생긴 뒤 흐른 시간(ms, 약 16ms 단위). 모르면 0.
+        화면 스레드가 클릭을 늦게 받았을 때 누른 때를 어림하는 데 쓴다 (MouseRouter). */
     static double currentMessageAgeMs() noexcept;
+
+    //==============================================================================
+    // 페달. 아래 함수들은 화면 스레드에서 부른다.
 
     /** 지금 꽂혀 있는 키보드 장치들 (풋스위치도 키보드로 잡힌다). */
     static std::vector<Device> listDevices();
@@ -113,6 +119,8 @@ public:
     std::vector<double> getReportTimes (bool fromPedal) const;
 
     //==============================================================================
+    // 입력 스레드. 검사할 때는 스레드 없이 직접 부를 수 있다.
+
     /** 키보드 메시지 하나를 처리한다. 입력 스레드가 부르며, 검사할 때는 직접 부를 수 있다.
         makeCode와 flags는 RAWKEYBOARD의 MakeCode, Flags 값이다. timeUs는 메시지를 받은 시각(마이크로초)이고
         음수이면 지금 시각을 쓴다. */
