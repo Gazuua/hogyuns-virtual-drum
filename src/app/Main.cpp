@@ -2963,6 +2963,55 @@ private:
         runner.stop();
     }
 
+    /** 영상의 [세로]는 반주·녹음 화면과 연습 기록 화면에 하나씩 있다. 한쪽에서 바꾸면 다른 쪽도 그 화면을 볼 때 따라간다. */
+    void checkPortraitToggles (SelfTest& test)
+    {
+        auto& session = headless->getSession();
+        auto& trackPage = headless->getPage (MainComponent::pageIndexFromName ("track"));
+        auto& practicePage = headless->getPage (MainComponent::pageIndexFromName ("practice"));
+        test.report << "\n[portrait toggles]\n";
+
+        const auto toggleOf = [] (juce::Component& page) -> juce::ToggleButton*
+        {
+            for (auto* child : page.getChildren())
+                if (auto* toggle = dynamic_cast<juce::ToggleButton*> (child); toggle != nullptr && toggle->getButtonText() == ko ("세로"))
+                    return toggle;
+
+            return nullptr;
+        };
+
+        auto* onTrack = toggleOf (trackPage);
+        auto* onPractice = toggleOf (practicePage);
+
+        if (onTrack == nullptr || onPractice == nullptr)
+        {
+            test.expect (false, "both pages have a portrait toggle");
+            return;
+        }
+
+        const auto before = static_cast<bool> (session.getSetting ("videoPortrait", false));
+
+        // 사용자가 누른 것처럼: 체크를 바꾸고 누름 처리를 부른다.
+        const auto click = [] (juce::ToggleButton& toggle)
+        {
+            toggle.setToggleState (! toggle.getToggleState(), juce::dontSendNotification);
+            toggle.onClick();
+        };
+
+        headless->showPage (MainComponent::pageIndexFromName ("track"));
+        click (*onTrack);
+        headless->showPage (MainComponent::pageIndexFromName ("practice"));
+        practicePage.tick();
+        test.expect (onPractice->getToggleState() == ! before, "the practice page follows a portrait change made on the track page");
+
+        click (*onPractice);
+        headless->showPage (MainComponent::pageIndexFromName ("track"));
+        trackPage.tick();
+        test.expect (onTrack->getToggleState() == before, "the track page follows a portrait change made on the practice page");
+
+        session.setSetting ("videoPortrait", before);    // 검사가 바꾼 설정을 되돌린다
+    }
+
     GamePage& gamePage()
     {
         return dynamic_cast<GamePage&> (headless->getPage (MainComponent::pageIndexFromName ("game")));
@@ -3227,6 +3276,7 @@ private:
             checkDeviceRecovery (*test);
             checkNoticeBand (*test);
             checkGameTiming (*test);
+            checkPortraitToggles (*test);
         }
         }
 

@@ -414,9 +414,6 @@ void TrackPage::refresh()
     videoButton.setButtonText (marking ? ko ("정지") : session.isMakingVideo() ? ko ("취소") : ko ("녹화"));
     videoButton.setToggleState (marking, juce::dontSendNotification);
 
-    // [세로]는 연습 기록 화면에도 있다. 거기서 바꾼 것을 따라간다.
-    portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
-
     const auto takeRecording = session.isTakeRecording();
     const auto takePlaying = session.isTakePlaying();
     takeRecordButton.setButtonText (takeRecording ? ko ("정지") : ko ("기록"));
@@ -554,6 +551,9 @@ void TrackPage::tick()
 
     auto& track = session.getTrack();
     bar.update (track);
+
+    // [세로]는 연습 기록 화면에도 있다. 거기서 바꾼 것을 화면에 들어오자마자 따라간다.
+    portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
 
     if (++tickCount % 6 != 0)
         return;

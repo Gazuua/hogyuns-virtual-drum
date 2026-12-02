@@ -952,6 +952,9 @@ void PracticePage::updateVideo()
     double from = 0.0, to = 0.0;
     videoButton.setButtonText (making ? ko ("취소") : flowChart.getSelection (from, to) ? ko ("구간 영상") : ko ("영상 만들기"));
 
+    // [세로]는 반주·녹음 화면에도 있다. 거기서 바꾼 것을 따라간다.
+    portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
+
     if (text != videoLabel.getText())
     {
         const auto wasEmpty = videoLabel.getText().isEmpty();
