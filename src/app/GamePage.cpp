@@ -206,11 +206,12 @@ GamePage::GamePage (Session& sessionToUse)
     useSeparator = library.isSeparatorInstalled() && static_cast<bool> (session.getSetting ("gameSeparator", true));
     library.setUseSeparator (useSeparator);
 
-    // 연주 중: 아래 줄 [오토] ... [멈춤 (Esc)]   [그만하기]
+    // 연주 중: 아래 줄 [오토] ... [그만하기]   [멈춤 (Esc)]
+    // [그만하기]는 멈춘 동안에만 보인다. 레인을 마우스로 치다가 잘못 눌러 판이 끝나지 않게.
     ui::setupButton (*this, pauseButton, {}, [this]
     {
         runner.setPaused (runner.getState() == GameRunner::State::playing);
-        updatePauseText();
+        updatePlayButtons();
     });
 
     ui::setupButton (*this, stopButton, ko ("그만하기"), [this] { endPlay(); });
@@ -966,9 +967,11 @@ void GamePage::finished()
     setPlayView (true);
 }
 
-void GamePage::updatePauseText()
+void GamePage::updatePlayButtons()
 {
-    pauseButton.setButtonText (runner.getState() == GameRunner::State::paused ? ko ("계속 (Esc)") : ko ("멈춤 (Esc)"));
+    const auto paused = runner.getState() == GameRunner::State::paused;
+    pauseButton.setButtonText (paused ? ko ("계속 (Esc)") : ko ("멈춤 (Esc)"));
+    stopButton.setVisible (playView && paused);
 }
 
 void GamePage::setPlayView (bool shouldShowPlay)
@@ -994,13 +997,12 @@ void GamePage::setPlayView (bool shouldShowPlay)
 
     highway.setVisible (playView);
     pauseButton.setVisible (playView && ! done);
-    stopButton.setVisible (playView && ! done);
     playAutoToggle.setVisible (playView && ! done);
     playAutoToggle.setToggleState (runner.isAutoplay(), juce::dontSendNotification);
     retryButton.setVisible (done);
     backButton.setVisible (done);
     applyOffsetButton.setVisible (done);
-    updatePauseText();
+    updatePlayButtons();
 
     resized();
     repaint();
@@ -1027,7 +1029,7 @@ void GamePage::pageHidden()
     if (runner.getState() == GameRunner::State::playing)
     {
         runner.setPaused (true);
-        updatePauseText();
+        updatePlayButtons();
     }
 }
 
@@ -1153,11 +1155,11 @@ void GamePage::resized()
 
     if (playView)
     {
-        // 아래 줄: [오토] ......... [멈춤 (Esc)]   [그만하기]
+        // 아래 줄: [오토] ......... ([그만하기])   [멈춤 (Esc)]. [그만하기]는 멈춘 동안에만 나오고, 멈춤 버튼은 자리를 지킨다.
         auto bottom = area.removeFromBottom (30);
-        stopButton.setBounds (bottom.removeFromRight (96));
-        bottom.removeFromRight (ui::space::large);
         pauseButton.setBounds (bottom.removeFromRight (110));
+        bottom.removeFromRight (ui::space::large);
+        stopButton.setBounds (bottom.removeFromRight (96));
         playAutoToggle.setBounds (bottom.removeFromLeft (90));
 
         area.removeFromBottom (ui::space::small);

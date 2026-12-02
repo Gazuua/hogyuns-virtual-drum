@@ -64,7 +64,7 @@ private:
     void setSettingsOpen (bool shouldOpen);
     void showChartMenu();
     void analyseMissing();
-    void updatePauseText();
+    void updatePlayButtons();
     void beginPlay (const juce::File& audio, GameRunner::Setup setup, const juce::String& title, const juce::String& detail);
     void finished();
     void startSelected();
