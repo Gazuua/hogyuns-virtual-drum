@@ -2410,6 +2410,45 @@ void testEngineSecondsAcrossRates()
     CHECK (std::abs (engine.secondsAt (oneSecond / 2) - 0.5) < 1.0e-9);    // 바뀌기 전의 시각은 그때의 샘플레이트로
 }
 
+/** 장치가 멈춘 동안 쌓인 지시: 다시 열 때(prepare) 킷과 패드 설정은 받고, 타격과 이어 치기는 버린다.
+    그대로 두면 다시 열리는 첫 블록에서 쌓인 타격이 한꺼번에 울린다. */
+void testPrepareDropsQueuedHits()
+{
+    auto kit = makeImpulseKit();
+
+    hvd::Engine engine;
+    engine.prepare (48000.0);
+
+    setKit (engine, kit);
+
+    hvd::PadParams half;
+    half.volume = 0.5f;
+    setPadParams (engine, 0, half);
+
+    for (int i = 0; i < 100; ++i)
+        hit (engine, i % 3);
+
+    hvd::EngineCommand start;
+    start.type = hvd::EngineCommand::Type::runnerStart;
+    start.runnerId = 7;
+    start.pad = 1;
+    start.runner.intervalSamples = 1000.0;
+    engine.postFromInput (start);
+
+    hvd::EngineCommand fromMidi;
+    fromMidi.pad = 2;
+    engine.postFromAux (fromMidi);
+
+    engine.prepare (48000.0);    // 장치를 다시 연다
+    CHECK (findOnsets (render (engine, 4096)).empty());
+    CHECK (engine.getActiveRunnerCount() == 0);
+
+    hit (engine, 0);
+    const auto onsets = findOnsets (render (engine, 64));
+    CHECK (onsets.size() == 1 && isNear (onsets[0].value, 0.5f));    // 킷과 패드 설정은 받았다
+    engine.detachKit();
+}
+
 /** 세기가 NaN이 되어도 소리와 이펙트가 NaN으로 물들지 않는다. */
 void testNonFiniteVelocity()
 {
@@ -4431,6 +4470,7 @@ int hvd::runCoreTests (std::string& log)
         testHitAtAndAux,
         testHitOrigin,
         testEngineSecondsAcrossRates,
+        testPrepareDropsQueuedHits,
         testNonFiniteVelocity,
         testEffects,
         testPeakLimiter,

@@ -108,6 +108,7 @@ public:
 
     Engine() = default;
 
+    /** 오디오가 멈춰 있을 때 부른다. 울리던 소리를 멈추고, 멈춘 동안 쌓인 지시 가운데 킷·패드 설정은 받고 타격은 버린다. */
     void prepare (double newSampleRate) noexcept;
 
     bool postFromInput (const EngineCommand& command) noexcept;
@@ -235,6 +236,7 @@ private:
     };
 
     void handle (const EngineCommand& command) noexcept;
+    void takeQueuedSettings() noexcept;
     void renderBlock (float* left, float* right, float* click, int numFrames) noexcept;
     void runRunners (int numFrames) noexcept;
     void emitRunnerHit (Runner& runner, int offset) noexcept;

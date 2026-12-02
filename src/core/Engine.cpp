@@ -38,6 +38,7 @@ void Engine::prepare (double newSampleRate) noexcept
     stopAllRunners();
     runnerResets.fetch_add (1, std::memory_order_release);
     numScheduled = 0;
+    takeQueuedSettings();
 
     metronomeWasOn = false;
     samplesToNextBeat = 0.0;
@@ -68,6 +69,30 @@ double Engine::secondsAt (std::uint64_t clockValue) const noexcept
     const auto samples = static_cast<double> (static_cast<std::int64_t> (clockValue - baseClock));
     const auto rateToUse = samples < 0.0 && earlierRate > 0.0 ? earlierRate : rate;
     return baseSeconds + samples / (rateToUse > 0.0 ? rateToUse : 48000.0);
+}
+
+void Engine::takeQueuedSettings() noexcept
+{
+    // 장치가 멈춘 동안에도 키와 화면은 지시를 보낸다. 그대로 두면 다시 열린 첫 블록에서 쌓인 타격이 한꺼번에 울리고,
+    // 큐가 차서 뒤에 온 킷 바꾸기가 버려질 수 있다. 상태를 바꾸는 지시만 받고 타격과 이어 치기는 버린다.
+    // prepare()는 오디오 콜백이 돌지 않을 때 불리므로 여기서 큐를 꺼내도 render()와 겹치지 않는다.
+    EngineCommand command;
+
+    const auto takeSetting = [this, &command]() noexcept
+    {
+        if (command.type == EngineCommand::Type::setKit || command.type == EngineCommand::Type::setPadParams
+            || command.type == EngineCommand::Type::setLiveVelocityScale)
+            handle (command);
+    };
+
+    while (controlQueue->pop (command))
+        takeSetting();
+
+    while (inputQueue->pop (command))
+        takeSetting();
+
+    while (auxQueue->pop (command))
+        takeSetting();
 }
 
 void Engine::setFxSettings (const FxSettings& settings) noexcept
