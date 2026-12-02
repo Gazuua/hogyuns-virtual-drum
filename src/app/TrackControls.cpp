@@ -22,7 +22,7 @@ void rewind (Session& session)
 
 juce::String playText (Session& session)
 {
-    return session.getTrack().isPlaying() ? ko ("정지") : ko ("재생");
+    return session.getTrack().isPlaying() ? ko ("멈춤") : ko ("재생");    // 자리를 남기는 일시정지 (게임과 같은 말)
 }
 
 bool load (Session& session, const juce::File& file)

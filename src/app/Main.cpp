@@ -2410,7 +2410,7 @@ private:
             }
 
             // 반주 화면과 연주 화면의 반주 줄이 함께 쓰는 동작. 반복 구간은 재생기의 값 하나만 본다.
-            test->expect (transport::hasTrack (s) && transport::playText (s) == ko ("정지"), "the track strip sees a playing track");
+            test->expect (transport::hasTrack (s) && transport::playText (s) == ko ("멈춤"), "the track strip sees a playing track");
             s.getTrack().setLoop (1.0, 2.0, true);
             test->expect (s.getTrack().isLoopEnabled() && s.getTrack().getLoopStart() == 1.0 && s.getTrack().getLoopEnd() == 2.0,
                           "the player keeps the loop for every screen");
