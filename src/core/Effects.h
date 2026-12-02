@@ -47,7 +47,10 @@ class MasterFx
 public:
     void prepare (double newSampleRate);
 
-    /** left, right를 제자리에서 처리한다. sendLeft, sendRight는 리버브로 보낼 신호다. */
+    /** left, right를 제자리에서 처리한다. sendLeft, sendRight는 리버브로 보낼 신호다. 리버브가 꺼져 있으면(크기 0)
+        보내는 신호를 모으지 않아도 되므로 nullptr를 줘도 된다 (꺼지며 줄어드는 잔향에는 새 소리를 넣지 않는다).
+
+        EQ 값과 리버브 크기는 한 번에 바꾸지 않고 짧게 옮겨 간다 (계단처럼 바뀌면 지퍼 소리나 딸깍 소리가 난다). */
     void process (float* left, float* right, const float* sendLeft, const float* sendRight,
                   int numFrames, const FxSettings& settings) noexcept;
 
@@ -85,13 +88,16 @@ private:
     static constexpr int numCombs = 8;
     static constexpr int numAllpasses = 4;
 
-    void updateEq (const FxSettings& settings) noexcept;
+    void processEq (float* left, float* right, int numFrames) noexcept;
+    void updateEq() noexcept;
     void clearReverb() noexcept;
 
     double sampleRate = 48000.0;
     FxSettings current;
+    std::array<float, 3> eqDb {};    // 지금 거는 저음·중음·고음 (dB). current의 값으로 옮겨 가는 중일 수 있다
     bool eqActive = false;
     bool reverbWasActive = false;
+    float wet = 0.0f;                // 지금 거는 리버브 크기. current의 값으로 옮겨 간다
 
     Biquad lowShelf, midPeak, highShelf;
 

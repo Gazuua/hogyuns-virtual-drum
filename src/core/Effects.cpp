@@ -16,6 +16,14 @@ constexpr int combLengths[] = { 1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 }
 constexpr int allpassLengths[] = { 556, 441, 341, 225 };
 constexpr int stereoSpread = 23;
 
+// EQ 값을 옮겨 가는 빠르기와, 그동안 계수를 새로 셈하는 간격. 18dB를 90ms에 옮긴다 (한 번에 0.13dB).
+constexpr double eqSlewDbPerSecond = 200.0;
+constexpr int eqStepFrames = 32;
+
+// 리버브 크기를 0에서 끝까지 옮기는 시간. 끄면 잔향이 이만큼에 걸쳐 줄어든다.
+constexpr double reverbFadeSeconds = 0.02;
+constexpr float fullWet = 1.5f;    // 리버브 크기 1일 때 잔향에 곱하는 값
+
 struct Coefficients
 {
     float b0, b1, b2, a1, a2;
@@ -90,12 +98,15 @@ void MasterFx::prepare (double newSampleRate)
     envelope = 0.0f;
     gainReductionDb = 0.0f;
     reverbWasActive = false;
+    wet = 0.0f;
 
     current = {};
-    updateEq (current);
+    eqDb = {};
+    eqActive = false;
+    updateEq();
 }
 
-void MasterFx::updateEq (const FxSettings& settings) noexcept
+void MasterFx::updateEq() noexcept
 {
     const auto apply = [] (Biquad& filter, const Coefficients& c)
     {
@@ -106,11 +117,52 @@ void MasterFx::updateEq (const FxSettings& settings) noexcept
         filter.a2 = c.a2;
     };
 
-    apply (lowShelf, makeFilter (0, sampleRate, 150.0, settings.eqLowDb, 0.707));
-    apply (midPeak, makeFilter (1, sampleRate, 1000.0, settings.eqMidDb, 0.8));
-    apply (highShelf, makeFilter (2, sampleRate, 6000.0, settings.eqHighDb, 0.707));
+    apply (lowShelf, makeFilter (0, sampleRate, 150.0, eqDb[0], 0.707));
+    apply (midPeak, makeFilter (1, sampleRate, 1000.0, eqDb[1], 0.8));
+    apply (highShelf, makeFilter (2, sampleRate, 6000.0, eqDb[2], 0.707));
+}
 
-    eqActive = settings.eqLowDb != 0.0f || settings.eqMidDb != 0.0f || settings.eqHighDb != 0.0f;
+void MasterFx::processEq (float* left, float* right, int numFrames) noexcept
+{
+    const float targets[] = { current.eqLowDb, current.eqMidDb, current.eqHighDb };
+    const auto maxStep = static_cast<float> (eqSlewDbPerSecond * eqStepFrames / sampleRate);
+    float* const channels[] = { left, right };
+
+    for (int done = 0; done < numFrames;)
+    {
+        const auto settled = eqDb[0] == targets[0] && eqDb[1] == targets[1] && eqDb[2] == targets[2];
+        const auto count = settled ? numFrames - done : std::min (eqStepFrames, numFrames - done);
+
+        if (! settled)
+        {
+            for (std::size_t band = 0; band < eqDb.size(); ++band)
+                eqDb[band] += std::clamp (targets[band] - eqDb[band], -maxStep, maxStep);
+
+            updateEq();
+        }
+
+        const auto active = eqDb[0] != 0.0f || eqDb[1] != 0.0f || eqDb[2] != 0.0f;
+
+        // 꺼져 있던 동안의 필터 상태는 몇 분 전 소리의 것이다. 다시 켤 때 지워야 한 번 튀지 않는다.
+        if (active && ! eqActive)
+            for (auto* filter : { &lowShelf, &midPeak, &highShelf })
+                filter->z1 = filter->z2 = {};
+
+        eqActive = active;
+
+        if (eqActive)
+        {
+            for (std::size_t channel = 0; channel < 2; ++channel)
+            {
+                auto* samples = channels[channel] + done;
+
+                for (int i = 0; i < count; ++i)
+                    samples[i] = highShelf.process (midPeak.process (lowShelf.process (samples[i], channel), channel), channel);
+            }
+        }
+
+        done += count;
+    }
 }
 
 void MasterFx::clearReverb() noexcept
@@ -132,27 +184,11 @@ void MasterFx::clearReverb() noexcept
 void MasterFx::process (float* left, float* right, const float* sendLeft, const float* sendRight,
                         int numFrames, const FxSettings& settings) noexcept
 {
-    if (settings != current)
-    {
-        if (settings.eqLowDb != current.eqLowDb || settings.eqMidDb != current.eqMidDb || settings.eqHighDb != current.eqHighDb)
-            updateEq (settings);
-
-        current = settings;
-    }
-
+    current = settings;
     float* const channels[] = { left, right };
 
     // 1. EQ
-    if (eqActive)
-    {
-        for (std::size_t channel = 0; channel < 2; ++channel)
-        {
-            auto* samples = channels[channel];
-
-            for (int i = 0; i < numFrames; ++i)
-                samples[i] = highShelf.process (midPeak.process (lowShelf.process (samples[i], channel), channel), channel);
-        }
-    }
+    processEq (left, right, numFrames);
 
     // 2. 컴프레서. 양쪽 채널 중 큰 쪽을 보고 똑같이 줄여 소리의 위치가 흔들리지 않게 한다.
     if (current.compAmount > 0.0f)
@@ -198,25 +234,34 @@ void MasterFx::process (float* left, float* right, const float* sendLeft, const 
     }
 
     // 3. 리버브. 컴프레서 뒤에 더해 잔향이 눌려 펌핑되지 않게 한다.
-    const auto reverbActive = current.reverbLevel > 0.0f;
+    // 크기는 20ms에 걸쳐 옮겨 간다. 끄면 울리던 잔향을 그만큼에 걸쳐 줄인 뒤 멈춘다 (한 샘플에 끊으면 딸깍 소리가 난다).
+    const auto targetWet = current.reverbLevel > 0.0f ? fullWet * std::min (current.reverbLevel, 1.0f) : 0.0f;
 
-    if (reverbActive && ! reverbWasActive)
-        clearReverb();    // 꺼져 있던 동안의 오래된 잔향을 지운다
-
-    reverbWasActive = reverbActive;
-
-    if (! reverbActive)
+    if (targetWet <= 0.0f && wet <= 0.0f)
+    {
+        reverbWasActive = false;
         return;
+    }
+
+    if (! reverbWasActive)
+    {
+        clearReverb();    // 꺼져 있던 동안의 오래된 잔향을 지운다
+        wet = 0.0f;
+    }
+
+    reverbWasActive = true;
 
     const auto feedback = 0.70f + 0.28f * std::clamp (current.reverbSize, 0.0f, 1.0f);
     const auto damp = 0.05f + 0.40f * std::clamp (current.reverbDamp, 0.0f, 1.0f);
-    const auto wet = 3.0f * 0.5f * std::min (current.reverbLevel, 1.0f);
-    const float* const sends[] = { sendLeft, sendRight };
+    const auto wetStep = static_cast<float> (fullWet / std::max (1.0, reverbFadeSeconds * sampleRate));
+    const auto hasSend = sendLeft != nullptr && sendRight != nullptr;
 
     for (int i = 0; i < numFrames; ++i)
     {
+        wet += std::clamp (targetWet - wet, -wetStep, wetStep);
+
         // 양쪽 입력을 섞어 넣고, 채널마다 길이가 조금 다른 지연선으로 좌우가 다른 잔향을 만든다.
-        const auto input = (sends[0][i] + sends[1][i]) * 0.015f;
+        const auto input = hasSend ? (sendLeft[i] + sendRight[i]) * 0.015f : 0.0f;
 
         for (std::size_t channel = 0; channel < 2; ++channel)
         {

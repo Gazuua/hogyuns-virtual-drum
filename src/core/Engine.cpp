@@ -4,6 +4,11 @@
 #include <cmath>
 #include <utility>
 
+#if defined (_M_X64) || defined (__x86_64__) || defined (__SSE2__)
+ #include <xmmintrin.h>
+ #define HVD_HAS_MXCSR 1
+#endif
+
 #include "Loudness.h"
 
 namespace hvd
@@ -16,6 +21,23 @@ constexpr double twoPi = 6.283185307179586;
 constexpr double clickSeconds = 0.04;
 constexpr double clickFrequency = 1320.0;
 constexpr double accentClickFrequency = 1760.0;
+
+/** 아주 작은 수(denormal)를 0으로 다룬다. 조용한 구간이 길면 컴프레서·EQ·리버브의 상태가 denormal로 내려가
+    계산이 수십 배 느려진다. 오디오 콜백은 JUCE가 이미 켜 두지만, 영상 만들기처럼 다른 스레드에서 render()를
+    부르는 곳도 있어 여기서 켜고 끝나면 되돌린다. */
+class ScopedFlushDenormals
+{
+public:
+#ifdef HVD_HAS_MXCSR
+    ScopedFlushDenormals() noexcept    : saved (_mm_getcsr())    { _mm_setcsr (saved | flushToZero | denormalsAreZero); }
+    ~ScopedFlushDenormals()                                      { _mm_setcsr (saved); }
+
+private:
+    static constexpr unsigned int flushToZero = 0x8000;         // _MM_FLUSH_ZERO_ON
+    static constexpr unsigned int denormalsAreZero = 0x0040;    // _MM_DENORMALS_ZERO_ON
+    unsigned int saved;
+#endif
+};
 
 } // namespace
 
@@ -230,6 +252,7 @@ float Engine::nextRandom() noexcept
 
 void Engine::render (float* const* outputs, int numChannels, int numFrames, float* clickOutput) noexcept
 {
+    const ScopedFlushDenormals flushDenormals;
     EngineCommand command;
 
     while (controlQueue->pop (command))

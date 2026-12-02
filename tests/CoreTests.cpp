@@ -2614,6 +2614,26 @@ void testEffects()
         CHECK (isNear (next.left[19000], 0.25f, 0.005f));
     }
 
+    // EQ 값을 크게 바꿔도 계수를 한 번에 바꾸지 않고 짧게 옮겨 간다 (블록마다 계단처럼 바뀌면 지퍼 소리가 난다)
+    {
+        hvd::Kit kit;
+        kit.samples.push_back (makeConstantSample (0.25f, 48000));
+        kit.pads.push_back (makePad ("a", 0));
+
+        hvd::Engine engine;
+        engine.prepare (48000.0);
+        setKit (engine, kit);
+        hit (engine, 0);
+        render (engine, 4800);
+
+        hvd::FxSettings settings;
+        settings.eqLowDb = 18.0f;    // 0 Hz에서 약 7.9배
+        engine.setFxSettings (settings);
+        const auto block = render (engine, 9600);
+        CHECK (block.left[480] < 0.25f * 2.0f);                         // 10ms 뒤에는 아직 다 오르지 않았다
+        CHECK (isNear (block.left[9000], 0.25f * 7.943f, 0.02f));      // 0.2초 안에 다 오른다
+    }
+
     // 컴프레서: 큰 신호를 줄이고, 줄인 양을 알려 준다
     {
         hvd::Kit kit;
@@ -2670,9 +2690,23 @@ void testEffects()
         hit (engine, 0);
         CHECK (tailEnergy() > 0.01);
 
+        // 끄면 울리던 잔향을 한 샘플에 끊지 않고 20ms에 걸쳐 줄인 뒤 조용해진다
         settings.reverbLevel = 0.0f;
         engine.setFxSettings (settings);
-        CHECK (tailEnergy() == 0.0);    // 끄면 바로 조용해진다
+        const auto fading = render (engine, 2400);
+        const auto peak = [&fading] (std::size_t begin, std::size_t end)
+        {
+            auto most = 0.0f;
+
+            for (auto i = begin; i < end; ++i)
+                most = std::max ({ most, std::fabs (fading.left[i]), std::fabs (fading.right[i]) });
+
+            return most;
+        };
+
+        CHECK (peak (0, 16) > 0.0f);
+        CHECK (peak (1000, 2400) == 0.0f);
+        CHECK (tailEnergy() == 0.0);
     }
 }
 
