@@ -44,7 +44,11 @@ void TrackPlayer::prepare (double deviceSampleRate)
 
 bool TrackPlayer::setTrack (const TrackData* newTrack) noexcept
 {
-    return incoming.push (newTrack);
+    if (! incoming.push (newTrack))
+        return false;
+
+    requestSerial.fetch_add (1, std::memory_order_release);
+    return true;
 }
 
 const TrackData* TrackPlayer::popRetiredTrack() noexcept
@@ -261,20 +265,38 @@ void TrackPlayer::generateFrame() noexcept
 
 void TrackPlayer::render (float* left, float* right, int numFrames) noexcept
 {
+    // 요청 쪽은 값을 바꾼 뒤 번호를 올린다. 번호를 먼저 읽으면 그 번호까지의 요청은 이번에 모두 보인다.
+    const auto serial = requestSerial.load (std::memory_order_acquire);
     const TrackData* newTrack = nullptr;
 
     while (incoming.pop (newTrack))
         applyTrack (newTrack);
 
-    if (track == nullptr || track->frames() < 4)
+    const auto noTrack = [this, serial]() noexcept
     {
         // 곡이 없으면 진행 중이 아니다. 이 표시를 그대로 두면 곡을 닫은 뒤에도 "재생 중"으로 남는다.
         renderActive.store (false, std::memory_order_relaxed);
+        renderSerial.store (serial, std::memory_order_relaxed);
+    };
+
+    if (track == nullptr || track->frames() < 4)
+    {
+        noTrack();
         return;
     }
 
-    if (const auto target = seekRequest.exchange (noSeek, std::memory_order_relaxed); target > noSeek * 0.5)
+    if (const auto target = seekRequest.exchange (noSeek, std::memory_order_acquire); target > noSeek * 0.5)
     {
+        // 곡을 연 바로 뒤에 건 이동이면 그 곡이 방금 들어왔을 수 있다. 먼저 받아야 이동이 옛 곡에 쓰이고 사라지지 않는다.
+        while (incoming.pop (newTrack))
+            applyTrack (newTrack);
+
+        if (track == nullptr || track->frames() < 4)
+        {
+            noTrack();
+            return;
+        }
+
         const auto last = static_cast<double> (track->frames() - 1);
         analysisPosition = std::min (std::floor (target * track->sampleRate), last);
         skipSearch = true;
@@ -298,6 +320,7 @@ void TrackPlayer::render (float* left, float* right, int numFrames) noexcept
 
     renderStart.store (audibleFrame() / track->sampleRate, std::memory_order_relaxed);
     renderActive.store (wantPlay || currentGain > 1.0e-5f, std::memory_order_relaxed);
+    renderSerial.store (serial, std::memory_order_relaxed);
 
     if (! wantPlay && currentGain <= 1.0e-5f)
     {

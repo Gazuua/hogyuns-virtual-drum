@@ -261,6 +261,7 @@ AudioHost::TrackSync AudioHost::getTrackSync() const noexcept
         sync.position = syncPosition.load (std::memory_order_relaxed);
         sync.speed = syncSpeed.load (std::memory_order_relaxed);
         sync.active = syncActive.load (std::memory_order_relaxed);
+        sync.serial = syncSerial.load (std::memory_order_relaxed);
 
         if ((before & 1u) == 0 && syncSequence.load (std::memory_order_acquire) == before)
             break;
@@ -377,6 +378,7 @@ void AudioHost::processChunk (float* const* outputs, int numOutputChannels, int 
     syncPosition.store (track.getRenderStartPosition(), std::memory_order_relaxed);
     syncSpeed.store (track.getSpeed(), std::memory_order_relaxed);
     syncActive.store (track.wasRenderActive(), std::memory_order_relaxed);
+    syncSerial.store (track.getRenderSerial(), std::memory_order_relaxed);
     syncSequence.store (sequence + 2, std::memory_order_release);
 
     if (recorder != nullptr && withTrack)

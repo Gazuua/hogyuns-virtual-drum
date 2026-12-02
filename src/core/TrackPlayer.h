@@ -39,8 +39,20 @@ public:
     const TrackData* popRetiredTrack() noexcept;
     const TrackData* detachTrack() noexcept;
 
-    void setPlaying (bool shouldPlay) noexcept    { playing.store (shouldPlay, std::memory_order_relaxed); }
+    void setPlaying (bool shouldPlay) noexcept
+    {
+        playing.store (shouldPlay, std::memory_order_relaxed);
+        requestSerial.fetch_add (1, std::memory_order_release);
+    }
+
     bool isPlaying() const noexcept               { return playing.load (std::memory_order_relaxed); }
+
+    /** 곡 바꾸기, 재생·멈춤, 자리 옮기기를 걸 때마다 1씩 오르는 번호. */
+    std::uint32_t getRequestSerial() const noexcept { return requestSerial.load (std::memory_order_acquire); }
+
+    /** 마지막 render()가 받아들인 요청 번호. getRequestSerial()과 같아지기 전의 위치(getRenderStartPosition)와
+        진행 여부(wasRenderActive)는 요청 전의 것이다. 오디오 스레드가 render() 직후에 읽는다. */
+    std::uint32_t getRenderSerial() const noexcept  { return renderSerial.load (std::memory_order_relaxed); }
 
     void setGain (float newGain) noexcept         { gain.store (newGain, std::memory_order_relaxed); }
     float getGain() const noexcept                { return gain.load (std::memory_order_relaxed); }
@@ -49,14 +61,19 @@ public:
     void setSpeed (float newSpeed) noexcept;
     float getSpeed() const noexcept               { return speed.load (std::memory_order_relaxed); }
 
-    void seek (double seconds) noexcept           { seekRequest.store (seconds < 0.0 ? 0.0 : seconds, std::memory_order_relaxed); }
+    void seek (double seconds) noexcept
+    {
+        seekRequest.store (seconds < 0.0 ? 0.0 : seconds, std::memory_order_release);
+        requestSerial.fetch_add (1, std::memory_order_release);
+    }
 
     /** seek()과 같지만 0보다 앞(음수)으로도 갈 수 있다. 곡이 시작하기 전까지는 무음이 나온다 (리듬 게임의 준비 시간). */
     void seekWithLeadIn (double seconds) noexcept
     {
         // 이미 만들어 둔 소리(직전에 틀던 자리의 몇십 ms)를 버리고 새 자리에서 바로 시작하게 한다.
         flushOnSeek.store (true, std::memory_order_relaxed);
-        seekRequest.store (seconds < -60.0 ? -60.0 : seconds, std::memory_order_relaxed);
+        seekRequest.store (seconds < -60.0 ? -60.0 : seconds, std::memory_order_release);
+        requestSerial.fetch_add (1, std::memory_order_release);
     }
 
     /** start ~ end 구간을 되풀이한다. enabled가 false이면 끝까지 재생하고 멈춘다. */
@@ -137,6 +154,8 @@ private:
     std::atomic<double> length { 0.0 };
     std::atomic<double> renderStart { 0.0 };
     std::atomic<bool> renderActive { false };
+    std::atomic<std::uint32_t> requestSerial { 0 };
+    std::atomic<std::uint32_t> renderSerial { 0 };
 };
 
 } // namespace hvd

@@ -87,7 +87,10 @@ public:
 private:
     void handleHit (const hvd::HitEvent& event);
     void pumpAutoplay();
-    double renderedSecondsAt (std::uint64_t clock) const noexcept;
+
+    /** 엔진 시계가 clock일 때 장치로 나간 곡 안의 위치. 반주에 건 시작·멈춤·계속을 오디오 스레드가 아직
+        받지 않았으면 false다. 그때 반주의 위치는 요청 전의 옛 자리라 쓰면 안 된다. */
+    bool renderedSecondsAt (std::uint64_t clock, double& seconds) const noexcept;
     void finish();
     void logResult (const char* state);
 
@@ -99,6 +102,7 @@ private:
     bool assisted = false;
     bool usingTrack = false;
     bool trackStarted = false;          // 곡이 진행 중인 것을 한 번이라도 봤는지
+    std::uint32_t trackRequest = 0;     // 반주에 마지막으로 건 요청의 번호 (hvd::TrackPlayer::getRequestSerial)
     std::uint64_t startClock = 0;       // 곡 없이 할 때: 준비 시간이 시작된 엔진 시계
     double pausedSeconds = 0.0;         // 곡 없이 할 때: 멈춰 있던 시간의 합
     std::uint64_t pauseClock = 0;

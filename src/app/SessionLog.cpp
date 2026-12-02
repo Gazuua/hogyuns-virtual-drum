@@ -74,8 +74,9 @@ void SessionLog::logWholeSituation()
     logTempo();
     logTrackFile();
 
+    // 반주에 건 요청을 오디오 스레드가 아직 받지 않았으면 그 전의 값이다. 진행은 다음 poll에 적는다.
     loggedSync = audio.getTrackSync();
-    loggedSync.active = loggedSync.active && session.getTrackFile() != juce::File();
+    loggedSync.active = loggedSync.active && session.getTrackFile() != juce::File() && loggedSync.reflects (track.getRequestSerial());
     loggedBeatCount = engine.getBeatCount();
 
     if (loggedSync.active)
@@ -203,10 +204,15 @@ void SessionLog::logSituation()
     }
 
     // 반주. 곡을 연 것은 그 곡의 진행보다 먼저, 닫은 것은 멈춘 것 다음에 적는다.
+    // 곡 바꾸기·재생·멈춤·이동을 오디오 스레드가 아직 받지 않았으면 sync는 그 전의 값이다. 다음 poll에 적는다.
+    auto sync = audio.getTrackSync();
+
+    if (! sync.reflects (track.getRequestSerial()))
+        return;
+
     const auto trackFile = session.getTrackFile();
     const auto loaded = trackFile != juce::File();
     const auto trackChanged = trackFile != loggedTrackFile;
-    auto sync = audio.getTrackSync();
     sync.active = sync.active && loaded;    // 곡을 닫은 직후에는 오디오 쪽의 값이 닫기 전 그대로일 수 있다
 
     const auto at = logSecondsAt (sync.clock);

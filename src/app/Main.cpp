@@ -1091,8 +1091,9 @@ bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd
 
     expect (sawTrack && sawSong, "opened tracks are written down");
     expect (sawHalfSpeed && count ("pause") >= 1, "playing and stopping a track is written down with its speed");
-    expect (count ("game", "state", "start") == 2 && sawSongGame, "games are written down with the song and level");
-    expect (count ("game", "state", "stop") == 2 && count ("game", "state", "auto") == 1, "ending a game and switching auto mode are written down");
+    expect (count ("game", "state", "start") == 3 && sawSongGame, "games are written down with the song and level");
+    expect (count ("game", "state", "stop") == 3 && count ("game", "state", "auto") == 1, "ending a game and switching auto mode are written down");
+    expect (count ("game", "state", "pause") == 1 && count ("game", "state", "resume") == 1, "pausing and resuming a game are written down");
 
     return ok;
 }
@@ -1916,6 +1917,25 @@ private:
             const auto error = gamePage().startSong (test->songIndex, true);
             test->expect (error.isEmpty(), "song started" + (error.isNotEmpty() ? ": " + error : juce::String()));
 
+            // 준비 시간에 멈췄다가 계속한다. 계속한 바로 뒤의 틱은 반주가 아직 멈춰 있어도 판을 끝내지 않는다.
+            juce::Timer::callAfterDelay (1500, [this]
+            {
+                if (headless != nullptr)
+                    gamePage().getRunner().setPaused (true);
+            });
+
+            juce::Timer::callAfterDelay (1700, [this, test]
+            {
+                if (headless == nullptr)
+                    return;
+
+                auto& runner = gamePage().getRunner();
+                const auto stopped = ! headless->getSession().getAudio().getTrackSync().active;
+                runner.setPaused (false);
+                runner.tick();
+                test->expect (stopped && runner.getState() == GameRunner::State::playing, "the first tick after resuming does not end the game");
+            });
+
             juce::Timer::callAfterDelay (7000, [this, test]
             {
                 if (headless == nullptr)
@@ -1933,6 +1953,14 @@ private:
                 test->expect (sync.active && runner.getSongSeconds() > 3.0 && runner.getSongSeconds() < 4.6, "song position follows the audio clock");
                 // 기본 단계(가볍게)는 킥과 스네어의 4분음표뿐이라 4초 동안 대여섯 개다.
                 test->expect (game.getCount (hvd::Judgement::perfect) >= 5 && game.getCount (hvd::Judgement::miss) == 0, "autoplay follows the chart in time with the song");
+
+                // 다시 하기: 곡이 돌던 자리에서 처음부터 다시 시작한다. 바로 뒤의 틱은 반주에 남은 옛 자리로 판정하지 않는다.
+                test->expect (gamePage().startSong (test->songIndex, true).isEmpty(), "song restarted");
+                gamePage().getRunner().tick();
+                test->report << "first tick after restarting: position " << juce::String (runner.getSongSeconds(), 2) << " s, miss "
+                             << game.getCount (hvd::Judgement::miss) << "\n";
+                test->expect (runner.getState() == GameRunner::State::playing && game.getCount (hvd::Judgement::miss) == 0 && runner.getSongSeconds() < 0.0,
+                              "the first tick after restarting does not use the old track position");
 
                 gamePage().endPlay();
                 test->expect (! session.getTrack().isPlaying(), "song stopped with the game");

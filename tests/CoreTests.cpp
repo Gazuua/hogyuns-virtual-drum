@@ -2640,6 +2640,50 @@ void testTrackLeadIn()
     player.detachTrack();
 }
 
+void testTrackRequests()
+{
+    // 곡 바꾸기, 재생·멈춤, 이동을 걸면 요청 번호가 오른다. render()가 받아들이기 전의 위치는 요청 전의 것이라
+    // 리듬 게임은 번호가 따라올 때까지 기다린다 (옛 위치로 노트를 놓친 것으로 치지 않게).
+    const auto track = makeSineTrack (440.0, 2.0, 48000.0);
+    const auto other = makeSineTrack (220.0, 3.0, 48000.0);
+
+    hvd::TrackPlayer player;
+    player.prepare (48000.0);
+    player.setGain (1.0f);
+    CHECK (player.setTrack (&track));
+    player.seek (1.0);
+    player.setPlaying (true);
+    renderTrack (player, 4800);
+    CHECK (player.getRenderSerial() == player.getRequestSerial());
+    CHECK (player.wasRenderActive() && player.getRenderStartPosition() > 1.0);
+
+    // 멈추고 다른 곡의 준비 시간으로 옮겨 다시 튼다. 받아들이기 전에는 번호가 뒤처져 있고 위치도 옛것이다.
+    player.setPlaying (false);
+    renderTrack (player, 2400);
+    const auto stale = player.getRenderStartPosition();
+    CHECK (! player.wasRenderActive() && stale > 1.0);
+
+    CHECK (player.setTrack (&other));
+    player.seekWithLeadIn (-0.5);
+    player.setPlaying (true);
+    const auto request = player.getRequestSerial();
+    CHECK (request - player.getRenderSerial() == 3u);
+    CHECK (player.getRenderStartPosition() == stale);
+
+    renderTrack (player, 256);
+    CHECK (player.getRenderSerial() == request);
+    CHECK (player.wasRenderActive() && std::abs (player.getRenderStartPosition() + 0.5) < 0.01);
+    CHECK (isNear (static_cast<float> (player.getLength()), 3.0f, 1.0e-3f));
+
+    // 곡이 없어도 번호는 따라온다 (곡을 닫은 뒤에 기다리기만 하지 않게).
+    player.setPlaying (false);
+    player.setTrack (nullptr);
+    renderTrack (player, 256);
+    CHECK (player.getRenderSerial() == player.getRequestSerial() && ! player.wasRenderActive());
+
+    player.detachTrack();
+}
+
 //==============================================================================
 // 리듬 게임: 레인, 채보, 판정, 드럼 받아 적기
 
@@ -3693,6 +3737,7 @@ int hvd::runCoreTests (std::string& log)
         testTrackResample,
         testReplay,
         testTrackLeadIn,
+        testTrackRequests,
         testLanes,
         testPadKinds,
         testStandardPads,

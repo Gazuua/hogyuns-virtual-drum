@@ -74,6 +74,10 @@ public:
         double position = 0.0;        // 그때 장치로 나간 반주의 위치(초). 준비 시간 동안에는 음수
         float speed = 1.0f;           // 재생 속도 배율
         bool active = false;          // 반주가 진행 중인지
+        std::uint32_t serial = 0;     // 이 값을 만든 render()가 받아들인 반주 요청 번호 (TrackPlayer::getRenderSerial)
+
+        /** 반주에 건 요청(hvd::TrackPlayer::getRequestSerial)을 받아들인 뒤의 값인지. 아니면 요청 전의 옛 위치다. */
+        bool reflects (std::uint32_t request) const noexcept   { return static_cast<std::int32_t> (serial - request) >= 0; }
 
         /** 엔진 시계가 time일 때의 반주 위치. */
         double positionAt (std::uint64_t time, double sampleRate) const noexcept
@@ -137,6 +141,7 @@ private:
     std::atomic<double> syncPosition { 0.0 };
     std::atomic<float> syncSpeed { 1.0f };
     std::atomic<bool> syncActive { false };
+    std::atomic<std::uint32_t> syncSerial { 0 };
 
     // 녹음
     juce::TimeSliceThread writerThread { "HVD recording" };

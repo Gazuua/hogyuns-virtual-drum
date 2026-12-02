@@ -94,6 +94,7 @@ juce::String GameRunner::start (const juce::File& audio, Setup newSetup)
         track.setSpeed (static_cast<float> (setup.speed));
         track.seekWithLeadIn (-leadInSeconds * setup.speed);
         track.setPlaying (true);
+        trackRequest = track.getRequestSerial();
     }
     else
     {
@@ -200,7 +201,10 @@ void GameRunner::setPaused (bool shouldPause)
         pauseClock = session.getEngine().getClock();
 
         if (usingTrack)
+        {
             session.getTrack().setPlaying (false);
+            trackRequest = session.getTrack().getRequestSerial();
+        }
 
         if (setup.autoplay)
             session.allSoundOff();
@@ -213,7 +217,10 @@ void GameRunner::setPaused (bool shouldPause)
         session.writeLogNote (session.beginLogLine ("game").text ("state", "resume").number ("song", songSeconds, 3));
 
         if (usingTrack)
+        {
             session.getTrack().setPlaying (true);
+            trackRequest = session.getTrack().getRequestSerial();
+        }
         else
             pausedSeconds += static_cast<double> (session.getEngine().getClock() - pauseClock) / session.getEngine().getSampleRate();
 
@@ -236,8 +243,9 @@ void GameRunner::setAutoplay (bool shouldAutoplay)
     {
         assisted = true;
 
-        // 지금 위치 다음의 노트부터 대신 친다.
-        const auto now = renderedSecondsAt (session.getEngine().getClock());
+        // 지금 위치 다음의 노트부터 대신 친다. 반주가 아직 요청을 받지 않았으면 마지막으로 본 위치에서.
+        auto now = songSeconds + latency * setup.speed;
+        renderedSecondsAt (session.getEngine().getClock(), now);
         nextAutoNote = 0;
 
         while (nextAutoNote < setup.notes.size() && setup.notes[nextAutoNote].seconds < now + 0.02)
@@ -247,15 +255,26 @@ void GameRunner::setAutoplay (bool shouldAutoplay)
     // 끌 때는 이미 엔진에 넘겨 둔 타격(0.3초 안쪽)까지만 울리고 멈춘다.
 }
 
-double GameRunner::renderedSecondsAt (std::uint64_t clock) const noexcept
+bool GameRunner::renderedSecondsAt (std::uint64_t clock, double& seconds) const noexcept
 {
     const auto sampleRate = session.getEngine().getSampleRate();
 
     if (usingTrack)
-        return session.getAudio().getTrackSync().positionAt (clock, sampleRate);
+    {
+        // 시작·계속을 건 직후에는 오디오 스레드가 아직 한 조각도 내지 않았을 수 있다. 그때의 값은 그만두거나
+        // 멈춘 옛 자리라, 그것으로 판정하면 그 앞의 노트가 모두 놓친 것이 되거나 판이 바로 끝난다.
+        const auto sync = session.getAudio().getTrackSync();
+
+        if (! sync.reflects (trackRequest))
+            return false;
+
+        seconds = sync.positionAt (clock, sampleRate);
+        return true;
+    }
 
     const auto elapsed = static_cast<double> (static_cast<std::int64_t> (clock - startClock)) / sampleRate - pausedSeconds;
-    return (elapsed - leadInSeconds) * setup.speed;
+    seconds = (elapsed - leadInSeconds) * setup.speed;
+    return true;
 }
 
 void GameRunner::handleHit (const hvd::HitEvent& event)
@@ -268,13 +287,17 @@ void GameRunner::handleHit (const hvd::HitEvent& event)
     if (laneIndex < 0)
         return;
 
+    const auto lane = static_cast<hvd::Lane> (laneIndex);
+    hvd::RhythmGame::HitResult result;
+
     // 치는 사람은 "들리는" 곡에 맞춰 친다. 들리는 소리는 출력 지연만큼 전에 만든 것이므로 그만큼을 뺀다.
     // 오토 모드에서는 엔진이 정확한 시각에 치므로 보정하지 않는다.
-    const auto compensation = setup.autoplay ? 0.0 : (latency + inputDelaySeconds + setup.offsetMs / 1000.0) * setup.speed;
-    const auto seconds = renderedSecondsAt (event.time) - compensation;
-
-    const auto lane = static_cast<hvd::Lane> (laneIndex);
-    const auto result = game.hit (lane, seconds);
+    // 반주가 아직 시작·계속을 받지 않았으면 그 전(판을 시작하기 전, 멈춘 동안)의 타격이라 판정하지 않는다.
+    if (auto seconds = 0.0; renderedSecondsAt (event.time, seconds))
+    {
+        const auto compensation = setup.autoplay ? 0.0 : (latency + inputDelaySeconds + setup.offsetMs / 1000.0) * setup.speed;
+        result = game.hit (lane, seconds - compensation);
+    }
 
     Feedback item;
     item.judgement = result.judgement;
@@ -289,7 +312,10 @@ void GameRunner::pumpAutoplay()
     auto& engine = session.getEngine();
     const auto sampleRate = engine.getSampleRate();
     const auto clock = engine.getClock();
-    const auto now = renderedSecondsAt (clock);
+    auto now = 0.0;
+
+    if (! renderedSecondsAt (clock, now))
+        return;
 
     while (nextAutoNote < setup.notes.size())
     {
@@ -325,8 +351,11 @@ void GameRunner::tick()
     if (state != State::playing)
         return;
 
-    auto& engine = session.getEngine();
-    const auto rendered = renderedSecondsAt (engine.getClock());
+    auto rendered = 0.0;
+
+    if (! renderedSecondsAt (session.getEngine().getClock(), rendered))
+        return;    // 반주가 시작·계속을 받을 때까지 기다린다 (길어야 오디오 한 조각)
+
     songSeconds = rendered - latency * setup.speed;
 
     if (usingTrack)
