@@ -575,7 +575,7 @@ juce::String KeysPage::padName (const juce::String& padId) const
     return padIds.contains (padId) ? padId : ko ("없는 패드");
 }
 
-juce::String KeysPage::describe (int index) const
+KeysPage::Description KeysPage::describe (int index) const
 {
     const auto& keymap = session.getKeymapDocument();
     const auto binding = keymap.getBinding (index);
@@ -588,35 +588,35 @@ juce::String KeysPage::describe (int index) const
         for (const auto& pad : keymap.getBindingPads (index))
             names.add (padName (pad));
 
-        auto text = names.joinIntoString ("+");
         const auto stroke = binding["stroke"].toString();
+        juce::String tag;
 
-        if (stroke == "repeat")        text << ko (" 반복");
-        else if (stroke == "buzz")     text << ko (" 롤");
-        else if (stroke == "double")   text << ko (" 더블");
-        else if (stroke == "flam")     text << ko (" 플램");
-        else if (stroke == "drag")     text << ko (" 드래그");
-        else if (stroke == "pattern")  text << ko (" 패턴");
-        else if (stroke == "downUp")   text << ko (" 뗌");
-        else if (json::numberOr (binding["velocity"], 1.0) < 0.6)    text << ko (" 약");    // 약하게 치는 키
+        if (stroke == "repeat")        tag = ko ("반복");
+        else if (stroke == "buzz")     tag = ko ("롤");
+        else if (stroke == "double")   tag = ko ("더블");
+        else if (stroke == "flam")     tag = ko ("플램");
+        else if (stroke == "drag")     tag = ko ("드래그");
+        else if (stroke == "pattern")  tag = ko ("패턴");
+        else if (stroke == "downUp")   tag = ko ("뗌");
+        else if (json::numberOr (binding["velocity"], 1.0) < 0.6)    tag = ko ("약");    // 약하게 치는 키
 
-        return text.isEmpty() ? ko ("(패드 없음)") : text;
+        return { names.isEmpty() ? ko ("패드 없음") : names.joinIntoString ("+"), tag };
     }
 
-    if (action == "choke")      return ko ("멈춤");
-    if (action == "accent")     return ko ("악센트");
-    if (action == "ghost")      return ko ("고스트");
+    if (action == "choke")      return { ko ("멈춤"), {} };
+    if (action == "accent")     return { ko ("악센트"), {} };
+    if (action == "ghost")      return { ko ("고스트"), {} };
     if (action == "pedal")
     {
         // 누를 때 소리를 내는 페달은 그 패드 이름으로 보인다 (하이햇 페달 등).
         const auto pads = keymap.getBindingPads (index);
-        return pads.isEmpty() ? ko ("페달") : padName (pads[0]);
+        return { pads.isEmpty() ? ko ("페달") : padName (pads[0]), {} };
     }
 
-    if (action == "tapTempo")   return ko ("탭 템포");
-    if (action == "metronome")  return ko ("메트로놈");
+    if (action == "tapTempo")   return { ko ("탭 템포"), {} };
+    if (action == "metronome")  return { ko ("메트로놈"), {} };
 
-    return action;
+    return { action, {} };
 }
 
 void KeysPage::fillPadCombo (juce::ComboBox& combo, bool withNone) const
@@ -686,13 +686,15 @@ void KeysPage::rebuild()
             const auto action = document.getBinding (list.front())["action"].toString();
             const auto pads = document.getBindingPads (list.front());
 
-            caps[code].text = describe (list.front());
+            const auto first = describe (list.front());
+            caps[code].text = first.text;
+            caps[code].tag = first.tag;
             caps[code].count = static_cast<int> (list.size());
 
             juce::StringArray all;
 
             for (const auto index : list)
-                all.add (describe (index));
+                all.add (describe (index).full());
 
             caps[code].tip = all.joinIntoString (", ");
             caps[code].colour = ((action.isEmpty() || action == "hit") && padIds.contains (pads[0])) ? ui::padColour (pads[0]) : ui::theme().otherPad;

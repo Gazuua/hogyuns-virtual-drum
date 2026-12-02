@@ -15,6 +15,7 @@ public:
     struct Cap
     {
         juce::String text;       // 지정된 동작. 비어 있으면 지정되지 않은 키
+        juce::String tag;        // 타격 방식 꼬리 ("반복", "패턴"). 키 이름 줄 오른쪽에 작게 적는다
         juce::String tip;        // 마우스를 올렸을 때 보일 글 (동작이 여럿이면 모두)
         juce::Colour colour;
         int count = 0;           // 이 키에 지정된 동작 수

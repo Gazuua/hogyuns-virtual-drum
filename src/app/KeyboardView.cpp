@@ -13,6 +13,35 @@ constexpr float unitsHigh = 6.25f;
 // 키가 없는 빈자리: 가운데 줄의 오른쪽, 이동 키 묶음 위 (Del 줄과 ↑ 사이)
 constexpr float spareX = 15.25f, spareY = 3.25f, spareW = 3.0f, spareH = 1.0f;
 
+/** 한 줄에 안 들어가는 글을 두 줄로 나눈다. '+' 뒤나 띄어쓰기 가운데 두 줄의 긴 쪽이 가장 짧아지는 자리에서 나눈다.
+    ("크래시+차이나" → "크래시+" / "차이나"). 한 줄에 들어가거나 나눌 자리가 없으면 한 줄 그대로 돌려준다. */
+juce::StringArray splitInTwo (const juce::Font& font, const juce::String& text, float width)
+{
+    if (juce::GlyphArrangement::getStringWidth (font, text) <= width)
+        return { text };
+
+    juce::StringArray best { text };
+    auto bestWidth = std::numeric_limits<float>::max();
+
+    for (int i = 1; i < text.length() - 1; ++i)
+    {
+        if (text[i] != '+' && text[i] != ' ')
+            continue;
+
+        const auto first = text.substring (0, text[i] == '+' ? i + 1 : i);
+        const auto second = text.substring (i + 1);
+        const auto widest = juce::jmax (juce::GlyphArrangement::getStringWidth (font, first), juce::GlyphArrangement::getStringWidth (font, second));
+
+        if (widest < bestWidth)
+        {
+            bestWidth = widest;
+            best = { first, second };
+        }
+    }
+
+    return best;
+}
+
 } // namespace
 
 KeyboardView::KeyboardView()
@@ -248,24 +277,64 @@ void KeyboardView::paint (juce::Graphics& g)
 
         const auto onFill = t.textOn (fill);
         auto inner = bounds.reduced (5.0f, 2.0f).toNearestInt();
+        const juce::Font labelFont { juce::FontOptions (labelSize) };
+        const auto lineHeight = juce::roundToInt (labelSize + 3.0f);
+        auto top = inner.removeFromTop (lineHeight);
 
         g.setColour (held ? onFill.withAlpha (0.75f) : (bound ? t.text.withAlpha (0.7f) : t.textFaint));
-        g.setFont (juce::FontOptions (labelSize));
-        g.drawText (fromUtf8 (hvd::keyLabel (shape.code)), inner.removeFromTop (juce::roundToInt (labelSize + 3.0f)),
-                    juce::Justification::topLeft, true);
+        g.setFont (labelFont);
+
+        // 윗줄 오른쪽: 타격 방식 꼬리와 더 있는 동작 수 ("반복", "+1"). 패드 이름 자리를 줄이지 않으려고 여기 둔다.
+        if (bound)
+        {
+            auto tag = cap.tag;
+
+            if (cap.count > 1)
+                tag << (tag.isEmpty() ? "" : " ") << "+" << (cap.count - 1);
+
+            if (tag.isNotEmpty())
+            {
+                const auto width = juce::jmin (juce::GlyphArrangement::getStringWidthInt (labelFont, tag), top.getWidth() * 2 / 3);
+                g.drawText (tag, top.removeFromRight (width), juce::Justification::topRight, true);
+                top.removeFromRight (2);
+            }
+        }
+
+        // 키 이름. 세로로 긴 키(Num Enter)는 두 줄로 적는다.
+        const auto label = fromUtf8 (hvd::keyLabel (shape.code));
+
+        if (shape.h >= 2.0f && juce::GlyphArrangement::getStringWidthInt (labelFont, label) > top.getWidth())
+        {
+            g.drawFittedText (label, top.withHeight (lineHeight * 2), juce::Justification::topLeft, 2, 1.0f);
+            inner.removeFromTop (lineHeight);
+        }
+        else
+        {
+            g.drawText (label, top, juce::Justification::topLeft, true);
+        }
 
         if (bound)
         {
             g.setColour (held ? onFill : t.text);
-            g.setFont (juce::FontOptions (textSize, juce::Font::bold));
-
-            auto text = cap.text;
-
-            if (cap.count > 1)
-                text << " +" << (cap.count - 1);
+            const juce::Font font { juce::FontOptions (textSize, juce::Font::bold) };
+            g.setFont (font);
 
             // 글자를 너무 눌러 줄이지 않는다. 다 안 들어가면 말줄임이 붙고, 전체는 툴팁으로 본다.
-            g.drawFittedText (text, inner, juce::Justification::centred, 2, 0.85f);
+            // 조금 좁혀(0.85) 한 줄에 들어가면 한 줄, 아니면 '+' 뒤나 띄어쓰기에서 두 줄로 나눠 줄마다 맞춘다.
+            constexpr float squeeze = 0.85f;
+            const auto lines = splitInTwo (font, cap.text, static_cast<float> (inner.getWidth()) / squeeze);
+
+            if (lines.size() == 2)
+            {
+                const auto lineArea = inner.withSizeKeepingCentre (inner.getWidth(), juce::jmin (inner.getHeight(), juce::roundToInt (font.getHeight() * 2.2f)));
+                auto upper = lineArea.withHeight (lineArea.getHeight() / 2);
+                g.drawFittedText (lines[0], upper, juce::Justification::centredBottom, 1, 0.7f);
+                g.drawFittedText (lines[1], upper.withY (upper.getBottom()), juce::Justification::centredTop, 1, 0.7f);
+            }
+            else
+            {
+                g.drawFittedText (cap.text, inner, juce::Justification::centred, 2, squeeze);
+            }
         }
     }
 }

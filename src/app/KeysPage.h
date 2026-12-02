@@ -77,8 +77,14 @@ private:
     int currentBindingIndex() const;
     juce::String padName (const juce::String& padId) const;
 
-    /** 키 배열 줄 하나를 키 캡에 적을 짧은 글로 ("스네어 플램", "멈춤"). */
-    juce::String describe (int index) const;
+    /** 키 배열 줄 하나를 키 캡에 적을 짧은 글로: 패드나 동작 ("스네어", "멈춤")과 타격 방식 꼬리 ("플램"). */
+    struct Description
+    {
+        juce::String text, tag;
+        juce::String full() const    { return tag.isEmpty() ? text : text + " " + tag; }
+    };
+
+    Description describe (int index) const;
 
     void addBinding();
     void removeBinding();
