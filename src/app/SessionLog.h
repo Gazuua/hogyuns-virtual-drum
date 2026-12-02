@@ -76,7 +76,7 @@ private:
     void logWholeSituation();
     void logAudio (const AudioHost::Status& status);
     void logTempo();
-    void logTrackFile();
+    void logTrackFile (double at);
 
     const Session& session;
     const hvd::Engine& engine;

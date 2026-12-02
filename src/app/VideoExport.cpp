@@ -98,6 +98,7 @@ struct VideoExport::Prepared
 
     std::vector<std::int16_t> audio;                       // 왼쪽, 오른쪽 번갈아
     double worstSyncMs = 0.0;
+    double backingSeconds = 0.0;                           // 반주가 흐른 시간 (준비 시간의 무음도 든다)
     float mixPeak = 0.0f;                                  // 섞은 소리의 꼭대기 (맞추기 전)
     float mixGain = 1.0f;                                  // 맞추느라 곱한 값
 };
@@ -214,7 +215,8 @@ void VideoExport::run()
                      << "length " << juce::String (made->length, 2) << " s, footswitch " << (made->footswitch ? "yes" : "no")
                      << ", keymap " << (made->mapping != nullptr ? "read" : "missing") << "\n"
                      << "prepared in " << juce::String ((preparedAt - began) / 1000.0, 2) << " s"
-                     << ", track sync within " << juce::String (made->worstSyncMs, 2) << " ms\n"
+                     << ", track sync within " << juce::String (made->worstSyncMs, 2) << " ms"
+                     << ", backing played " << juce::String (made->backingSeconds, 2) << " s\n"
                      << "mix peak " << juce::String (made->mixPeak, 2) << ", lowered by "
                      << juce::String (-juce::Decibels::gainToDecibels (made->mixGain), 1) << " dB\n";
 
@@ -283,6 +285,76 @@ juce::String VideoExport::prepare (Prepared& p)
 
             if (juce::JSON::parse (text, parsed).wasOk() && parsed.isObject())
                 lines.push_back ({ static_cast<double> (parsed["t"]), parsed });
+        }
+    }
+
+    // 반주 줄의 시각을 파일 순서로 보고 바로잡는다.
+    // - 2026-12-02 전의 로그는 곡을 연 줄(track)을 같은 때 적은 진행 줄(play 등)보다 몇 ms 늦은 시각으로 적었다.
+    //   그대로 줄 세우면 곡을 연 것이 재생 뒤로 가 반주가 통째로 빠진다. 바로 다음 반주 줄의 시각으로 당긴다.
+    // - 처음 쳐서 파일을 만들 때 적는 상황 줄의 play는 그 전부터 틀어 둔 곡이다. 언제 틀었는지는 없으니, 구간이 더
+    //   앞에서 시작하면 그 사이에도 곡이 흘렀다고 보고 거슬러 놓는다(곡의 0초 앞으로는 가지 않는다).
+    //   리듬 게임을 시작하며 만든 파일이면 그 판의 진행이 아니라서 두지 않는다.
+    {
+        const auto isTransport = [] (const juce::String& event)
+        {
+            return event == "track" || event == "play" || event == "pause" || event == "seek" || event == "speed";
+        };
+
+        Line* openedTrack = nullptr;       // 뒤에 반주 줄이 아직 오지 않은 track 줄
+        Line* situationTrack = nullptr;
+        Line* situationPlay = nullptr;
+        enum { beforeStart, inSituation, afterSituation, done } part = beforeStart;
+
+        for (auto& line : lines)
+        {
+            const auto event = line.value["e"].toString();
+
+            if (isTransport (event))
+            {
+                if (openedTrack != nullptr)
+                    openedTrack->t = std::min (openedTrack->t, line.t);
+
+                openedTrack = event == "track" ? &line : nullptr;
+            }
+
+            if (part == beforeStart && event == "start")
+            {
+                part = inSituation;
+                continue;
+            }
+
+            if (part == inSituation)
+            {
+                if (event == "track")
+                    situationTrack = &line;
+                else if (event == "play")
+                    situationPlay = &line;
+                else if (event != "audio" && event != "kit" && event != "keymap" && event != "tempo")
+                    part = afterSituation;
+            }
+
+            // 상황 줄 뒤에는 그 전에 누른 키가 오고, 그다음이 파일을 만든 줄이다.
+            if (part != afterSituation || event == "down" || event == "up")
+                continue;
+
+            part = done;
+
+            if (event != "hit" || situationTrack == nullptr || situationPlay == nullptr)
+                continue;
+
+            const auto& play = situationPlay->value;
+            const auto song = static_cast<double> (play["song"]);
+            const auto speed = play.hasProperty ("speed") ? juce::jlimit (0.25, 4.0, static_cast<double> (play["speed"])) : 1.0;
+            const auto from = std::max (request.startSeconds, situationPlay->t - std::max (0.0, song) / speed);
+
+            if (from < situationPlay->t)
+            {
+                if (auto* object = play.getDynamicObject())
+                    object->setProperty ("song", song - speed * (situationPlay->t - from));
+
+                situationPlay->t = from;
+                situationTrack->t = std::min (situationTrack->t, from);
+            }
         }
     }
 
@@ -637,6 +709,9 @@ juce::String VideoExport::prepare (Prepared& p)
 
         limiter.process (left.data(), right.data(), frames);
         player->render (left.data(), right.data(), frames);
+
+        if (state.playing && player->wasRenderActive())
+            p.backingSeconds += static_cast<double> (frames) / audioRate;
 
         // 반주가 로그의 자리에 놓였는지 (도구의 보고서에 적는다). 옮긴 직후와 곡 끝은 빼고 본다.
         if (state.playing && player->wasRenderActive() && ++blocksSinceChange > 12)

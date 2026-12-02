@@ -293,6 +293,7 @@ public:
     /** 마지막으로 만든 영상의 결과: "저장: 파일 이름" 또는 실패한 이유. 만드는 중이거나 만든 적이 없으면 빈 글. */
     juce::String getVideoMessage() const                     { return videoMessage; }
     bool didVideoFail() const                                { return videoExport.getError().isNotEmpty(); }
+    juce::String getVideoReport() const                      { return videoExport.getReport(); }    // 검사용 (영문)
 
     /** 녹화: 누른 때부터 멈춘 때까지 친 것을 영상으로 만든다 (곡 없이 칠 때는 이쪽). 못 하면 이유를 돌려준다. */
     juce::String beginVideoMark();

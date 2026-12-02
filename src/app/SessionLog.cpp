@@ -72,16 +72,18 @@ void SessionLog::logWholeSituation()
     logKit();
     logKeymap();
     logTempo();
-    logTrackFile();
 
     // 반주에 건 요청을 오디오 스레드가 아직 받지 않았으면 그 전의 값이다. 진행은 다음 poll에 적는다.
     loggedSync = audio.getTrackSync();
     loggedSync.active = loggedSync.active && session.getTrackFile() != juce::File() && loggedSync.reflects (track.getRequestSerial());
     loggedBeatCount = engine.getBeatCount();
 
+    // 곡과 그 진행은 같은 시각으로 적는다. 곡 줄이 늦으면 t로 줄 세웠을 때 재생 뒤로 가서 반주가 빠진다.
+    const auto at = logSecondsAt (loggedSync.clock);
+    logTrackFile (at);
+
     if (loggedSync.active)
-        playLog.write (PlayLog::Line (logSecondsAt (loggedSync.clock), "play").number ("song", loggedSync.position, 4)
-                                                                                 .number ("speed", loggedSync.speed, 3));
+        playLog.write (PlayLog::Line (at, "play").number ("song", loggedSync.position, 4).number ("speed", loggedSync.speed, 3));
 }
 
 void SessionLog::logAudio (const AudioHost::Status& status)
@@ -122,13 +124,13 @@ void SessionLog::logTempo()
                                       .flag ("metronome", loggedMetronome));
 }
 
-void SessionLog::logTrackFile()
+void SessionLog::logTrackFile (double at)
 {
     const auto trackFile = session.getTrackFile();
     loggedTrackFile = trackFile;
 
-    playLog.write (beginLine ("track").text ("file", trackFile.getFullPathName())
-                                      .number ("length", trackFile != juce::File() ? track.getLength() : 0.0, 3));
+    playLog.write (PlayLog::Line (at, "track").text ("file", trackFile.getFullPathName())
+                                              .number ("length", trackFile != juce::File() ? track.getLength() : 0.0, 3));
 }
 
 void SessionLog::logSituation()
@@ -203,7 +205,7 @@ void SessionLog::logSituation()
             playLog.write (PlayLog::Line (logSecondsAt (time), "beat").integer ("n", count));
     }
 
-    // 반주. 곡을 연 것은 그 곡의 진행보다 먼저, 닫은 것은 멈춘 것 다음에 적는다.
+    // 반주. 곡을 연 것은 그 곡의 진행보다 먼저, 닫은 것은 멈춘 것 다음에 같은 시각으로 적는다.
     // 곡 바꾸기·재생·멈춤·이동을 오디오 스레드가 아직 받지 않았으면 sync는 그 전의 값이다. 다음 poll에 적는다.
     auto sync = audio.getTrackSync();
 
@@ -218,7 +220,7 @@ void SessionLog::logSituation()
     const auto at = logSecondsAt (sync.clock);
 
     if (trackChanged && loaded)
-        logTrackFile();
+        logTrackFile (at);
 
     if (sync.active != loggedSync.active || (trackChanged && sync.active))
     {
@@ -240,7 +242,7 @@ void SessionLog::logSituation()
     }
 
     if (trackChanged && ! loaded)
-        logTrackFile();
+        logTrackFile (at);
 
     loggedSync = sync;
 }
