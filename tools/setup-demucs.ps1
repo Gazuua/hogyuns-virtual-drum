@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 # 드럼 분리 도구(Demucs)를 tools/demucs-env 에 설치한다. 리듬 게임의 채보를 정밀하게 만들 때 쓴다.
 #
 #   pwsh tools/setup-demucs.ps1          # 설치. NVIDIA 그래픽 카드가 있으면 GPU용(약 4.4GB), 없으면 CPU용(약 1.3GB)

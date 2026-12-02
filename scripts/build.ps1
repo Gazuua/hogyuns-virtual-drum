@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 # 빌드 스크립트: Visual Studio 개발 환경을 불러온 뒤 CMake + Ninja로 빌드한다.
 #
 #   pwsh scripts/build.ps1                  # Release 빌드

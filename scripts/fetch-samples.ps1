@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 # 드럼 샘플 라이브러리를 external/sample-libraries 에 내려받는다.
 # CC0 1.0(퍼블릭 도메인)이 다섯, CC BY 4.0이 셋, CC BY-SA(3.0, 4.0)가 셋이다. 출처는 README와 kits/default/CREDITS.txt.
 #

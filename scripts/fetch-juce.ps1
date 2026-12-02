@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 # JUCE를 고정 버전으로 external/JUCE 에 내려받고, scripts/juce-patches의 수정을 붙인다.
 # 이미 받아 두었으면 수정만 확인한다.
 param(

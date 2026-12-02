@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 # external/JUCE에 scripts/juce-patches의 수정을 붙인다. 이미 붙어 있으면 넘어간다.
 # fetch-juce.ps1과 build.ps1이 부르므로 따로 돌릴 일은 없다.
 $ErrorActionPreference = 'Stop'

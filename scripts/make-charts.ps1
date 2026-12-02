@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 # 음악 폴더의 모든 곡에서 리듬 게임의 채보를 만든다. 프로그램 창을 띄우지 않고 뒤에서 돈다.
 #
 #   pwsh scripts/make-charts.ps1                     # 음악 폴더 전체. 이미 채보가 있는 곡은 건너뛴다
