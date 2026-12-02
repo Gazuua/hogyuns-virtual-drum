@@ -64,34 +64,36 @@ RhythmGame::HitResult RhythmGame::hit (Lane lane, double songSeconds) noexcept
 {
     const auto reach = windows.good * speed;
 
-    // 판정 구간 안에 있는, 아직 치지 않은 노트 가운데 가장 가까운 것을 고른다.
-    // 같은 레인의 노트를 먼저 찾고, 없을 때만(relaxed) 비슷한 레인의 노트를 찾는다.
+    // 판정 구간 안의 노트 가운데 가장 가까운 것을 고른다. 이미 맞힌 노트도 견준다. 그게 가장 가까우면 이 타격은
+    // 그 노트에 붙은 여분(두 번 누름, 플램의 꾸밈음, 누르고 있어 이어진 타격)이라 버린다. 다음 노트를 내주면
+    // 그 노트를 치려던 타격이 또 다음 노트로 밀려 줄줄이 빠른 판정이 된다.
+    // relaxed에서는 같은 레인의 노트를 perfect 구간만큼 가깝게 쳐 준다. 거의 같은 자리일 때만 앞선다.
+    const auto sameLaneBonus = relaxed ? windows.perfect * speed : 0.0;
+    const auto first = std::lower_bound (notes.begin(), notes.end(), songSeconds - reach,
+                                         [] (const ChartNote& note, double seconds) { return note.seconds < seconds; });
+
     auto best = notes.size();
-    auto bestDistance = reach;
-    auto bestExact = false;
+    auto bestScore = 0.0;
 
-    for (auto i = firstPending; i < notes.size() && notes[i].seconds <= songSeconds + reach; ++i)
+    for (auto i = static_cast<std::size_t> (first - notes.begin()); i < notes.size() && notes[i].seconds <= songSeconds + reach; ++i)
     {
-        if (results[i] != Judgement::pending || ! laneMatches (lane, notes[i].lane))
+        if (! laneMatches (lane, notes[i].lane))
             continue;
 
-        const auto distance = std::abs (notes[i].seconds - songSeconds);
-        const auto exact = notes[i].lane == lane;
+        const auto score = std::abs (notes[i].seconds - songSeconds) - (notes[i].lane == lane ? sameLaneBonus : 0.0);
 
-        if (distance > reach)
-            continue;
-
-        if ((exact && ! bestExact) || (exact == bestExact && distance <= bestDistance))
+        // 똑같이 가까우면 아직 치지 않은 노트 (같은 자리에 노트가 둘일 때)
+        if (best == notes.size() || score < bestScore
+            || (score == bestScore && results[i] == Judgement::pending && results[best] != Judgement::pending))
         {
             best = i;
-            bestDistance = distance;
-            bestExact = exact;
+            bestScore = score;
         }
     }
 
     HitResult result;
 
-    if (best == notes.size())
+    if (best == notes.size() || results[best] != Judgement::pending)
         return result;
 
     const auto offset = (songSeconds - notes[best].seconds) / speed;

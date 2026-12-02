@@ -39,7 +39,7 @@ public:
         double offsetSeconds = 0.0;                  // 실제 시간 기준. 음수는 빨리 침
     };
 
-    /** lane을 songSeconds에 쳤다. */
+    /** lane을 songSeconds에 쳤다. 가장 가까운 노트를 판정한다. 그 노트를 이미 맞혔으면 여분 타격이라 판정하지 않는다. */
     HitResult hit (Lane lane, double songSeconds) noexcept;
 
     /** 판정 구간이 지나간 노트를 놓친 것으로 처리한다. 새로 놓친 노트 수를 돌려준다. */

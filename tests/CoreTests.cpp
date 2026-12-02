@@ -2842,6 +2842,35 @@ void testRhythmGame()
     CHECK (game.hit (Lane::hihat, 2.0).judgement == Judgement::perfect);
     CHECK (game.hit (Lane::tomHigh, 3.0).judgement == Judgement::pending);
 
+    // 여분 타격(두 번 누름, 플램의 꾸밈음, 누르고 있어 이어진 타격)은 가장 가까운 노트가 이미 맞힌 것이면 버린다.
+    // 다음 노트를 가져가면 그 노트를 치려던 타격이 또 다음 노트로 밀려 줄줄이 빠른 판정이 된다.
+    game.start ({ makeNote (1.0, Lane::hihat), makeNote (1.125, Lane::hihat), makeNote (1.25, Lane::hihat), makeNote (1.375, Lane::hihat),
+                  makeNote (2.0, Lane::snare), makeNote (2.25, Lane::snare) },
+                windows, 1.0, false);
+    CHECK (game.hit (Lane::hihat, 1.0).judgement == Judgement::perfect);
+    CHECK (game.hit (Lane::hihat, 1.04).judgement == Judgement::pending);
+
+    for (int i = 1; i < 4; ++i)
+    {
+        result = game.hit (Lane::hihat, 1.0 + 0.125 * i);
+        CHECK (result.note == i && result.judgement == Judgement::perfect);
+    }
+
+    CHECK (game.hit (Lane::snare, 1.97).note == 4);                         // 플램: 꾸밈음이 노트를 맞히고
+    CHECK (game.hit (Lane::snare, 2.0).judgement == Judgement::pending);    // 본 타격은 버린다
+    CHECK (game.hit (Lane::snare, 2.25).note == 5);
+    CHECK (game.getCount (Judgement::perfect) == 6 && game.getEarlyCount() == 0 && game.getMaxCombo() == 6);
+
+    // 비슷한 악기 허용에서도: 크래시 자리를 하이햇으로 치면 크래시 노트를 맞히고, 다음 하이햇 노트를 당겨 오지 않는다.
+    game.start ({ makeNote (1.0, Lane::crash), makeNote (1.125, Lane::hihat), makeNote (1.25, Lane::hihat), makeNote (1.375, Lane::hihat) },
+                windows, 1.0, true);
+
+    for (int i = 0; i < 4; ++i)
+    {
+        result = game.hit (Lane::hihat, 1.0 + 0.125 * i);
+        CHECK (result.note == i && result.judgement == Judgement::perfect);
+    }
+
     // 절반 속도로 틀면 곡 안에서의 판정 구간도 절반이 된다 (실제 시간으로는 같다).
     game.start ({ makeNote (1.0, Lane::snare), makeNote (2.0, Lane::snare) }, windows, 0.5, false);
     result = game.hit (Lane::snare, 1.04);    // 실제 시간으로 80ms 늦음
