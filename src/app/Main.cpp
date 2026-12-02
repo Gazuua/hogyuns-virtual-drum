@@ -49,8 +49,12 @@ juce::File findDataRoot()
     return juce::File::getCurrentWorkingDirectory();
 }
 
+/** 명령줄의 경로를 현재 폴더 기준으로 푼다. 빈 경로는 빈 File()이다 (현재 폴더가 되지 않게). */
 juce::File resolvePath (const juce::String& path)
 {
+    if (path.trim().isEmpty())
+        return {};
+
     return juce::File::getCurrentWorkingDirectory().getChildFile (path);
 }
 
@@ -2146,9 +2150,9 @@ public:
                 quit();
             };
 
-            if (request.output == juce::File() || ! videoTool->start (request))
+            if (request.output == juce::File() || request.output.isDirectory() || ! videoTool->start (request))
             {
-                writeReport (reportPath, note + "FAILED: could not start (is --out given?)\n");
+                writeReport (reportPath, note + "FAILED: could not start (is --out given, and is it a file name?)\n");
                 setApplicationReturnValue (1);
                 quit();
             }
@@ -2197,11 +2201,18 @@ public:
         {
             const auto folderIndex = args.indexOf ("--folder");
             const auto workersIndex = args.indexOf ("--workers");
+            const auto folder = folderIndex >= 0 ? resolvePath (args[folderIndex + 1]) : juce::File();
 
-            runBatch (args[index + 1],
-                      folderIndex >= 0 ? resolvePath (args[folderIndex + 1]) : juce::File(),
-                      workersIndex >= 0 ? args[workersIndex + 1].getIntValue() : 3,
-                      args.contains ("--force"));
+            // 폴더를 주었는데 없으면 그만둔다. 사용자의 음악 폴더나 현재 폴더를 대신 훑지 않는다.
+            if (folderIndex >= 0 && ! folder.isDirectory())
+            {
+                writeReport (args[index + 1], ko ("음악 폴더가 없습니다: ") + args[folderIndex + 1] + "\n");
+                setApplicationReturnValue (1);
+                quit();
+                return;
+            }
+
+            runBatch (args[index + 1], folder, workersIndex >= 0 ? args[workersIndex + 1].getIntValue() : 3, args.contains ("--force"));
             return;
         }
 

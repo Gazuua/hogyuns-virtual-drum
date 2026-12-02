@@ -75,6 +75,12 @@ if ($batch) {
     '이미 돌고 있습니다. 진행 상황을 보여 줍니다.'
 }
 else {
+    # 없는 폴더를 주면 그대로 넘기지 않는다 (빈 경로가 넘어가면 현재 폴더 전체를 훑는다).
+    if ($Folder -and -not (Test-Path -LiteralPath $Folder -PathType Container)) {
+        "폴더가 없습니다: $Folder"
+        exit 1
+    }
+
     Remove-Item $stopFile, $progress -ErrorAction SilentlyContinue
 
     $arguments = @('--analyse-folder', "`"$progress`"", '--workers', $Workers)
