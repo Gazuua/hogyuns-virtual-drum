@@ -10,6 +10,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Release에서는 링크 시점 최적화를 켠다.
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 
+# 링크 시점 최적화를 증분으로 한다. 최적화는 그대로이고, 고친 함수와 거기에 걸린 것만 다시 만들어 링크가 빨라진다.
+# (기본 /LTCG는 한 줄만 고쳐도 프로그램 전체를 다시 만든다.)
+if(MSVC)
+    set(CMAKE_CXX_LINK_OPTIONS_IPO "/INCREMENTAL:NO" "/LTCG:INCREMENTAL")
+endif()
+
 # JUCE는 고정 버전(9.0.6)을 external/JUCE 에 내려받아 쓴다.
 # 폴더가 없으면 scripts/fetch-juce.ps1 을 먼저 실행한다.
 set(JUCE_MODULES_DIR "${CMAKE_SOURCE_DIR}/external/JUCE/modules")
@@ -178,9 +184,9 @@ set_target_properties(HogyunsVirtualDrum PROPERTIES
     # 예전(JUCE CMake 함수로 만들던 때)과 같은 자리에 실행 파일을 둔다.
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/HogyunsVirtualDrum_artefacts/${CMAKE_BUILD_TYPE}")
 
+# 실행 파일 이름(HVD_PRODUCT_NAME)은 C++ 소스에 넘기지 않는다. 넘기면 이름을 바꿔 빌드할 때마다 앱 전체를 다시 컴파일한다.
 target_compile_definitions(HogyunsVirtualDrum
     PRIVATE
-        JUCE_APPLICATION_NAME_STRING="${HVD_PRODUCT_NAME}"
         JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}")
 
 # 소스 파일의 한글 문자열을 UTF-8로 읽고 UTF-8로 내보낸다.
