@@ -192,7 +192,11 @@ DocumentBar::Source KitPage::makeDocumentSource()
     source.select = [this] (const juce::String& name) { return session.selectKit (name); };
     source.label = [this] (const juce::String& folder) { return readDocumentName (session.getKitsFolder().getChildFile (folder).getChildFile ("kit.json")); };
     source.copyName = [this] { return session.getKitDocument().getName() + ko (" 사본"); };
-    source.duplicate = [this] (const juce::String& name) { return session.duplicateKit (name); };
+    source.duplicate = [this] (const juce::String& name)
+    {
+        const ui::WaitCursor wait;    // 샘플까지 복사해 몇 초에서 몇십 초 걸린다
+        return session.duplicateKit (name);
+    };
     source.displayName = [this] { return session.getKitDocument().getName(); };
     source.renameNote = ko ("목록과 상태 줄에 보일 킷 이름을 적으세요. 폴더 이름은 그대로입니다.");
     source.rename = [this] (const juce::String& name)
@@ -654,6 +658,7 @@ void KitPage::chooseSound (int index)
 
     if (session.getKitDocument().selectPadSound (id, index, familyButton.getToggleState()) > 0)
     {
+        const ui::WaitCursor wait;    // 처음 고른 소리는 샘플을 디코드한다
         session.saveKit (true);
         session.previewPad (selectedPad, 0.9f);
     }
@@ -745,7 +750,14 @@ void KitPage::importKit()
                     juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                     [this] (const juce::Array<juce::File>& files)
                     {
-                        if (const auto error = session.importKit (files.getFirst()); error.isNotEmpty())
+                        juce::String error;
+
+                        {
+                            const ui::WaitCursor wait;    // 압축을 풀고 킷을 읽는다
+                            error = session.importKit (files.getFirst());
+                        }
+
+                        if (error.isNotEmpty())
                             ui::showMessage (ko ("킷을 가져오지 못했습니다"), error);
                     });
 }
@@ -796,7 +808,12 @@ void KitPage::exportKit()
                     [this] (const juce::Array<juce::File>& files)
                     {
                         const auto file = files.getFirst();
-                        const auto error = session.exportKit (file.withFileExtension ("zip"));
+                        juce::String error;
+
+                        {
+                            const ui::WaitCursor wait;    // 샘플까지 묶어 몇 초에서 몇십 초 걸린다
+                            error = session.exportKit (file.withFileExtension ("zip"));
+                        }
 
                         if (error.isNotEmpty())
                             ui::showMessage (ko ("킷을 내보내지 못했습니다"), error);

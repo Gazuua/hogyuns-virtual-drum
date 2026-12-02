@@ -1317,6 +1317,18 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
                 && keymapBackups.front().file.loadFileAsString().contains ("edited right before removal"),
             "the keymap right before a removal is kept, with the edit not yet saved");
 
+    // 5. 복제는 숨긴 폴더에 다 복사한 뒤 이름을 바꾼다. 도중에 꺼져 남은 숨긴 폴더는 목록에 나오지 않고 다음 복제가 지운다.
+    report << "\n[kit duplicate]\n";
+    const auto kitsFolder = root.getChildFile ("kits");
+    const auto leftover = kitsFolder.getChildFile (".copying");
+    leftover.createDirectory();
+    leftover.getChildFile ("kit.json").replaceWithText (kitText);
+    const auto halfCopyListed = session.getKitFolderNames().contains (".copying");
+
+    expect (! halfCopyListed && session.duplicateKit ("small copy").isEmpty() && session.getKitFolderName() == "small copy"
+                && kitsFolder.getChildFile ("small copy").getChildFile ("samples").getChildFile ("kick.wav").existsAsFile() && ! leftover.exists(),
+            "a kit is copied whole under its name, and a half-done copy is not listed");
+
     return ok;
 }
 

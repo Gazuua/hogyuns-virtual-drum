@@ -32,16 +32,18 @@ juce::StringArray listDocuments (const juce::File& folder, bool folders)
 {
     juce::StringArray names;
 
+    // 점으로 시작하는 것은 만드는 중인 것이다 (복제·가져오기 도중의 폴더).
     if (folders)
     {
         for (const auto& entry : juce::RangedDirectoryIterator (folder, false, "*", juce::File::findDirectories))
-            if (entry.getFile().getChildFile ("kit.json").existsAsFile())
+            if (! entry.getFile().getFileName().startsWithChar ('.') && entry.getFile().getChildFile ("kit.json").existsAsFile())
                 names.add (entry.getFile().getFileName());
     }
     else
     {
         for (const auto& entry : juce::RangedDirectoryIterator (folder, false, "*.json", juce::File::findFiles))
-            names.add (entry.getFile().getFileNameWithoutExtension());
+            if (! entry.getFile().getFileName().startsWithChar ('.'))
+                names.add (entry.getFile().getFileNameWithoutExtension());
     }
 
     names.sortNatural();
@@ -370,8 +372,16 @@ juce::String Session::duplicateKit (const juce::String& newName)
     if (target.exists())
         return ko ("같은 이름의 킷이 이미 있습니다: ") + folderName;
 
-    if (! copyDocument<KitDocument> (kitFolder, target, target.getChildFile ("kit.json"), newName))
+    // 숨긴 폴더에 다 복사한 뒤 이름을 바꾼다. 샘플까지 복사해 오래 걸리는데, 그 사이에 꺼져도
+    // 반쯤 복사된 킷이 목록에 나오거나 그 이름을 막지 않는다. 남은 것은 다음 복제가 지운다.
+    const auto copying = getKitsFolder().getChildFile (".copying");
+    copying.deleteRecursively();
+
+    if (! copyDocument<KitDocument> (kitFolder, copying, copying.getChildFile ("kit.json"), newName) || ! copying.moveFileTo (target))
+    {
+        copying.deleteRecursively();
         return ko ("킷 폴더를 복사하지 못했습니다");
+    }
 
     return selectKit (folderName);
 }
