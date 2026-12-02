@@ -16,13 +16,17 @@ TakeRecorder::TakeRecorder (hvd::Engine& engineToUse, hvd::TrackPlayer& trackToU
 {
 }
 
-void TakeRecorder::start()
+void TakeRecorder::start (const AudioHost::TrackSync& sync)
 {
     stopPlayback();
     take.clear();
     length = 0.0;
     startClock = engine.getClock();
-    trackPosition = track.isPlaying() ? track.getPosition() : -1.0;
+
+    // 반주가 나오고 있었으면 이 시각에 들리던 자리와 속도를 적어 둔다 (다시 들을 때 드럼과 맞춘다).
+    withTrack = track.isPlaying() && sync.active;
+    trackPosition = sync.positionAt (startClock, engine.getSampleRate());
+    trackSpeed = sync.speed;
     recording = true;
 }
 
@@ -56,10 +60,12 @@ bool TakeRecorder::play (const hvd::Kit& kit)
         if (const auto pad = kit.findPad (hit.padId.toStdString()); pad >= 0)
             events.push_back ({ hit.seconds, static_cast<std::uint16_t> (pad), hit.velocity });
 
-    // 기록할 때 반주가 나오고 있었으면 같은 자리에서 함께 재생한다.
-    if (trackPosition >= 0.0 && track.getLength() > 0.0)
+    // 기록할 때 반주가 나오고 있었으면 같은 자리, 같은 속도로 함께 튼다. 만들어 둔 소리를 버리고 바로 그 자리에서
+    // 시작해야(seekWithLeadIn) 반주가 드럼과 같은 시계에 놓인다.
+    if (withTrack && track.getLength() > 0.0)
     {
-        track.seek (trackPosition);
+        track.setSpeed (trackSpeed);
+        track.seekWithLeadIn (trackPosition);
         track.setPlaying (true);
     }
 
@@ -79,7 +85,7 @@ bool TakeRecorder::stopPlayback()
     command.type = hvd::EngineCommand::Type::allSoundOff;
     engine.postFromControl (command);
 
-    if (trackPosition >= 0.0)
+    if (withTrack)
         track.setPlaying (false);
 
     return true;
@@ -181,7 +187,7 @@ juce::String TakeRecorder::importMidi (const juce::File& file, const std::functi
     recording = false;
     take = std::move (hits);
     length = take.back().seconds + 1.0;
-    trackPosition = -1.0;
+    withTrack = false;
     imported = true;
 
     return skipped > 0 ? ko ("맞는 패드가 없어 건너뛴 노트: ") + juce::String (skipped) : juce::String();

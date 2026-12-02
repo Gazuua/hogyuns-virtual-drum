@@ -1248,7 +1248,7 @@ void Session::stopRecording()
 //==============================================================================
 void Session::startTake()
 {
-    takes.start();
+    takes.start (audio.getTrackSync());
     sendChangeMessage();
 }
 
