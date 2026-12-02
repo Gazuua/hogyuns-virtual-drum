@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <deque>
+#include <set>
 #include <vector>
 
 #include "DrumSeparator.h"
@@ -28,6 +29,7 @@ struct Song
     std::array<int, hvd::numChartLevels> noteCounts {};
     std::array<int, hvd::numChartLevels> bestScore {};
     std::array<juce::String, hvd::numChartLevels> bestGrade;
+    juce::String note;        // 드럼 분리에 실패해 완성곡에서 받아 적었으면 그 까닭
     juce::String error;       // 마지막 분석이 실패한 이유
 };
 
@@ -79,9 +81,13 @@ public:
     void setNumWorkers (int count);
     int getNumWorkers() const noexcept                { return numWorkers.load (std::memory_order_relaxed); }
 
-    /** 곡들의 채보를 만든다. evenIfDone이 false이면 이미 채보가 있는 곡은 건너뛴다. */
+    /** 곡들의 채보를 만든다. evenIfDone이 false이면 이미 채보가 있는 곡은 건너뛴다.
+        이미 기다리거나 만들고 있는 곡은 다시 넣지 않는다. */
     void analyse (const std::vector<int>& songIndices, bool evenIfDone);
     void cancelAnalysis();
+
+    /** 그 곡의 채보를 기다리거나 만들고 있는지. */
+    bool isAnalysing (int songIndex) const;
 
     struct Progress
     {
@@ -120,6 +126,7 @@ private:
     {
         juce::String id, error;
         Song summary;
+        bool finished = false;    // 채보를 다 썼거나 정말 실패했다 (멈춰서 그만둔 것이 아니다)
     };
 
     class Worker;
@@ -144,8 +151,9 @@ private:
     bool scanned = false;
 
     // 분석 스레드들과 주고받는 것 (lock으로 지킨다)
-    juce::CriticalSection lock;
+    mutable juce::CriticalSection lock;
     std::deque<Job> jobs;
+    std::set<juce::String> activeIds;        // 지금 처리 중인 곡
     std::vector<Result> results;
     Progress progress;
     int activeJobs = 0;

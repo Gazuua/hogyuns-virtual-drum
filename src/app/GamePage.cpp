@@ -30,6 +30,7 @@ enum ChartMenuItem
 {
     analyseThisItem = 1,
     analyseAllItem,
+    analyseSimpleItem,
     separatorItem,
     cancelItem
 };
@@ -398,9 +399,14 @@ void GamePage::rebuildRows()
         songTable.deselectAllRows();
 
     missingCharts = 0;
+    simpleCharts = 0;
 
     for (const auto songIndex : rows)
-        missingCharts += library.getSong (songIndex).hasChart ? 0 : 1;
+    {
+        const auto& song = library.getSong (songIndex);
+        missingCharts += song.hasChart ? 0 : 1;
+        simpleCharts += song.hasChart && ! song.precise ? 1 : 0;
+    }
 
     // 폴더 이름만 적고 전체 경로는 툴팁으로 (화면을 찍어도 개인 경로가 남지 않게)
     const auto folder = library.getMusicFolder();
@@ -439,7 +445,9 @@ void GamePage::updateSelection()
         levelButtons[static_cast<std::size_t> (level)].setButtonText (text);
     }
 
-    startButton.setEnabled (valid);
+    // 채보를 만들고 있는 곡은 끝날 때까지 [시작]을 끈다 (두 번 눌러 같은 곡을 또 맡기지 않게).
+    startWaiting = valid && ! library.getSong (selected).hasChart && library.isAnalysing (selected);
+    startButton.setEnabled (valid && ! startWaiting);
     drumlessToggle.setEnabled (valid && library.getSong (selected).hasBacking);
 
     if (! valid)
@@ -476,9 +484,14 @@ void GamePage::updateSelection()
         info << ko ("채보 없음. 시작하면 먼저 만든다");
     }
 
+    juce::String tooltip;
+
+    if (song.hasChart && ! song.precise)
+        tooltip << ko ("간이 채보: 드럼을 분리하지 않고 완성곡에서 받아 적었다") << (song.note.isNotEmpty() ? "\n" + song.note : juce::String());
+
     songInfoLabel.setText (info, juce::dontSendNotification);
-    songInfoLabel.setTooltip (song.hasChart && ! song.precise ? ko ("간이 채보: 드럼을 분리하지 않고 완성곡에서 받아 적었다") : juce::String());
-    startButton.setButtonText (song.hasChart ? ko ("시작") : ko ("채보 만들고 시작"));
+    songInfoLabel.setTooltip (tooltip);
+    startButton.setButtonText (song.hasChart ? ko ("시작") : (startWaiting ? ko ("분석 중") : ko ("채보 만들고 시작")));
 }
 
 void GamePage::updateLanes()
@@ -617,6 +630,13 @@ void GamePage::updateProgress()
         progressFraction = fraction;
         repaint (progressArea);
     }
+
+    // 고른 곡의 분석이 멈췄거나 끝났으면 [시작]을 다시 켠다.
+    const auto selected = songIndexOf (selectedFile);
+    const auto valid = selected >= 0;
+
+    if (startWaiting != (valid && ! library.getSong (selected).hasChart && library.isAnalysing (selected)))
+        updateSelection();
 }
 
 void GamePage::showChartMenu()
@@ -630,6 +650,11 @@ void GamePage::showChartMenu()
     juce::PopupMenu menu;
     menu.addItem (analyseThisItem, hasChart ? ko ("이 곡 채보 다시 만들기") : ko ("이 곡 채보 만들기"), valid);
     menu.addItem (analyseAllItem, ko ("모두 만들기 (") + ui::withCommas (missingCharts) + ")", missingCharts > 0);
+
+    // 드럼 분리에 실패해 간이 채보가 된 곡을 분리해서 다시 만든다.
+    if (installed && useSeparator)
+        menu.addItem (analyseSimpleItem, ko ("간이 채보 다시 만들기 (") + ui::withCommas (simpleCharts) + ")", simpleCharts > 0);
+
     menu.addSeparator();
     menu.addItem (separatorItem, installed ? ko ("드럼 분리") : ko ("드럼 분리 (도구 없음)"), installed, useSeparator);
     menu.addSeparator();
@@ -654,6 +679,10 @@ void GamePage::showChartMenu()
                                     page.analyseMissing();
                                     break;
 
+                                case analyseSimpleItem:
+                                    page.analyseSimple();
+                                    break;
+
                                 case separatorItem:
                                     page.useSeparator = ! page.useSeparator;
                                     page.library.setUseSeparator (page.useSeparator);
@@ -670,6 +699,7 @@ void GamePage::showChartMenu()
                             }
 
                             page.updateProgress();
+                            page.updateSelection();
                         });
 }
 
@@ -690,6 +720,27 @@ void GamePage::analyseMissing()
     if (wanted.size() > 20)
         ui::confirm (this, ko ("채보 모두 만들기"),
                      ui::withCommas (static_cast<int> (wanted.size())) + ko ("곡의 채보를 만듭니다. 곡당 30초~1분, 중간에 멈출 수 있습니다."),
+                     ko ("만들기"), queue);
+    else
+        queue();
+}
+
+void GamePage::analyseSimple()
+{
+    std::vector<int> wanted;
+
+    for (const auto songIndex : rows)
+        if (const auto& song = library.getSong (songIndex); song.hasChart && ! song.precise)
+            wanted.push_back (songIndex);
+
+    if (wanted.empty())
+        return;
+
+    const auto queue = [this, wanted] { library.analyse (wanted, true); };
+
+    if (wanted.size() > 20)
+        ui::confirm (this, ko ("간이 채보 다시 만들기"),
+                     ui::withCommas (static_cast<int> (wanted.size())) + ko ("곡의 드럼을 분리해 채보를 다시 만듭니다. 중간에 멈출 수 있습니다."),
                      ko ("만들기"), queue);
     else
         queue();
@@ -853,6 +904,7 @@ void GamePage::startSelected()
         pendingStartFile = selectedFile;
         library.analyse ({ selected }, true);
         updateProgress();
+        updateSelection();
         return;
     }
 

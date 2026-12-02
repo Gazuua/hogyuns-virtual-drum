@@ -28,6 +28,9 @@ ChartLibrary::ChartLibrary (const juce::File& dataRootToUse, const juce::File& c
 ChartLibrary::~ChartLibrary()
 {
     stopWorkers();
+
+    // 다 만들었지만 아직 반영하지 않은 채보도 색인에 남긴다 (끌 때, 일괄 도구를 멈출 때).
+    poll();
 }
 
 //==============================================================================
@@ -66,6 +69,9 @@ juce::var ChartLibrary::makeEntry (const Song& song) const
     entry->setProperty ("precise", song.precise);
     entry->setProperty ("tempo", juce::roundToInt (song.tempo * 10.0f) / 10.0);
     entry->setProperty ("duration", juce::roundToInt (song.duration * 10.0) / 10.0);
+
+    if (song.note.isNotEmpty())
+        entry->setProperty ("note", song.note);
 
     juce::Array<juce::var> stars, notes, best;
 
@@ -111,6 +117,7 @@ void ChartLibrary::applySummary (Song& song, const juce::var& entry) const
     song.precise = static_cast<bool> (entry["precise"]);
     song.tempo = static_cast<float> (static_cast<double> (entry["tempo"]));
     song.duration = static_cast<double> (entry["duration"]);
+    song.note = entry["note"].toString();
     song.hasBacking = getChartsFolder().getChildFile (song.id + ".backing.ogg").existsAsFile();
 
     const auto* stars = entry["stars"].getArray();
@@ -325,9 +332,10 @@ void ChartLibrary::analyse (const std::vector<int>& songIndices, bool evenIfDone
             if (song.hasChart && ! evenIfDone)
                 continue;
 
+            // 기다리는 곡이나 지금 만들고 있는 곡은 다시 넣지 않는다 (두 일꾼이 같은 채보를 함께 쓰지 않게).
             const auto queued = std::any_of (jobs.begin(), jobs.end(), [&song] (const Job& job) { return job.id == song.id; });
 
-            if (! queued)
+            if (! queued && activeIds.count (song.id) == 0)
             {
                 jobs.push_back ({ song.file, song.id, song.title });
                 ++progress.total;
@@ -336,12 +344,13 @@ void ChartLibrary::analyse (const std::vector<int>& songIndices, bool evenIfDone
     }
 
     // 모자라는 만큼 스레드를 더 만든다. (줄였을 때 남는 스레드는 일을 받지 않고 쉰다)
+    // 받아 적기는 CPU를 꽉 쓰므로 화면보다 낮은 우선순위로 돈다.
     const auto wanted = static_cast<std::size_t> (numWorkers.load (std::memory_order_relaxed));
 
     while (workers.size() < wanted)
     {
         workers.push_back (std::make_unique<Worker> (*this, static_cast<int> (workers.size())));
-        workers.back()->startThread();
+        workers.back()->startThread (juce::Thread::Priority::low);
     }
 
     for (auto& worker : workers)
@@ -356,7 +365,18 @@ void ChartLibrary::cancelAnalysis()
     for (auto& worker : workers)
         worker->cancelled.store (true, std::memory_order_relaxed);
 
+    // 처리 중인 곡은 그만두면 workerLoop가 하나씩 뺀다. 그사이 다 만든 곡은 done에 든다.
     progress.total = progress.done + activeJobs;
+}
+
+bool ChartLibrary::isAnalysing (int songIndex) const
+{
+    if (songIndex < 0 || songIndex >= getNumSongs())
+        return false;
+
+    const auto& id = getSong (songIndex).id;
+    const juce::ScopedLock scope (lock);
+    return activeIds.count (id) > 0 || std::any_of (jobs.begin(), jobs.end(), [&id] (const Job& job) { return job.id == id; });
 }
 
 ChartLibrary::Progress ChartLibrary::getProgress() const
@@ -412,6 +432,7 @@ void ChartLibrary::poll()
             found->duration = result.summary.duration;
             found->stars = result.summary.stars;
             found->noteCounts = result.summary.noteCounts;
+            found->note = result.summary.note;
             found->hasBacking = getChartsFolder().getChildFile (found->id + ".backing.ogg").existsAsFile();
 
             if (auto* object = getIndex().getDynamicObject())
@@ -438,6 +459,7 @@ void ChartLibrary::workerLoop (Worker& worker)
             {
                 job = jobs.front();
                 jobs.pop_front();
+                activeIds.insert (job.id);
                 haveJob = true;
                 ++activeJobs;
                 progress.title = job.title;
@@ -452,17 +474,22 @@ void ChartLibrary::workerLoop (Worker& worker)
         }
 
         auto result = process (job, worker);
-        const auto cancelled = worker.shouldStop();
 
         const juce::ScopedLock scope (lock);
         --activeJobs;
+        activeIds.erase (job.id);
         worker.fraction.store (0.0f, std::memory_order_relaxed);
 
-        if (! cancelled)
+        // 다 만든 채보는 멈춘 뒤에도 넘긴다. 그만둔 곡은 전체 수에서 뺀다 (진행 줄이 남지 않게).
+        if (result.finished)
         {
             progress.failed += result.error.isNotEmpty() ? 1 : 0;
             results.push_back (std::move (result));
             ++progress.done;
+        }
+        else
+        {
+            progress.total = juce::jmax (progress.done, progress.total - 1);
         }
     }
 }
@@ -472,12 +499,13 @@ ChartLibrary::Result ChartLibrary::process (const Job& job, Worker& worker)
     Result result;
     result.id = job.id;
 
-    const auto work = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("hvd-chart-" + job.id);
-    work.deleteRecursively();
+    // 임시 폴더는 일마다 따로 짓는다. 같은 곡을 다른 프로그램(채보 일괄 도구)이 함께 처리해도 부딪히지 않게.
+    const auto work = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                          .getChildFile ("hvd-chart-" + job.id + "-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()));
     work.createDirectory();
+    const juce::ScopeGuard cleanUp { [&work] { work.deleteRecursively(); } };
 
-    const auto cleanUp = [&work] { work.deleteRecursively(); };
-
+    const auto stop = [&worker] { return worker.shouldStop(); };
     std::vector<float> left, right;
     auto sampleRate = 0.0;
     auto precise = false;
@@ -489,20 +517,25 @@ ChartLibrary::Result ChartLibrary::process (const Job& job, Worker& worker)
         juce::File drums, backing;
         note = separate (job, work, worker, drums, backing);
 
-        if (worker.shouldStop())
+        if (note.isEmpty())
         {
-            separator.stop();    // 하던 분리를 멈춘다
-            cleanUp();
-            return result;
+            if (auto error = decodeStereo (drums, left, right, sampleRate, 1200.0, stop); error.isEmpty())
+                precise = true;
+            else
+                note = error;
         }
 
-        if (note.isEmpty() && decodeStereo (drums, left, right, sampleRate).isEmpty())
-        {
-            precise = true;
+        if (worker.shouldStop())
+            return result;
 
+        if (precise)
+        {
             setStage (worker, ko ("반주 저장 중"));
             getChartsFolder().createDirectory();
-            writeAsOgg (backing, getChartsFolder().getChildFile (job.id + ".backing.ogg"));
+            writeAsOgg (backing, getChartsFolder().getChildFile (job.id + ".backing.ogg"), stop);
+
+            if (worker.shouldStop())
+                return result;
         }
     }
 
@@ -510,11 +543,15 @@ ChartLibrary::Result ChartLibrary::process (const Job& job, Worker& worker)
     if (! precise)
     {
         setStage (worker, ko ("곡 읽는 중"));
+        const auto error = decodeStereo (job.file, left, right, sampleRate, 1200.0, stop);
 
-        if (const auto error = decodeStereo (job.file, left, right, sampleRate); error.isNotEmpty())
+        if (worker.shouldStop())
+            return result;
+
+        if (error.isNotEmpty())
         {
             result.error = error;
-            cleanUp();
+            result.finished = true;
             return result;
         }
     }
@@ -525,10 +562,10 @@ ChartLibrary::Result ChartLibrary::process (const Job& job, Worker& worker)
     options.isolatedDrums = precise;
     const auto chart = hvd::transcribeDrums (left.data(), right.data(), left.size(), sampleRate, options, &worker.fraction, &worker.cancelled);
 
-    cleanUp();
-
     if (worker.shouldStop())
         return result;
+
+    result.finished = true;
 
     if (chart.notes.size() < 8)
     {
@@ -555,6 +592,7 @@ ChartLibrary::Result ChartLibrary::process (const Job& job, Worker& worker)
 
     summarise (chart, result.summary);
     result.summary.precise = precise;
+    result.summary.note = note;
     return result;
 }
 
@@ -568,7 +606,7 @@ juce::String ChartLibrary::separate (const Job& job, const juce::File& work, Wor
     setStage (worker, ko ("곡 읽는 중"));
     const auto input = work.getChildFile ("input.wav");
 
-    if (auto error = writeAsWav (job.file, input); error.isNotEmpty())
+    if (auto error = writeAsWav (job.file, input, [&worker] { return worker.shouldStop(); }); error.isNotEmpty())
         return error;
 
     drums = work.getChildFile ("drums.wav");

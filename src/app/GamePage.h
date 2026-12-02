@@ -64,6 +64,7 @@ private:
     void setSettingsOpen (bool shouldOpen);
     void showChartMenu();
     void analyseMissing();
+    void analyseSimple();
     void updatePlayButtons();
     void finished();
     void startSelected();
@@ -103,6 +104,8 @@ private:
     bool useSeparator = false;          // 드럼을 분리해서 받아 적기
     bool settingsOpen = false;
     int missingCharts = 0;              // 목록에서 채보 없는 곡 수
+    int simpleCharts = 0;               // 목록에서 간이 채보(드럼을 분리하지 않고 만든 것)인 곡 수
+    bool startWaiting = false;          // 고른 곡의 채보를 만드는 중이라 [시작]을 꺼 두었다
     juce::Rectangle<int> progressArea;  // 분석 중일 때 목록 위의 진행 줄
     float progressFraction = 0.0f;
 
