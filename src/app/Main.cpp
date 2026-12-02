@@ -2072,6 +2072,10 @@ public:
             request.showLabels = static_cast<bool> (settings.getProperty ("kitLabels", true));
             request.output = resolvePath (valueOf ("--out"));
 
+            // 드럼 뺀 반주는 원곡의 이름으로 적는다 (채보 목록에서 찾는다).
+            const auto charts = std::make_shared<ChartLibrary> (root);
+            request.trackTitle = [charts] (const juce::File& file) { return charts->getOriginalFile (file).getFileNameWithoutExtension(); };
+
             if (valueOf ("--log").isNotEmpty())
             {
                 request.logFile = resolvePath (valueOf ("--log"));
@@ -2963,6 +2967,89 @@ private:
         runner.stop();
     }
 
+    /** 리듬 게임과 반주. 판은 판 전의 반주(곡, 구간, 속도, 위치)를 돌려놓고, 멈춘 사이 다른 화면에서 반주를 옮겨도
+        계속하면 멈춘 자리에서 잇는다. 드럼 뺀 반주 파일은 원곡의 이름으로 보인다. 검사 끝에 부른다. */
+    void checkGameAndTrack (SelfTest& test)
+    {
+        auto& session = headless->getSession();
+        auto& track = session.getTrack();
+        test.report << "\n[game and the backing track]\n";
+
+        const auto practiceSong = test.temp.getChildFile ("practice song.wav");
+        const auto gameSong = test.temp.getChildFile ("game song.wav");
+        const auto waitForAudio = [] { juce::Thread::sleep (150); };    // 오디오 스레드가 요청을 받아 몇 조각 낼 만큼
+
+        hvd::ChartNote note;
+        note.seconds = 6.0;
+        note.lane = hvd::Lane::snare;
+
+        test.expect (writeSineWav (practiceSong, 8.0, 44100.0) && writeSineWav (gameSong, 8.0, 44100.0) && session.loadTrack (practiceSong).isEmpty(),
+                     "a practice song is open");
+        track.setSpeed (0.8f);
+        track.setLoop (2.0, 4.0, true);
+        track.seek (3.0);
+        waitForAudio();
+
+        GameRunner runner (session);
+        GameRunner::Setup setup;
+        setup.notes.push_back (note);
+        test.expect (runner.start (gameSong, std::move (setup)).isEmpty() && session.getTrackFile() == gameSong && ! track.isLoopEnabled()
+                         && track.getSpeed() == 1.0f,
+                     "a game plays its own song");
+
+        // 준비 시간에 멈추고, 그사이 다른 화면에서 반주를 옮겨 다른 속도로 튼다. 계속하면 멈춘 자리(곡 앞)에서 판의 속도로 잇는다.
+        waitForAudio();
+        runner.setPaused (true);
+        track.setSpeed (0.6f);
+        track.seek (5.0);
+        track.setPlaying (true);
+        waitForAudio();
+        runner.setPaused (false);
+        waitForAudio();
+        runner.tick();
+        test.report << "after resuming: song " << juce::String (runner.getSongSeconds(), 2) << " s, speed " << juce::String (track.getSpeed(), 2) << "\n";
+        test.expect (runner.getState() == GameRunner::State::playing && runner.getSongSeconds() < 0.0 && track.getSpeed() == 1.0f,
+                     "resuming after the track was moved elsewhere goes on from where the game paused");
+
+        // 끝내면 판 전의 곡과 구간, 속도, 위치로 돌아간다.
+        runner.stopAndRestoreTrack();
+        waitForAudio();
+        test.report << "after the game: " << session.getTrackFile().getFileName() << ", speed " << juce::String (track.getSpeed(), 2)
+                    << ", loop " << juce::String (track.getLoopStart(), 1) << " ~ " << juce::String (track.getLoopEnd(), 1)
+                    << ", position " << juce::String (track.getPosition(), 2) << " s\n";
+        test.expect (session.getTrackFile() == practiceSong && std::abs (track.getSpeed() - 0.8f) < 0.001f && track.isLoopEnabled()
+                         && track.getLoopStart() == 2.0 && track.getLoopEnd() == 4.0 && std::abs (track.getPosition() - 3.0) < 0.05 && ! track.isPlaying(),
+                     "ending the game puts the practice song back as it was");
+
+        // 판 전에 곡이 없었으면 끝낸 뒤에도 없다. 다시 하기로 잇따라 해도 처음 판 전의 것으로 돌아간다.
+        session.unloadTrack();
+
+        for (int round = 0; round < 2; ++round)
+        {
+            GameRunner::Setup again;
+            again.notes.push_back (note);
+            runner.start (gameSong, std::move (again));
+        }
+
+        runner.stopAndRestoreTrack();
+        test.expect (session.getTrackFile() == juce::File(), "a game started with no song open leaves none open");
+
+        // 드럼 뺀 반주 파일(채보 폴더의 <id>.backing.ogg)은 원곡으로 알아본다. 화면의 반주 이름, 영상, 연습 기록이 이것을 쓴다.
+        auto& charts = session.getCharts();
+
+        if (juce::isPositiveAndBelow (test.songIndex, charts.getNumSongs()))
+        {
+            const auto& song = charts.getSong (test.songIndex);
+            const auto backing = charts.getChartsFolder().getChildFile (song.id + ".backing.ogg");
+            test.expect (charts.getOriginalFile (backing) == song.file && charts.getOriginalFile (practiceSong) == practiceSong,
+                         "a drumless backing file is known by its song");
+        }
+        else
+        {
+            test.expect (false, "the test song is in the chart library");
+        }
+    }
+
     /** 영상의 [세로]는 반주·녹음 화면과 연습 기록 화면에 하나씩 있다. 한쪽에서 바꾸면 다른 쪽도 그 화면을 볼 때 따라간다. */
     void checkPortraitToggles (SelfTest& test)
     {
@@ -3291,6 +3378,7 @@ private:
             checkNoticeBand (*test);
             checkGameTiming (*test);
             checkPortraitToggles (*test);
+            checkGameAndTrack (*test);
         }
         }
 

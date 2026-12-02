@@ -1228,6 +1228,7 @@ juce::String Session::startVideo (const juce::File& logFile, double startSeconds
     request.trackGain = track.getGain();
     request.smoothLayers = static_cast<bool> (getSetting ("smoothLayers", true));
     request.showLabels = static_cast<bool> (getSetting ("kitLabels", true));
+    request.trackTitle = [this] (const juce::File& file) { return charts.getOriginalFile (file).getFileNameWithoutExtension(); };
 
     // 세로 영상(쇼츠용): 1080 x 1920
     if (static_cast<bool> (getSetting ("videoPortrait", false)))
@@ -1285,7 +1286,7 @@ juce::String Session::endVideoMark()
     if (log == juce::File())
         return ko ("친 것이 없습니다");
 
-    return startVideo (log, start, end, trackFile.getFileNameWithoutExtension());
+    return startVideo (log, start, end, charts.getOriginalFile (trackFile).getFileNameWithoutExtension());
 }
 
 void Session::cancelVideo()

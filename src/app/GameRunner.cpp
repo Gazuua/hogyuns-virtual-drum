@@ -1,6 +1,7 @@
 #include "GameRunner.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "Text.h"
 #include "core/StandardPads.h"
@@ -89,10 +90,19 @@ juce::String GameRunner::start (const juce::File& audio, Setup newSetup)
 
     if (usingTrack)
     {
+        // 판 전의 반주를 적어 둔다. 다시 하기처럼 앞 판의 곡이 열린 채 시작하면 처음 판 전에 적은 것을 그대로 둔다.
+        const TrackBefore before { true, session.getTrackFile(), track.getPosition(), track.getLoopStart(), track.getLoopEnd(),
+                                   track.isLoopEnabled(), track.getSpeed() };
+        const auto keepBefore = trackBefore.kept && audioFile != juce::File() && before.file == audioFile;
+
         if (session.getTrackFile() != audio)
             if (const auto error = session.loadTrack (audio); error.isNotEmpty())
                 return error;
 
+        if (! keepBefore)
+            trackBefore = before;
+
+        audioFile = audio;
         track.setPlaying (false);
         track.setLoop (0.0, 0.0, false);
         track.setSpeed (static_cast<float> (setup.speed));
@@ -189,6 +199,33 @@ void GameRunner::stop()
     state = State::idle;
 }
 
+void GameRunner::stopAndRestoreTrack()
+{
+    stop();
+
+    if (! std::exchange (trackBefore.kept, false))
+        return;
+
+    // 판 사이 다른 곡을 열었으면 그것을 그대로 둔다.
+    if (audioFile == juce::File() || session.getTrackFile() != audioFile)
+        return;
+
+    if (trackBefore.file == juce::File())
+    {
+        session.unloadTrack();
+        return;
+    }
+
+    // 판 전의 곡을 다시 읽지 못하면(옮기거나 지웠으면) 이 판의 곡을 그대로 둔다.
+    if (trackBefore.file != audioFile && session.loadTrack (trackBefore.file).isNotEmpty())
+        return;
+
+    auto& track = session.getTrack();
+    track.setSpeed (trackBefore.speed);
+    track.setLoop (trackBefore.loopStart, trackBefore.loopEnd, trackBefore.loopOn);
+    track.seek (trackBefore.position);
+}
+
 void GameRunner::finish()
 {
     releaseTrack();
@@ -204,13 +241,13 @@ void GameRunner::setPaused (bool shouldPause)
         state = State::paused;
         pauseClock = session.getEngine().getClock();
 
+        // 장치로 나가던 곡 위치. 반주가 아직 요청을 받지 않았으면 마지막으로 본 위치.
+        pausedAt = songSeconds + latency * setup.speed;
+        renderedSecondsAt (pauseClock, pausedAt);
+
         // 시범 연주가 미리 넘겨 둔 타격(0.3초 앞까지)은 아래에서 지운다. 아직 울리지 않은 노트부터 다시 걸게 되돌린다.
         if (setup.autoplay)
-        {
-            auto now = songSeconds + latency * setup.speed;    // 반주가 아직 요청을 받지 않았으면 마지막으로 본 위치
-            renderedSecondsAt (pauseClock, now);
-            nextAutoNote = std::min (nextAutoNote, firstNoteFrom (now));
-        }
+            nextAutoNote = std::min (nextAutoNote, firstNoteFrom (pausedAt));
 
         if (usingTrack)
         {
@@ -225,13 +262,34 @@ void GameRunner::setPaused (bool shouldPause)
     }
     else if (! shouldPause && state == State::paused)
     {
+        if (usingTrack && session.getTrackFile() != audioFile)
+        {
+            // 멈춘 사이 다른 곡을 열었으면 이 판의 곡을 다시 연다. 못 열면(파일이 없어졌으면) 판을 그만둔다.
+            if (session.loadTrack (audioFile).isNotEmpty())
+            {
+                stop();
+                return;
+            }
+        }
+
         state = State::playing;
         session.writeLogNote (session.beginLogLine ("game").text ("state", "resume").number ("song", songSeconds, 3));
 
         if (usingTrack)
         {
-            session.getTrack().setPlaying (true);
-            trackRequest = session.getTrack().getRequestSerial();
+            auto& track = session.getTrack();
+
+            // 멈춘 사이 다른 화면에서 반주를 틀거나 옮기거나 속도·구간을 바꿨으면, 이 판의 속도로 멈춘 자리에 다시 놓는다.
+            // 그대로 이으면 판정이 옮겨진 자리로 건너뛴다.
+            if (track.getRequestSerial() != trackRequest || track.getSpeed() != static_cast<float> (setup.speed) || track.isLoopEnabled())
+            {
+                track.setLoop (0.0, 0.0, false);
+                track.setSpeed (static_cast<float> (setup.speed));
+                track.seekWithLeadIn (pausedAt);
+            }
+
+            track.setPlaying (true);
+            trackRequest = track.getRequestSerial();
         }
         else
             pausedSeconds += session.getEngine().secondsAt (session.getEngine().getClock()) - session.getEngine().secondsAt (pauseClock);

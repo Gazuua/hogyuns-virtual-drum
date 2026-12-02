@@ -129,7 +129,7 @@ struct VideoExport::Prepared
     std::vector<Choke> chokes;
     std::vector<Transport> transport;                      // 첫 항목이 0초의 상태
     std::vector<std::unique_ptr<hvd::TrackData>> tracks;   // 못 읽은 곡은 nullptr
-    juce::StringArray trackTitles;
+    juce::Array<juce::File> trackFiles;                    // tracks와 같은 순서
     bool footswitch = false;
     double length = 0.0;
 
@@ -153,7 +153,8 @@ struct VideoExport::Drawing
     bool pedalsDirty = true;
     std::size_t nextHit = 0, nextKey = 0, nextChoke = 0, nextTransport = 0;
     Transport state;
-    juce::String stripShown;    // 지금 아래 줄에 그려져 있는 내용
+    juce::StringArray trackTitles;    // Prepared::tracks와 같은 순서
+    juce::String stripShown;          // 지금 아래 줄에 그려져 있는 내용
 };
 
 //==============================================================================
@@ -585,7 +586,7 @@ juce::String VideoExport::prepare (Prepared& p)
     for (int index = 0; index < trackPaths.size(); ++index)
     {
         const juce::File file (trackPaths[index]);
-        p.trackTitles.add (file.getFileNameWithoutExtension());
+        p.trackFiles.add (file);
 
         // 로그에는 앞서 틀었던 곡도 있다. 이 구간에서 튼 곡만 읽는다.
         const auto used = std::any_of (p.transport.begin(), p.transport.end(), [index] (const Transport& state) { return state.track == index; });
@@ -998,6 +999,10 @@ void VideoExport::beginDrawing()
 
     d.state = p.transport.front();
     d.nextTransport = 1;
+
+    // 곡 이름. 리듬 게임의 드럼 뺀 반주는 파일 이름이 16진수라 부른 쪽이 원곡의 이름을 알려 준다.
+    for (const auto& file : p.trackFiles)
+        d.trackTitles.add (request.trackTitle != nullptr ? request.trackTitle (file) : file.getFileNameWithoutExtension());
 }
 
 void VideoExport::drawFrame (int frame)
@@ -1061,7 +1066,7 @@ void VideoExport::drawFrame (int frame)
     {
         const auto length = track->seconds();
         const auto song = juce::jlimit (0.0, length, d.state.songAt (seconds));
-        title = p.trackTitles[d.state.track];
+        title = d.trackTitles[d.state.track];
         time = ui::formatMinutes (song) + " / " + ui::formatMinutes (length);
         fraction = length > 0.0 ? song / length : 0.0;
     }

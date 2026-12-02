@@ -214,6 +214,15 @@ GamePage::GamePage (Session& sessionToUse)
     ui::setupButton (*this, pauseButton, {}, [this]
     {
         runner.setPaused (runner.getState() == GameRunner::State::playing);
+
+        // 멈춘 사이 이 판의 곡 파일이 없어져 계속하지 못했으면 곡 고르기로 돌아간다.
+        if (runner.getState() == GameRunner::State::idle)
+        {
+            endPlay();
+            ui::showMessage (ko ("계속하지 못했습니다"), ko ("이 판의 곡 파일을 열지 못했습니다."));
+            return;
+        }
+
         updatePlayButtons();
     });
     pauseButton.setTooltip (ko ("Esc"));
@@ -1027,7 +1036,11 @@ juce::String GamePage::startDemo (bool autoplay)
 
 void GamePage::endPlay()
 {
-    runner.stop();
+    {
+        const ui::WaitCursor wait;    // 판 전의 반주를 다시 읽으면 잠깐 걸린다
+        runner.stopAndRestoreTrack();
+    }
+
     setPlayView (false);
     rebuildRows();
 }

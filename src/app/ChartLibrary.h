@@ -131,6 +131,10 @@ public:
         드럼을 뺀 반주 파일(<id>.backing.ogg)을 주면 그 곡의 채보를 읽는다. 채보가 없으면 false. */
     bool loadChartForFile (const juce::File& songFile, hvd::Chart& chart) const;
 
+    /** 드럼을 뺀 반주 파일(<id>.backing.ogg)이면 그 원곡 파일. 아니거나 원곡을 모르면 file 그대로.
+        반주 파일 이름은 16진수라, 화면과 영상에는 이것의 이름을 쓴다. */
+    juce::File getOriginalFile (const juce::File& file) const;
+
     /** 드럼을 뺀 반주 파일. 없으면 빈 File. */
     juce::File getBackingFile (int songIndex) const;
 
@@ -198,6 +202,7 @@ private:
     juce::File getIndexFile() const                  { return chartsFolder.getChildFile ("index.json"); }
     const juce::var& getIndex() const;       // 처음 쓸 때 읽는다
     juce::var entryOf (const juce::String& id) const;
+    juce::String backingIdOf (const juce::File& file) const;    // 드럼을 뺀 반주 파일이면 그 채보 id, 아니면 빈 글
     void adoptIndex (const juce::var& disk, IndexRead read) const;
     void noteBrokenIndex() const;
     void setEntry (const juce::String& id, const juce::var& entry, bool summaryChanged);

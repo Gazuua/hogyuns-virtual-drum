@@ -395,7 +395,10 @@ void TrackPage::refresh()
         resized();
     }
 
-    trackName.setText (session.getTrackFile().getFileName(), juce::dontSendNotification);
+    // 리듬 게임의 드럼 뺀 반주는 파일 이름이 16진수라 원곡의 이름을 보인다.
+    const auto file = session.getTrackFile();
+    const auto original = session.getCharts().getOriginalFile (file);
+    trackName.setText (original.getFileName() + (original != file ? ui::separator() + ko ("드럼 뺀 반주") : juce::String()), juce::dontSendNotification);
     playButton.setButtonText (transport::playText (session));
     updateLoop();
 

@@ -37,8 +37,13 @@ public:
         실패하면 이유를 돌려준다. */
     juce::String start (const juce::File& audio, Setup newSetup);
 
-    /** 그만둔다. 곡도 멈춘다. */
+    /** 그만둔다. 곡도 멈춘다. 반주는 이 판의 곡이 열린 채로 둔다 (다시 하기). */
     void stop();
+
+    /** 그만두고, 판 전에 열어 둔 반주와 그 구간·속도·위치로 되돌린다. 판 전에 곡이 없었으면 닫는다.
+        그때 이 판의 곡이 아닌 다른 곡이 열려 있으면(끝난 뒤 다른 화면에서 연 것) 그것을 그대로 둔다.
+        곡 고르기로 돌아갈 때 부른다. 판 전의 곡을 다시 읽으므로 잠깐 걸릴 수 있다. */
+    void stopAndRestoreTrack();
 
     void setPaused (bool shouldPause);
 
@@ -109,6 +114,20 @@ private:
     hvd::RhythmGame game;
     Setup setup;
     State state = State::idle;
+
+    /** 판 전의 반주. 판이 곡을 바꾸고 구간을 끄고 속도를 바꾸므로, 곡 고르기로 돌아갈 때 이것으로 되돌린다. */
+    struct TrackBefore
+    {
+        bool kept = false;
+        juce::File file;                  // 비어 있으면 곡이 없었다
+        double position = 0.0, loopStart = 0.0, loopEnd = 0.0;
+        bool loopOn = false;
+        float speed = 1.0f;
+    };
+
+    TrackBefore trackBefore;
+    juce::File audioFile;               // 이 판이 튼 파일 (곡 없이 하면 빈 값)
+    double pausedAt = 0.0;              // 멈춘 순간 장치로 나가던 곡 위치. 멈춘 사이 반주가 옮겨졌으면 계속할 때 여기로 되돌린다
 
     bool assisted = false;
     bool usingTrack = false;

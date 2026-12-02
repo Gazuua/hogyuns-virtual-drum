@@ -38,6 +38,9 @@ public:
         bool showLabels = true;             // 그림에 이름과 키를 적을지
         int width = 1920, height = 1080;    // 짝수. 세로가 더 길면 세로 영상의 배치로 그린다 (1080 x 1920)
         int framesPerSecond = 60;           // 60 또는 30
+
+        /** 반주 파일 → 영상 아래 줄에 적을 곡 이름. 화면 스레드에서 부른다. 없으면 파일 이름(확장자 없이). */
+        std::function<juce::String (const juce::File&)> trackTitle;
     };
 
     /** 연주 하나를 영상으로 만들 때 첫 타격 앞과 마지막 타격 뒤에 두는 시간(초). 뒤는 심벌이 사라질 만큼. */

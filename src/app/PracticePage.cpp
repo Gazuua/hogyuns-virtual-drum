@@ -705,6 +705,10 @@ void PracticePage::reload()
                 parsed.size = file.getSize();
                 parsed.modified = file.getLastModificationTime();
                 parsed.takes = readPracticeTakes (file);
+
+                // 리듬 게임 밖에서 드럼 뺀 반주에 맞춰 친 연주도 원곡의 연주로 센다 (이름, 채보, 박에 맞음 추이).
+                for (auto& take : parsed.takes)
+                    take.song = session.getCharts().getOriginalFile (take.song);
             }
 
             for (const auto& take : parsed.takes)

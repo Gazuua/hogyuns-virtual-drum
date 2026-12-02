@@ -756,12 +756,29 @@ bool ChartLibrary::loadChart (int songIndex, hvd::Chart& chart) const
     return readChartFile (getChartsFolder().getChildFile (getSong (songIndex).chartId + ".json"), chart);
 }
 
+juce::String ChartLibrary::backingIdOf (const juce::File& file) const
+{
+    const auto name = file.getFileName();
+    return file.getParentDirectory() == getChartsFolder() && name.endsWith (".backing.ogg") ? name.upToFirstOccurrenceOf (".", false, false)
+                                                                                           : juce::String();
+}
+
+juce::File ChartLibrary::getOriginalFile (const juce::File& file) const
+{
+    const auto id = backingIdOf (file);
+
+    if (id.isEmpty())
+        return file;
+
+    // 색인에 그 곡의 원래 경로가 있다. 원곡 파일이 지금 없어도 이름은 쓸 수 있다.
+    const auto path = entryOf (id)["file"].toString();
+    return juce::File::isAbsolutePath (path) ? juce::File (path) : file;
+}
+
 bool ChartLibrary::loadChartForFile (const juce::File& songFile, hvd::Chart& chart) const
 {
-    const auto name = songFile.getFileName();
-
-    if (songFile.getParentDirectory() == getChartsFolder() && name.endsWith (".backing.ogg"))
-        return readChartFile (getChartsFolder().getChildFile (name.upToFirstOccurrenceOf (".", false, false) + ".json"), chart);
+    if (const auto backingId = backingIdOf (songFile); backingId.isNotEmpty())
+        return readChartFile (getChartsFolder().getChildFile (backingId + ".json"), chart);
 
     const auto id = makeId (songFile);
 
