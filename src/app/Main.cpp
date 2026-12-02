@@ -1579,6 +1579,84 @@ bool checkPracticeSeeks (const juce::File& folder, juce::String& report)
     return ok;
 }
 
+/** 설정 파일: 손으로 고치다 틀린 settings.json은 기본값으로 켜되 덮어쓰지 않는다. 빈 파일과 없는 파일은 새로 쓴다.
+    사용자의 설정 파일은 건드리지 않고 folder 안의 파일로 본다. */
+bool checkSettingsFile (const juce::File& folder, juce::String& report)
+{
+    report << "\n[settings file]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const char* what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    folder.createDirectory();
+    const auto file = folder.getChildFile ("settings.json");
+    const auto savedText = [&file] (const char* name)
+    {
+        juce::var saved;
+        return json::loadJsonObject (file, saved) ? saved[name].toString() : juce::String ("(unreadable)");
+    };
+
+    // 쉼표 하나가 빠진 파일
+    const juce::String broken ("{\n  \"kit\": \"Sonor\"\n  \"playLog\": false\n}\n");
+    file.replaceWithText (broken);
+    const auto brokenOnDisk = file.loadFileAsString();    // 줄바꿈이 CRLF로 적힌다
+
+    {
+        AppSettings settings (true, file);
+        expect (settings.couldNotRead() && settings.get ("kit", "default").toString() == "default", "an unreadable settings file starts with the defaults");
+
+        settings.set ("padView", "kit");
+        settings.setLater ("masterGain", 1.2);
+        settings.saveIfPending();
+        expect (file.loadFileAsString() == brokenOnDisk && settings.get ("padView", {}).toString() == "kit",
+                "an unreadable settings file is left as it was, the values still change for this run");
+    }
+
+    // 고친 파일은 그대로 읽고, 바꾼 값을 보태 쓴다
+    file.replaceWithText ("{\n  \"kit\": \"Sonor\",\n  \"playLog\": false\n}\n");
+
+    {
+        AppSettings settings (true, file);
+        settings.set ("padView", "kit");
+        expect (! settings.couldNotRead() && settings.get ("kit", "default").toString() == "Sonor"
+                    && savedText ("kit") == "Sonor" && savedText ("playLog") == juce::var (false).toString() && savedText ("padView") == "kit",
+                "a readable settings file keeps its values when saved");
+    }
+
+    // 빈 파일과 없는 파일은 잃을 것이 없으니 새로 쓴다
+    file.deleteFile();
+    file.create();
+
+    {
+        AppSettings settings (true, file);
+        settings.set ("padView", "tiles");
+        expect (! settings.couldNotRead() && savedText ("padView") == "tiles", "an empty settings file is written anew");
+    }
+
+    file.deleteFile();
+
+    {
+        AppSettings settings (true, file);
+        settings.set ("padView", "tiles");
+        expect (! settings.couldNotRead() && savedText ("padView") == "tiles", "a missing settings file is made");
+    }
+
+    // 기억하지 않는 설정(자체 검사, 도구)은 읽지도 쓰지도 않는다
+    file.replaceWithText (broken);
+
+    {
+        AppSettings settings (false, file);
+        settings.set ("padView", "kit");
+        expect (! settings.couldNotRead() && file.loadFileAsString() == brokenOnDisk, "settings that are not remembered leave the file alone");
+    }
+
+    return ok;
+}
+
 /** 자체 검사가 남긴 연주 로그를 읽어, 친 것과 그때의 상황이 제대로 적혔는지 본다.
     takeHits는 키로 친 타격의 수(단타 8번 + 반복 키), songNotes는 마지막에 시범 연주한 곡의 채보다. */
 bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd::ChartNote>& songNotes, juce::String& report)
@@ -2834,6 +2912,7 @@ private:
                 test->ok = checkPracticeLogGenerated (test->temp.getChildFile ("logs-v3"), session.getCharts().getSong (test->songIndex).file, songChart, test->report) && test->ok;
                 test->ok = checkProblemText (test->temp, test->report) && test->ok;
                 test->ok = checkPracticeSeeks (test->temp.getChildFile ("seek logs"), test->report) && test->ok;
+                test->ok = checkSettingsFile (test->temp.getChildFile ("settings"), test->report) && test->ok;
                 headless->showPage (MainComponent::pageIndexFromName ("practice"));
                 test->expect (practice.getNumTakes() == 2, "practice page lists the takes found in the log folder");
                 test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws a take");

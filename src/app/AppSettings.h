@@ -6,10 +6,13 @@
 class AppSettings
 {
 public:
-    /** remember가 false이면 파일을 읽지도 쓰지도 않는다 (자체 검사와 도구 실행). */
-    explicit AppSettings (bool remember);
+    /** remember가 false이면 파일을 읽지도 쓰지도 않는다 (자체 검사와 도구 실행). file은 검사가 임시 파일을 줄 때만 준다. */
+    explicit AppSettings (bool remember, const juce::File& file = getFile());
 
     static juce::File getFile();
+
+    /** 파일이 있는데 읽지 못했는지(손으로 고치다 틀린 것 등). 그러면 기본값으로 켜고, 이번 실행에서는 그 파일을 덮어쓰지 않는다. */
+    bool couldNotRead() const noexcept    { return readFailed; }
 
     juce::var get (const juce::Identifier& name, const juce::var& fallback) const;
 
@@ -26,6 +29,8 @@ private:
     void save();
 
     bool remember;
+    juce::File file;
+    bool readFailed = false;
     bool pending = false;
     juce::var settings;
 };

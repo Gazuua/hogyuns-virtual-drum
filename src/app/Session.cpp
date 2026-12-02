@@ -204,7 +204,12 @@ void Session::savePendingEdits()
 
 void Session::updateMessages()
 {
-    messages = kitMessages;
+    messages.clear();
+
+    if (appSettings.couldNotRead())
+        messages.add (ko ("settings.json을 읽지 못해 기본값으로 켰습니다. 고쳐서 다시 켤 때까지 설정을 저장하지 않습니다."));
+
+    messages.addArray (kitMessages);
     messages.addArray (keymapMessages);
 }
 

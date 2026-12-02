@@ -2,11 +2,13 @@
 
 #include "Json.h"
 
-AppSettings::AppSettings (bool rememberSettings)
-    : remember (rememberSettings), settings (new juce::DynamicObject())
+AppSettings::AppSettings (bool rememberSettings, const juce::File& settingsFile)
+    : remember (rememberSettings), file (settingsFile), settings (new juce::DynamicObject())
 {
-    if (remember)
-        json::loadJsonObject (getFile(), settings);
+    // 읽지 못한 파일은 기본값으로 켜되 덮어쓰지 않는다. 고쳐서 다시 켜면 적어 둔 값이 그대로 읽힌다.
+    // 빈 파일은 잃을 것이 없으니 새로 쓴다.
+    if (remember && file.getSize() > 0 && ! json::loadJsonObject (file, settings))
+        readFailed = true;
 }
 
 juce::File AppSettings::getFile()
@@ -50,10 +52,10 @@ void AppSettings::save()
 {
     pending = false;
 
-    if (! remember)
+    if (! remember || readFailed)
         return;
 
-    const auto file = getFile();
+    // 쓰다가 끊겨도 반쯤 쓴 파일이 남지 않게 임시 파일에 쓴 뒤 바꿔치기한다.
     file.getParentDirectory().createDirectory();
-    file.replaceWithText (juce::JSON::toString (settings));
+    json::writeTextSafely (file, juce::JSON::toString (settings));
 }
