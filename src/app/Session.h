@@ -155,7 +155,8 @@ public:
     /** 지금 보이는 자리들. 연주 화면이 가려지거나 배치를 고치는 동안에는 nullptr을 준다. */
     void setMouseTargets (std::shared_ptr<const hvd::MouseTargets> targets);
 
-    /** 입력 스레드가 넘겨받은 자리의 클릭을 맡고 있는지. true이면 화면 쪽은 그 클릭으로 치지 않는다. */
+    /** 화면 스레드가 지금 처리하는 클릭을 입력 스레드가 맡았는지. true이면 화면 쪽은 그 클릭으로 치지 않고 기록과 맞춰 본다.
+        입력 스레드는 창이 맨 앞에 있는 동안만 마우스를 받으므로, 창을 앞으로 가져온 클릭은 맡지 않는다. */
     bool isMouseTakenByInput() const;
 
     /** 입력 스레드가 친 클릭 하나 (시각은 juce::Time::getMillisecondCounterHiRes()). 화면 쪽은 자기가 받은 클릭과 맞춰 보고,

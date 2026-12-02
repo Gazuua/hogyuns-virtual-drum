@@ -700,7 +700,9 @@ void Session::setMouseTargets (std::shared_ptr<const hvd::MouseTargets> targets)
 
 bool Session::isMouseTakenByInput() const
 {
-    return keyboard.isReadingMouse() && mouseTakeover.load (std::memory_order_relaxed) && mouseTargets.load() != nullptr;
+    // 뒤에 있던 창을 눌러 앞으로 가져온 클릭은 입력 스레드가 마우스를 받기 전에 생겼다. 화면 쪽이 치고, 놓친 것으로 세지 않는다.
+    return keyboard.isReadingMouse() && keyboard.wasListeningAtCurrentMessage() && mouseTakeover.load (std::memory_order_relaxed)
+        && mouseTargets.load() != nullptr;
 }
 
 void Session::giveUpMouseTakeover()

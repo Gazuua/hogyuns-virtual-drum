@@ -261,6 +261,36 @@ bool checkKeyboardRules (juce::String& report)
     return ok && pedalOk;
 }
 
+/** 입력 스레드는 등록한 창이 맨 앞에 있는 동안만 마우스를 받는다. 창 핸들을 바꿔 가며 등록이 따라가는지 본다. */
+bool checkMouseListening (juce::String& report)
+{
+    hvd::RawKeyboard probe;
+    probe.setRequireActiveWindow (true);
+    const auto started = probe.start ([] (hvd::KeyCode, bool) {}, [] (hvd::RawKeyboard::MouseButton, int, int) {});
+    const auto available = probe.isReadingMouse();
+
+    const auto settle = [&probe] (bool wanted)
+    {
+        for (int i = 0; i < 200 && probe.isListeningToMouse() != wanted; ++i)
+            juce::Thread::sleep (5);
+
+        return probe.isListeningToMouse() == wanted;
+    };
+
+    // 창을 아직 모르면 받지 않는다. 맨 앞 창이면 받고, 맨 앞이 아닌 창이면 내려놓는다.
+    const auto noWindow = settle (false);
+    auto* front = hvd::RawKeyboard::foregroundWindow();
+    probe.setActiveWindow (front);
+    const auto inFront = front == nullptr || settle (true);
+    probe.setActiveWindow (reinterpret_cast<void*> (std::uintptr_t { 1 }));    // 어떤 창도 아닌 값
+    const auto behind = settle (false);
+    probe.stop();
+
+    const auto ok = started && available && noWindow && inFront && behind;
+    report << "mouse only while in front: " << (ok ? "ok" : "FAILED") << (front == nullptr ? " (no window in front to try)" : "") << "\n";
+    return ok;
+}
+
 /** MP3의 음악 데이터가 시작하는 자리를 찾는 규칙을 만든 바이트로 확인한다. 문제가 없으면 true. */
 bool checkMp3Start (juce::String& report)
 {
@@ -2540,6 +2570,7 @@ private:
         session.getKeyboard().stop();
         test->ok = registered && test->ok;
         test->report << "\n[raw input]\nregistration: " << (registered ? "ok" : "FAILED") << "\n";
+        test->ok = checkMouseListening (test->report) && test->ok;
 
         // Windows 접근성 단축키(고정 키 등)를 드럼 창이 앞에 있는 동안 끄고 되돌린다. 사용자 설정에는 적지 않는다.
         {

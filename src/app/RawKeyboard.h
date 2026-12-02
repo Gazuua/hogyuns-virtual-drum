@@ -24,7 +24,7 @@ namespace hvd
     키보드의 같은 키와 섞이지 않게 Pedal1, Pedal2… 로 바꿔서 넘긴다.
 
     마우스 단추를 누른 것도 같은 스레드에서 받는다. 화면 스레드가 바쁠 때(그림을 그리는 중 등) 클릭이 밀리지 않게 하려는 것이다.
-    Windows가 화면에 보내는 보통의 마우스 메시지는 그대로 간다.
+    마우스는 등록한 창이 맨 앞에 있는 동안만 받는다. Windows가 화면에 보내는 보통의 마우스 메시지는 그대로 간다.
 */
 class RawKeyboard
 {
@@ -66,11 +66,19 @@ public:
     bool start (Handler newHandler, MouseHandler newMouseHandler = {});
     void stop();
 
-    /** 마우스 단추를 입력 스레드에서 받고 있는지. */
-    bool isReadingMouse() const noexcept                        { return mouseRegistered.load (std::memory_order_relaxed); }
+    /** 마우스 단추를 입력 스레드에서 받는지 (등록에 성공했는지). 받는 것은 등록한 창이 맨 앞에 있는 동안뿐이다. */
+    bool isReadingMouse() const noexcept                        { return mouseAvailable.load (std::memory_order_relaxed); }
+
+    /** 지금 마우스를 받고 있는지. 등록한 창이 맨 앞에 있는 동안만 받는다. 뒤에 있는 동안 마우스를 움직일 때마다
+        입력 스레드가 깨어나지 않게 그동안은 등록을 내려놓는다. */
+    bool isListeningToMouse() const noexcept                    { return mouseListening.load (std::memory_order_acquire); }
+
+    /** 화면 스레드가 부른다. 지금 처리하는 마우스 메시지(클릭)가 생긴 때 입력 스레드가 마우스를 받고 있었는지.
+        뒤에 있던 창을 눌러 앞으로 가져온 클릭은 그 전에 생겨 입력 스레드가 받지 못한다. */
+    bool wasListeningAtCurrentMessage() const noexcept;
 
     /** 이 창이 맨 앞에 있을 때만 키 누름을 넘긴다. 값은 Windows 창 핸들(HWND)이다. */
-    void setActiveWindow (void* nativeWindowHandle) noexcept    { activeWindow.store (nativeWindowHandle); }
+    void setActiveWindow (void* nativeWindowHandle) noexcept;
 
     /** true이면 창 핸들을 아직 모를 때 키 누름을 넘기지 않는다. 다른 프로그램에 치는 키가
         드럼을 울리지 않게 하는 안전장치다. false이면 창 핸들이 없을 때 항상 넘긴다. */
@@ -92,6 +100,9 @@ public:
     /** 부른 스레드가 지금 처리하는 메시지(마우스 클릭 등)가 생긴 뒤 흐른 시간(ms, 약 16ms 단위). 모르면 0.
         화면 스레드가 클릭을 늦게 받았을 때 누른 때를 어림하는 데 쓴다 (MouseRouter). */
     static double currentMessageAgeMs() noexcept;
+
+    /** 검사용: 지금 맨 앞에 있는 창(HWND). */
+    static void* foregroundWindow() noexcept;
 
     //==============================================================================
     // 페달. 아래 함수들은 화면 스레드에서 부른다.
@@ -136,6 +147,10 @@ public:
         입력 스레드가 부르며, 검사할 때는 직접 부를 수 있다. buttonFlags는 RAWMOUSE의 usButtonFlags다. */
     void processMouseSideButtons (unsigned buttonFlags);
 
+    /** 입력 스레드가 부른다. 등록한 창이 맨 앞에 있으면 마우스를 받고, 아니면 등록을 내려놓는다 (맨 앞 창이 바뀔 때마다).
+        내려놓을 때 눌린 옆 단추는 뗀다. 그 뗌은 오지 않는다. */
+    void updateMouseListening();
+
     /** 입력 스레드가 부른다. 장치가 꽂히거나 빠졌으니 핸들과 장치의 짝을 다시 알아내게 한다.
         removedHandle이 빠진 장치의 핸들이면, 그 장치로 누른 채 남은 키를 먼저 뗀다 (뗌이 오지 않으므로). */
     void forgetDeviceHandles (void* removedHandle = nullptr);
@@ -165,7 +180,10 @@ private:
     std::thread thread;
     std::atomic<unsigned long> threadId { 0 };
     std::atomic<int> startState { 0 };    // 0: 준비 중, 1: 등록 성공, -1: 등록 실패
-    std::atomic<bool> mouseRegistered { false };
+    std::atomic<bool> mouseAvailable { false };              // 마우스 등록에 성공했다
+    std::atomic<bool> mouseListening { false };              // 지금 등록해 받고 있다 (입력 스레드가 바꾼다)
+    std::atomic<std::uint32_t> mouseListeningSince { 0 };    // 받기 시작한 때 (GetTickCount)
+    void* messageWindow = nullptr;                           // 입력을 받는 메시지 전용 창 (입력 스레드)
     std::atomic<void*> activeWindow { nullptr };
     std::atomic<bool> requireActiveWindow { false };
 

@@ -125,6 +125,18 @@ std::int64_t nowUs() noexcept
     return std::chrono::duration_cast<std::chrono::microseconds> (std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// 입력 스레드에 맨 앞 창을 다시 보라고 알리는 메시지 (스레드 메시지라 창이 없다).
+constexpr UINT updateMouseMessage = WM_APP + 1;
+
+// 맨 앞 창이 바뀌었다는 알림을 받는 입력 스레드의 RawKeyboard. 알림은 알림을 건 스레드로 온다.
+thread_local RawKeyboard* foregroundWatcher = nullptr;
+
+void CALLBACK foregroundChanged (HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD)
+{
+    if (foregroundWatcher != nullptr)
+        foregroundWatcher->updateMouseListening();
+}
+
 } // namespace
 
 RawKeyboard::~RawKeyboard()
@@ -138,7 +150,8 @@ bool RawKeyboard::start (Handler newHandler, MouseHandler newMouseHandler)
 
     handler = std::move (newHandler);
     mouseHandler = std::move (newMouseHandler);
-    mouseRegistered.store (false);
+    mouseAvailable.store (false);
+    mouseListening.store (false);
     isDown.fill (false);
     swallowed.fill (false);
     numKnownHandles = 0;
@@ -218,8 +231,27 @@ void RawKeyboard::threadMain()
             mouse.usUsage = 0x02;                // 마우스
             mouse.dwFlags = RIDEV_INPUTSINK;
             mouse.hwndTarget = window;
-            mouseRegistered.store (RegisterRawInputDevices (&mouse, 1, sizeof (mouse)) != FALSE);
+
+            if (RegisterRawInputDevices (&mouse, 1, sizeof (mouse)) != FALSE)
+            {
+                mouseListeningSince.store (GetTickCount(), std::memory_order_relaxed);
+                mouseListening.store (true, std::memory_order_release);
+                mouseAvailable.store (true);
+            }
         }
+    }
+
+    // 마우스는 등록한 창이 맨 앞에 있는 동안만 받는다. 맨 앞 창이 바뀔 때마다 다시 본다.
+    // 뒤에 있는 동안 마우스를 움직일 때마다 이 스레드(가장 높은 우선순위)가 깨어나지 않게 한다.
+    messageWindow = window;
+    HWINEVENTHOOK foregroundHook = nullptr;
+
+    if (mouseAvailable.load())
+    {
+        foregroundWatcher = this;
+        foregroundHook = SetWinEventHook (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foregroundChanged, 0, 0,
+                                          WINEVENT_OUTOFCONTEXT);
+        updateMouseListening();
     }
 
     // 키 입력이 다른 작업에 밀리지 않도록 우선순위를 올린다.
@@ -227,7 +259,17 @@ void RawKeyboard::threadMain()
     startState.store (registered ? 1 : -1);
 
     while (GetMessageW (&message, nullptr, 0, 0) > 0)
-        DispatchMessageW (&message);
+    {
+        if (message.hwnd == nullptr && message.message == updateMouseMessage)
+            updateMouseListening();
+        else
+            DispatchMessageW (&message);
+    }
+
+    if (foregroundHook != nullptr)
+        UnhookWinEvent (foregroundHook);
+
+    foregroundWatcher = nullptr;
 
     if (window != nullptr)
     {
@@ -238,16 +280,76 @@ void RawKeyboard::threadMain()
         device.hwndTarget = nullptr;
         RegisterRawInputDevices (&device, 1, sizeof (device));
 
-        if (mouseRegistered.exchange (false))
+        if (mouseListening.exchange (false))
         {
             device.usUsage = 0x02;
             RegisterRawInputDevices (&device, 1, sizeof (device));
         }
 
+        messageWindow = nullptr;
         DestroyWindow (window);
     }
 
     UnregisterClassW (windowClassName, instance);
+}
+
+void RawKeyboard::setActiveWindow (void* nativeWindowHandle) noexcept
+{
+    activeWindow.store (nativeWindowHandle);
+
+    // 입력 스레드가 맨 앞 창을 다시 보게 한다 (이미 그 창이 맨 앞이면 바뀌었다는 알림이 오지 않는다).
+    if (const auto id = threadId.load(); id != 0)
+        PostThreadMessageW (id, updateMouseMessage, 0, 0);
+}
+
+void RawKeyboard::updateMouseListening()
+{
+    if (! mouseAvailable.load() || messageWindow == nullptr)
+        return;
+
+    const auto wanted = isInFront();
+
+    if (wanted == mouseListening.load (std::memory_order_relaxed))
+        return;
+
+    RAWINPUTDEVICE mouse {};
+    mouse.usUsagePage = 0x01;
+    mouse.usUsage = 0x02;
+    mouse.dwFlags = wanted ? RIDEV_INPUTSINK : RIDEV_REMOVE;
+    mouse.hwndTarget = wanted ? static_cast<HWND> (messageWindow) : nullptr;
+
+    if (RegisterRawInputDevices (&mouse, 1, sizeof (mouse)) == FALSE)
+        return;
+
+    if (wanted)
+        mouseListeningSince.store (GetTickCount(), std::memory_order_relaxed);
+
+    mouseListening.store (wanted, std::memory_order_release);
+
+    // 내려놓으면 눌린 옆 단추의 뗌이 오지 않는다. 지금 뗀다.
+    if (! wanted)
+    {
+        for (int i = 0; i < numMouseKeys; ++i)
+        {
+            if (auto& down = isDown[mouseKey (i)]; down)
+            {
+                down = false;
+
+                if (handler)
+                    handler (mouseKey (i), false);
+            }
+        }
+    }
+}
+
+bool RawKeyboard::wasListeningAtCurrentMessage() const noexcept
+{
+    if (! mouseListening.load (std::memory_order_acquire))
+        return false;
+
+    // 메시지가 생긴 때(GetTickCount와 같은 시계, 약 16ms 단위)가 받기 시작한 때보다 뒤여야 한다. 같은 눈금이면 모르는 것으로 본다.
+    const auto since = mouseListeningSince.load (std::memory_order_relaxed);
+    return static_cast<std::int32_t> (static_cast<DWORD> (GetMessageTime()) - since) > 0;
 }
 
 //==============================================================================
@@ -290,6 +392,11 @@ double RawKeyboard::currentMessageAgeMs() noexcept
     // GetMessageTime()은 이 스레드가 마지막으로 꺼낸 메시지가 생긴 시각이다 (GetTickCount와 같은 시계, 약 16ms 단위).
     const auto age = static_cast<std::int32_t> (GetTickCount() - static_cast<DWORD> (GetMessageTime()));
     return age > 0 && age < 60000 ? static_cast<double> (age) : 0.0;
+}
+
+void* RawKeyboard::foregroundWindow() noexcept
+{
+    return GetForegroundWindow();
 }
 
 //==============================================================================
