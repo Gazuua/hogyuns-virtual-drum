@@ -2187,6 +2187,62 @@ private:
         trainer.update (s.getTrackFile());
     }
 
+    /** 리듬 게임의 판정 시각. 곡 없는 판을 엔진 시계를 정해 돌린다. 판정 보정을 늦게 두어도 늦은 쪽 판정 구간이
+        줄지 않는다. 검사 끝에 부르므로 다른 검사에 닿지 않는다. */
+    void checkGameTiming (SelfTest& test)
+    {
+        auto& session = headless->getSession();
+        const auto& engine = session.getEngine();
+        const auto rate = engine.getSampleRate();
+        test.report << "\n[game timing]\n";
+
+        GameRunner runner (session);
+        const auto pad = runner.getPreferredPad (hvd::Lane::snare);
+
+        GameRunner::Setup setup;
+        setup.offsetMs = 100.0;
+
+        for (const auto seconds : { 1.0, 2.0, 3.0, 9.0 })
+        {
+            hvd::ChartNote note;
+            note.seconds = seconds;
+            note.lane = hvd::Lane::snare;
+            setup.notes.push_back (note);
+        }
+
+        const auto startClock = engine.getClock();
+        test.expect (pad >= 0 && runner.start ({}, setup).isEmpty(), "a game without a track starts");
+
+        // 곡의 seconds가 장치로 나가는 엔진 시계 (준비 시간 3초 뒤가 곡의 0초). 판이 시작한 시계와 오디오 한 조각쯤 다를 수 있다.
+        const auto clockAt = [&] (double seconds) { return startClock + static_cast<std::uint64_t> (std::llround ((seconds + 3.0) * rate)); };
+        const auto shift = runner.getLatencySeconds() + 0.004 + 0.1;    // 사람의 타격에서 빼는 값 (판정 보정 100ms)
+
+        const auto hit = [&] (double seconds, hvd::HitSource source)
+        {
+            hvd::HitEvent event;
+            event.time = clockAt (seconds);
+            event.pad = static_cast<std::uint16_t> (juce::jmax (0, pad));
+            event.velocity = 0.8f;
+            event.origin.source = source;
+
+            if (session.onHit != nullptr)
+                session.onHit (event);
+
+            const auto feedback = runner.takeFeedback();
+            return feedback.empty() ? GameRunner::Feedback() : feedback.back();
+        };
+
+        // 1초 노트를 보정 기준으로 0.13초 늦게 친다. 그 타격이 넘어오기 전에 화면이 한 번 돈다.
+        runner.tickAt (clockAt (1.13 + shift + 0.005));
+        const auto late = hit (1.13 + shift, hvd::HitSource::key);
+        test.report << "late hit: judgement " << static_cast<int> (late.judgement) << ", " << juce::String (late.offsetMs, 1) << " ms\n";
+        test.expect (late.judgement == hvd::Judgement::good && std::abs (late.offsetMs - 130.0f) < 15.0f
+                         && runner.getGame().getCount (hvd::Judgement::miss) == 0,
+                     "a late hit inside the window is not missed when the offset is set late");
+
+        runner.stop();
+    }
+
     GamePage& gamePage()
     {
         return dynamic_cast<GamePage&> (headless->getPage (MainComponent::pageIndexFromName ("game")));
@@ -2441,7 +2497,10 @@ private:
     void finishSelfTest (const std::shared_ptr<SelfTest>& test)
     {
         if (headless != nullptr)
+        {
             checkNoticeBand (*test);
+            checkGameTiming (*test);
+        }
 
         test->earlyLog = nullptr;    // 세션을 읽으므로 세션보다 먼저
         headless = nullptr;

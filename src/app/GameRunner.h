@@ -58,6 +58,9 @@ public:
     /** 화면 타이머가 1초에 60번쯤 부른다. */
     void tick();
 
+    /** tick()과 같지만 엔진 시계를 정해 부른다 (자체 검사). */
+    void tickAt (std::uint64_t clock);
+
     /** 지금 스피커에서 들리는 곡 안의 위치(초). 시작 전 준비 시간에는 음수다. */
     double getSongSeconds() const noexcept                { return songSeconds; }
 
@@ -91,6 +94,10 @@ private:
     /** 엔진 시계가 clock일 때 장치로 나간 곡 안의 위치. 반주에 건 시작·멈춤·계속을 오디오 스레드가 아직
         받지 않았으면 false다. 그때 반주의 위치는 요청 전의 옛 자리라 쓰면 안 된다. */
     bool renderedSecondsAt (std::uint64_t clock, double& seconds) const noexcept;
+
+    /** 사람이 친 타격의 곡 시각에서 빼는 값: 출력 지연, 입력 지연, 사용자의 판정 보정. */
+    double humanCompensation() const noexcept;
+
     void releaseTrack();
     void finish();
     void logResult (const char* state);

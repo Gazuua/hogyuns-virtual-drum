@@ -11,6 +11,7 @@ constexpr double inputDelaySeconds = 0.004;   // 키를 누른 뒤 엔진이 타
 constexpr double tailSeconds = 3.0;           // 마지막 노트 뒤에 더 틀어 두는 시간
 constexpr double fadeSeconds = 1.5;
 constexpr double autoplayLookAhead = 0.3;
+constexpr double missGraceSeconds = 0.012;       // 놓침은 이만큼 더 기다려 정한다. 그사이 친 타격이 아직 넘어오지 않았을 수 있다
 
 } // namespace
 
@@ -274,6 +275,11 @@ bool GameRunner::renderedSecondsAt (std::uint64_t clock, double& seconds) const 
     return true;
 }
 
+double GameRunner::humanCompensation() const noexcept
+{
+    return (latency + inputDelaySeconds + setup.offsetMs / 1000.0) * setup.speed;
+}
+
 void GameRunner::handleHit (const hvd::HitEvent& event)
 {
     if (state != State::playing)
@@ -292,7 +298,7 @@ void GameRunner::handleHit (const hvd::HitEvent& event)
     // 반주가 아직 시작·계속을 받지 않았으면 그 전(판을 시작하기 전, 멈춘 동안)의 타격이라 판정하지 않는다.
     if (auto seconds = 0.0; renderedSecondsAt (event.time, seconds))
     {
-        const auto compensation = setup.autoplay ? 0.0 : (latency + inputDelaySeconds + setup.offsetMs / 1000.0) * setup.speed;
+        const auto compensation = setup.autoplay ? 0.0 : humanCompensation();
         result = game.hit (lane, seconds - compensation);
     }
 
@@ -345,12 +351,17 @@ void GameRunner::pumpAutoplay()
 
 void GameRunner::tick()
 {
+    tickAt (session.getEngine().getClock());
+}
+
+void GameRunner::tickAt (std::uint64_t clock)
+{
     if (state != State::playing)
         return;
 
     auto rendered = 0.0;
 
-    if (! renderedSecondsAt (session.getEngine().getClock(), rendered))
+    if (! renderedSecondsAt (clock, rendered))
         return;    // 반주가 시작·계속을 받을 때까지 기다린다 (길어야 오디오 한 조각)
 
     songSeconds = rendered - latency * setup.speed;
@@ -371,7 +382,11 @@ void GameRunner::tick()
     if (setup.autoplay)
         pumpAutoplay();
 
-    for (auto missed = game.advance (songSeconds); missed > 0; --missed)
+    // 놓침은 타격과 같은 기준(사람의 타격이면 판정 보정까지 뺀 곡 시각)으로 정한다. 들리는 위치로 정하면 보정을
+    // 늦게 둔 만큼 늦은 쪽 판정 구간이 줄어든다. 오토 모드 중에는 시범 타격의 기준을 따른다.
+    const auto judgeSeconds = rendered - (setup.autoplay ? 0.0 : humanCompensation()) - missGraceSeconds * setup.speed;
+
+    for (auto missed = game.advance (judgeSeconds); missed > 0; --missed)
     {
         Feedback item;
         item.judgement = hvd::Judgement::miss;
@@ -391,7 +406,8 @@ void GameRunner::tick()
         track.setGain (savedTrackGain * static_cast<float> (juce::jlimit (0.0, 1.0, remaining / fadeSeconds)));
     }
 
-    if (remaining <= 0.0)
+    // 마지막 노트의 판정이 끝난 뒤에 끝낸다 (끝 시각이 마지막 노트에 붙은 곡에서 늦은 쪽 판정 구간이 잘리지 않게).
+    if (remaining <= 0.0 && game.isFinished())
         finish();
 }
 
