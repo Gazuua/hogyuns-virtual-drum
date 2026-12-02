@@ -144,6 +144,9 @@ juce::String AudioHost::start (bool rememberSettings)
     if (firstRun)
         state = createLowLatencyState();
 
+    // 고른 장치는 열려고 한 설정이다. 그 장치가 없어 다른 장치로 열리더라도 파일에는 이것을 남기고, 돌아오면 그리로 옮긴다.
+    chosen.reset (state != nullptr && state->hasTagName ("DEVICESETUP") ? new juce::XmlElement (*state) : nullptr);
+
     auto error = manager.initialise (0, 2, state.get(), true);
 
     // 지정한 설정으로 열지 못했으면(장치가 바뀌었거나 설정 파일이 잘못됨) 기본 장치로 다시 연다.
@@ -154,13 +157,14 @@ juce::String AudioHost::start (bool rememberSettings)
         useSmallestBuffer();
 
     manager.addAudioCallback (this);
+    manager.addChangeListener (this);
+    rememberChoice();
 
-    if (remember)
-    {
-        manager.addChangeListener (this);
-        saveSettings();
-    }
-
+    openError = error;
+    lastWatchMs = juce::Time::getMillisecondCounter();
+    lastWatchCallbacks = callbackCount.load (std::memory_order_relaxed);
+    stalledChecks = failedReopens = 0;
+    nextReopenMs = lastWatchMs;
     started = true;
     return error;
 }
@@ -172,9 +176,7 @@ void AudioHost::stop()
     if (! started)
         return;
 
-    if (remember)
-        saveSettings();
-
+    rememberChoice();
     manager.removeChangeListener (this);
     manager.removeAudioCallback (this);
     manager.closeAudioDevice();
@@ -228,19 +230,206 @@ void AudioHost::useSmallestBuffer()
     }
 }
 
+std::unique_ptr<juce::XmlElement> AudioHost::settingsToKeep (const juce::XmlElement* chosenSettings, const juce::XmlElement& current,
+                                                             bool userIsChoosing)
+{
+    const auto sameOutput = [] (const juce::XmlElement& a, const juce::XmlElement& b)
+    {
+        return a.getStringAttribute ("deviceType") == b.getStringAttribute ("deviceType")
+            && a.getStringAttribute ("audioOutputDeviceName") == b.getStringAttribute ("audioOutputDeviceName");
+    };
+
+    if (userIsChoosing || chosenSettings == nullptr || sameOutput (*chosenSettings, current))
+        return std::make_unique<juce::XmlElement> (current);
+
+    auto kept = std::make_unique<juce::XmlElement> (*chosenSettings);
+    kept->deleteAllChildElementsWithTagName ("MIDIINPUT");
+
+    for (const auto* input : current.getChildWithTagNameIterator ("MIDIINPUT"))
+        kept->addChildElement (new juce::XmlElement (*input));
+
+    for (const auto* name : { "defaultMidiOutput", "defaultMidiOutputDevice" })
+    {
+        if (current.hasAttribute (name))
+            kept->setAttribute (name, current.getStringAttribute (name));
+        else
+            kept->removeAttribute (name);
+    }
+
+    return kept;
+}
+
+void AudioHost::rememberChoice()
+{
+    if (const auto current = manager.createStateXml())
+        chosen = settingsToKeep (chosen.get(), *current, choosing);
+
+    if (remember)
+        saveSettings();
+}
+
 void AudioHost::saveSettings()
 {
-    if (const auto xml = manager.createStateXml())
+    if (chosen != nullptr)
     {
         const auto file = getSettingsFile();
         file.getParentDirectory().createDirectory();
-        xml->writeTo (file);
+        chosen->writeTo (file);
     }
 }
 
 void AudioHost::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    saveSettings();
+    rememberChoice();
+}
+
+void AudioHost::setChoosingDevice (bool isChoosing)
+{
+    // 창을 닫기 전에 바뀐 것을 고른 것으로 받는다. 바뀌었다는 알림은 창을 닫은 뒤에 올 수 있다.
+    if (choosing && ! isChoosing)
+        rememberChoice();
+
+    choosing = isChoosing;
+    failedReopens = 0;
+    nextReopenMs = juce::Time::getMillisecondCounter();
+}
+
+juce::String AudioHost::getChosenDeviceName() const
+{
+    return chosen != nullptr ? chosen->getStringAttribute ("audioOutputDeviceName") : juce::String();
+}
+
+bool AudioHost::wantsOutput() const
+{
+    // 설정 창에서 출력 장치를 "없음"으로 골랐으면 되살리지 않는다.
+    return chosen == nullptr || getChosenDeviceName().isNotEmpty();
+}
+
+bool AudioHost::isOnChosenDevice() const
+{
+    if (chosen == nullptr)
+        return true;
+
+    const auto* device = manager.getCurrentAudioDevice();
+    const auto type = chosen->getStringAttribute ("deviceType");
+    return device != nullptr && device->getName() == getChosenDeviceName() && (type.isEmpty() || device->getTypeName() == type);
+}
+
+bool AudioHost::isChosenDeviceListed()
+{
+    const auto name = getChosenDeviceName();
+
+    if (name.isEmpty())
+        return false;
+
+    const auto type = chosen->getStringAttribute ("deviceType");
+
+    for (auto* deviceType : manager.getAvailableDeviceTypes())
+        if ((type.isEmpty() || deviceType->getTypeName() == type) && deviceType->getDeviceNames (false).contains (name))
+            return true;
+
+    return false;
+}
+
+void AudioHost::watchDevice (bool now)
+{
+    if (! started || choosing)
+        return;
+
+    const auto nowMs = juce::Time::getMillisecondCounter();
+    const auto elapsedMs = nowMs - lastWatchMs;
+
+    if (! now && elapsedMs < 1000)
+        return;
+
+    lastWatchMs = nowMs;
+    const auto callbacks = callbackCount.load (std::memory_order_relaxed);
+    const auto done = callbacks - lastWatchCallbacks;
+    lastWatchCallbacks = callbacks;
+
+    auto* device = manager.getCurrentAudioDevice();
+    const auto playing = device != nullptr && device->isPlaying();
+
+    // 장치가 열려 있는데 콜백이 기대의 절반도 오지 않는 1초가 이어지면 멈춘 것이다. 독점 모드에서 스트림이 무효가 되면
+    // (잠자기 뒤, 드라이버 재시작) 장치는 열린 채 1초에 한 번만 돈다. 세는 값을 0으로 되돌렸으면(검사) 그 1초는 건너뛴다.
+    if (! playing)
+    {
+        stalledChecks = 0;
+    }
+    else if (done >= 0 && elapsedMs >= 500)
+    {
+        const auto perSecond = device->getCurrentSampleRate() / juce::jmax (1, device->getCurrentBufferSizeSamples());
+        stalledChecks = done < perSecond * elapsedMs / 1000.0 * 0.5 ? stalledChecks + 1 : 0;
+    }
+
+    const auto healthy = playing && ! isStalled();
+
+    // 고른 장치가 빠져 다른 장치로 내던 중에 그 장치가 돌아왔으면 그리로 옮긴다. 녹음 중에는 옮기지 않는다.
+    const auto backToChosen = healthy && ! isOnChosenDevice() && recorder == nullptr && isChosenDeviceListed();
+
+    if (healthy && ! backToChosen)
+    {
+        failedReopens = 0;
+        nextReopenMs = nowMs;    // 다음에 문제가 생기면 바로 다시 연다
+        return;
+    }
+
+    if (! wantsOutput() || (! now && static_cast<juce::int32> (nowMs - nextReopenMs) < 0))
+        return;
+
+    reopen();
+    nextReopenMs = nowMs + juce::jmin (60000u, 3000u << failedReopens);
+    failedReopens = juce::jmin (failedReopens + 1, 5);
+}
+
+void AudioHost::reopen()
+{
+    // JUCE가 장치를 닫아 두었거나(장치가 빠짐, 세션 만료) 장치가 열린 채 멈췄다. 닫고 고른 설정으로 다시 연다.
+    // 그 장치를 못 열면 JUCE가 기본 장치로 연다. 그때도 고른 설정은 그대로 두고 다음에 다시 해 본다.
+    std::unique_ptr<juce::XmlElement> wanted;
+
+    if (chosen != nullptr)
+        wanted = std::make_unique<juce::XmlElement> (*chosen);
+
+    manager.closeAudioDevice();
+    openError = manager.initialise (0, 2, wanted.get(), true);
+    stalledChecks = 0;
+    lastWatchCallbacks = callbackCount.load (std::memory_order_relaxed);
+    ++reopenCount;
+}
+
+juce::String AudioHost::getProblem() const
+{
+    if (! started)
+        return {};
+
+    auto* device = manager.getCurrentAudioDevice();
+
+    if (device == nullptr || ! device->isPlaying() || isStalled())
+    {
+        if (! wantsOutput())
+            return {};
+
+        juce::String text (ko ("소리가 나가지 않아 다시 여는 중"));
+
+        if (const auto reason = openError.upToFirstOccurrenceOf ("\n", false, false).trim(); reason.isNotEmpty())
+            text << " (" << reason << ")";
+
+        return text;
+    }
+
+    if (! isOnChosenDevice())
+    {
+        // 같은 장치를 다른 방식으로 연 것이면 방식도 적는다.
+        auto current = device->getName();
+
+        if (current == getChosenDeviceName())
+            current << " (" << device->getTypeName() << ")";
+
+        return ko ("고른 장치(") + getChosenDeviceName() + ko (") 대신 ") + current + ko ("로 내는 중");
+    }
+
+    return {};
 }
 
 AudioHost::Status AudioHost::getStatus() const
@@ -249,7 +438,7 @@ AudioHost::Status AudioHost::getStatus() const
 
     if (auto* device = manager.getCurrentAudioDevice())
     {
-        status.open = true;
+        status.open = device->isPlaying();
         status.typeName = device->getTypeName();
         status.deviceName = device->getName();
         status.sampleRate = device->getCurrentSampleRate();

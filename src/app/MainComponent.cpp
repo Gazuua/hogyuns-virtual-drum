@@ -54,6 +54,14 @@ public:
         themeNote.setVisible (false);
 
         setSize (540, selector.getHeight() + themeRowHeight);
+
+        // 이 창에서 바꾼 장치가 사용자가 고른 장치다. 그동안 장치 되살리기는 쉰다.
+        session.getAudio().setChoosingDevice (true);
+    }
+
+    ~SettingsPanel() override
+    {
+        session.getAudio().setChoosingDevice (false);
     }
 
     void paint (juce::Graphics& g) override

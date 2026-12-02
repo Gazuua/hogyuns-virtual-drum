@@ -74,7 +74,9 @@ public:
     KeymapDocument& getKeymapDocument() noexcept             { return keymapDocument; }
 
     const juce::StringArray& getMessages() const noexcept    { return messages; }
-    juce::String getAudioError() const                       { return audioError; }
+
+    /** 오디오 장치의 지금 문제 (장치를 잃음, 다른 장치로 내는 중 등). 없으면 빈 글. */
+    juce::String getAudioError() const                       { return audio.getProblem(); }
     bool isKeyboardRegistered() const noexcept               { return keyboardRegistered; }
 
     struct KitStats
@@ -86,6 +88,9 @@ public:
     };
 
     const KitStats& getKitStats() const noexcept             { return kitStats; }
+
+    /** 소리 장치가 멈춘 동안 바꾼 킷을 아직 엔진에 넘기지 못했는지 (검사용). */
+    bool isKitWaitingForEngine() const noexcept              { return kitNotPosted; }
 
     //==============================================================================
     // 킷
@@ -402,7 +407,6 @@ private:
     hvd::Performer performer { engine };
     hvd::RawKeyboard keyboard;
     bool keyboardRegistered = false;
-    juce::String audioError;
 
     // 엔진에 넘긴 킷들. 엔진이 내려놓았다고 알려 올 때까지 지우지 않는다.
     std::vector<std::unique_ptr<const hvd::Kit>> ownedKits;

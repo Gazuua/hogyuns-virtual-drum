@@ -3124,8 +3124,11 @@ private:
     {
         if (headless != nullptr)
         {
+        {
+            checkDeviceRecovery (*test);
             checkNoticeBand (*test);
             checkGameTiming (*test);
+        }
         }
 
         test->earlyLog = nullptr;    // 세션을 읽으므로 세션보다 먼저
@@ -3141,6 +3144,79 @@ private:
 
         setApplicationReturnValue (test->ok ? 0 : 1);
         quit();
+    }
+
+    /** 소리 장치를 잃거나 다른 장치로 옮겨 간 뒤 되살아나는지. 장치를 닫았다 여니 검사 끝에 부른다. */
+    void checkDeviceRecovery (SelfTest& test)
+    {
+        auto& session = headless->getSession();
+        auto& audio = session.getAudio();
+        auto& manager = audio.getDeviceManager();
+        test.report << "\n[device recovery]\n";
+
+        const auto flowing = [&audio]
+        {
+            const auto before = audio.getCallbackCount();
+
+            for (int i = 0; i < 200 && audio.getCallbackCount() - before < 5; ++i)
+                juce::Thread::sleep (5);
+
+            return audio.getCallbackCount() - before >= 5;
+        };
+
+        // 1. 장치가 닫혔다 (빠짐, 세션 만료). 알리고, 살피면 고른 장치로 다시 연다. 같은 레이트로 열리면 녹음은 이어진다.
+        //    장치가 멈춘 동안 지시 큐가 차서 넘기지 못한 킷은 장치가 돌아온 뒤에 넘긴다.
+        const auto reopens = audio.getReopenCount();
+        test.expect (audio.startRecording (test.temp.getChildFile ("across a reopen.wav"), false).isEmpty(), "recording before losing the device");
+        manager.closeAudioDevice();
+        const auto lost = session.getAudioError();
+
+        for (int i = 0; i < 300; ++i)
+            session.chokePads ({ 0 });
+
+        session.reloadKit();
+        const auto waiting = session.isKitWaitingForEngine();
+        audio.watchDevice (true);
+        const auto back = audio.getStatus().open && flowing();
+        session.poll();
+
+        test.report << "while lost: " << lost << "\n";
+        test.expect (lost.isNotEmpty() && waiting, "a lost device is reported, and a kit changed meanwhile waits");
+        test.expect (back && audio.getReopenCount() == reopens + 1 && session.getAudioError().isEmpty(), "the chosen device opens again and the report clears");
+        test.expect (! session.isKitWaitingForEngine(), "the waiting kit reaches the engine");
+        test.expect (! audio.takeRecordingCut() && audio.isRecording(), "a recording goes on when the device comes back at the same rate");
+        audio.stopRecording();
+
+        // 2. 고른 장치가 빠져 JUCE가 다른 장치로 옮겨 갔다 (고른 설정은 그대로). 고른 장치가 목록에 있으면 되돌아간다.
+        const auto chosenType = manager.getCurrentAudioDeviceType();
+        const juce::String otherType (chosenType == "Windows Audio" ? "Windows Audio (Low Latency Mode)" : "Windows Audio");
+        manager.setCurrentAudioDeviceType (otherType, false);
+        const auto moved = manager.getCurrentAudioDevice() != nullptr && manager.getCurrentAudioDeviceType() == otherType;
+        const auto elsewhere = session.getAudioError();
+        audio.watchDevice (true);
+
+        test.report << "on another device: " << elsewhere << "\n";
+        test.expect (moved && elsewhere.isNotEmpty(), "running on another device is reported");
+        test.expect (manager.getCurrentAudioDeviceType() == chosenType && audio.getStatus().open && flowing() && session.getAudioError().isEmpty(),
+                     "it moves back to the chosen device");
+
+        // 3. 대체 장치로 옮겨 간 동안 MIDI 장치를 열면 JUCE가 대체 장치를 고른 장치로 적는다. 파일에는 고른 장치를 남기고 MIDI만 받는다.
+        juce::XmlElement chosen ("DEVICESETUP"), fallback ("DEVICESETUP");
+        chosen.setAttribute ("deviceType", "Windows Audio (Exclusive Mode)");
+        chosen.setAttribute ("audioOutputDeviceName", "Speakers");
+        chosen.setAttribute ("audioDeviceBufferSize", 144);
+        fallback.setAttribute ("deviceType", "Windows Audio (Exclusive Mode)");
+        fallback.setAttribute ("audioOutputDeviceName", "Monitor");
+        fallback.setAttribute ("audioDeviceBufferSize", 480);
+        fallback.setAttribute ("defaultMidiOutput", "synth");
+        fallback.createNewChildElement ("MIDIINPUT")->setAttribute ("name", "pads");
+
+        const auto kept = AudioHost::settingsToKeep (&chosen, fallback, false);
+        const auto picked = AudioHost::settingsToKeep (&chosen, fallback, true);
+        test.expect (kept->getStringAttribute ("audioOutputDeviceName") == "Speakers" && kept->getIntAttribute ("audioDeviceBufferSize") == 144
+                         && kept->getChildByName ("MIDIINPUT") != nullptr && kept->getStringAttribute ("defaultMidiOutput") == "synth",
+                     "a fallback device is not saved as the chosen one, its MIDI settings are");
+        test.expect (picked->getStringAttribute ("audioOutputDeviceName") == "Monitor", "a device picked in the settings window is saved");
     }
 
     /** 문제 띠는 화면 아래에 따로 자리를 차지해 아래 줄(반주 줄, 게임의 멈춤 단추, 킷의 추가·삭제)을 가리지 않는다.

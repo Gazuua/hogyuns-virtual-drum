@@ -134,7 +134,7 @@ Session::Session (const Options& options)
     if (! earlyKit.valid())
         earlyKit = std::async (std::launch::async, [file = getKitFile()] { return loadKit (file); });
 
-    audioError = audio.start (remember);
+    audio.start (remember);    // 열지 못했으면 poll이 다시 열고, 그동안의 문제는 getAudioError()가 알린다
     audio.getDeviceManager().addMidiInputDeviceCallback ({}, this);
     startuptrace::mark ("audio");
 
@@ -218,6 +218,9 @@ void Session::updateMessages()
 void Session::poll()
 {
     releaseRetired();
+
+    // 소리 장치를 잃었거나 멈췄으면 다시 연다 (1초에 한 번 살핀다).
+    audio.watchDevice();
 
     // 장치가 꽂히거나 빠졌으면 페달이 연결돼 있는지 다시 본다.
     if (keyboard.getDeviceChangeCount() != seenDeviceChanges)
@@ -529,9 +532,12 @@ void Session::postKitToEngine()
     // 그동안 키와 마우스는 새 킷의 번호를 달고 가서 버려진다 (옛 킷의 엉뚱한 패드를 치지 않는다).
     const auto wasPending = std::exchange (kitNotPosted, ! engine.postFromControl (command));
 
-    // 다시 보내는 데 성공했으면, 그 사이에 보낸 패드 설정이 옛 킷에 쓰였으므로 다시 보낸다.
+    // 다시 보내는 데 성공했으면, 그 사이에 보낸 패드 설정과 이펙트가 옛 킷에 쓰였거나 버려졌으므로 다시 보낸다.
     if (wasPending && ! kitNotPosted)
+    {
         pushAllPadParams();
+        applyFxFromDocument();
+    }
 }
 
 juce::String Session::getPadId (int pad) const

@@ -31,9 +31,35 @@ public:
 
     juce::AudioDeviceManager& getDeviceManager() noexcept    { return manager; }
 
+    //==============================================================================
+    // 장치를 잃었을 때. 사용자가 고른 장치 설정(chosen)을 따로 들고 있다가 되돌아간다.
+
+    /** 화면 스레드가 poll마다 부른다. 1초에 한 번 장치를 살펴, 장치가 없거나 소리가 멈췄으면(잠자기 뒤, 드라이버 재시작 등)
+        고른 장치로 다시 열고, 고른 장치가 빠져 다른 장치로 내던 중에 그 장치가 돌아오면 그리로 옮긴다.
+        다시 열어도 안 되면 3초, 6초… 1분까지 간격을 늘려 가며 다시 한다. now가 true면 기다리지 않고 바로 본다 (검사용). */
+    void watchDevice (bool now = false);
+
+    /** 장치의 문제를 한 줄로. 없으면 빈 글. 장치가 다시 열리면 지워진다. */
+    juce::String getProblem() const;
+
+    /** 설정 창이 열려 있는 동안 true로 둔다. 그동안 바뀐 장치는 사용자가 고른 것으로 삼고, 장치 살피기는 쉰다. */
+    void setChoosingDevice (bool isChoosing);
+
+    /** 사용자가 고른 출력 장치의 이름. 없으면 빈 글. */
+    juce::String getChosenDeviceName() const;
+
+    /** 장치를 다시 연 횟수 (검사용). */
+    int getReopenCount() const noexcept                       { return reopenCount; }
+
+    /** 고른 설정(chosen)과 JUCE가 지금 적어 둔 설정(current)에서 고른 설정으로 남길 것.
+        사용자가 고르는 중이 아닌데 장치가 다르면, JUCE가 대체 장치를 열며 MIDI 장치를 다시 연 것이다 (그때 지금 장치를
+        고른 장치로 적는다). 장치는 고른 것을 그대로 두고 MIDI 항목만 받는다. 검사에서도 부른다. */
+    static std::unique_ptr<juce::XmlElement> settingsToKeep (const juce::XmlElement* chosen, const juce::XmlElement& current,
+                                                             bool userIsChoosing);
+
     struct Status
     {
-        bool open = false;
+        bool open = false;    // 장치가 열려 소리를 내고 있다
         juce::String typeName, deviceName;
         double sampleRate = 0.0;
         int bufferSize = 0;
@@ -138,14 +164,30 @@ private:
 
     std::unique_ptr<juce::XmlElement> createLowLatencyState();
     void useSmallestBuffer();
+    void rememberChoice();    // JUCE가 적어 둔 설정에서 고른 설정을 고치고, 기억하는 설정이면 파일에 적는다
     void saveSettings();
     static juce::File getSettingsFile();
+
+    bool isOnChosenDevice() const;
+    bool isChosenDeviceListed();
+    bool wantsOutput() const;
+    bool isStalled() const noexcept               { return stalledChecks >= 2; }
+    void reopen();
 
     hvd::Engine& engine;
     hvd::TrackPlayer& track;
     juce::AudioDeviceManager manager;
     bool started = false;
     bool remember = false;
+
+    // 장치 살피기 (화면 스레드)
+    std::unique_ptr<juce::XmlElement> chosen;    // 사용자가 고른 장치 설정. 파일에 적고, 장치를 잃었을 때 되돌아갈 곳
+    bool choosing = false;                       // 설정 창이 열려 있다
+    juce::String openError;                      // 마지막으로 장치를 열 때 난 오류
+    juce::uint32 lastWatchMs = 0, nextReopenMs = 0;
+    int lastWatchCallbacks = 0;
+    int stalledChecks = 0;                       // 콜백이 기대의 절반도 오지 않은 1초가 이어진 수
+    int failedReopens = 0, reopenCount = 0;
 
     std::atomic<float> masterGain { defaultMasterGain };
     std::atomic<float> peak { 0.0f };
