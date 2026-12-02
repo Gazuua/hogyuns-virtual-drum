@@ -328,7 +328,7 @@ void Session::drainHitEvents()
 
     // 속도 올리기: 이 조각까지 들린 이음매로 바퀴를 마친다. 그 앞의 타격은 위에서 모두 넘겼다.
     if (training)
-        loopTrainer.reachLap (sync.laps);
+        loopTrainer.reachLap (audio.getTrackSync().laps);
 }
 
 //==============================================================================
