@@ -6,7 +6,8 @@
 #include "Text.h"
 
 // 줄마다 t(초)와 e(무슨 일인지)가 있다. t는 엔진 시계를 초로 바꾼 값이라 타격끼리는 샘플 단위로 정확하다.
-//   hit     타격 하나: pad, v(세기), src(key / mouse / midi / screen / replay / auto), key(누른 키), song(곡 안의 위치)
+//   hit     타격 하나: pad, v(세기), src(key / mouse / midi / screen / replay / auto), key(누른 키), song(곡 안의 위치),
+//           gen(1이면 사람이 누른 때가 아니라 이어서 낸 타격: 반복·롤·패턴의 둘째 타부터, 더블·플램의 뒤 타)
 //   down/up 키를 누르고 뗀 것: key
 //   beat    메트로놈의 박: n
 //   choke   울리던 패드를 멈춘 것(멈춤 키, 오른쪽 단추로 잡은 심벌): pad
@@ -14,6 +15,7 @@
 //   start, audio, kit, keymap, tempo, track, game, end    그때의 상황
 // song은 그 타격의 소리가 곡의 어느 자리에 놓였는지다 (녹음하면 그 자리에 들린다).
 // start의 version 2부터: 파일이 생기기 전에 연 곡과 그 진행도 처음 칠 때 그때의 시각으로 적는다. t가 start보다 앞설 수 있다.
+// version 3부터: 이어서 낸 타격에 gen을 적는다. 그 전 로그는 같은 키·패드가 아주 촘촘히 잇따르는 것으로 짐작해야 한다.
 
 namespace
 {
@@ -78,7 +80,7 @@ void SessionLog::flushIfDue()
 
 void SessionLog::logWholeSituation()
 {
-    playLog.write (beginLine ("start").integer ("version", 2)
+    playLog.write (beginLine ("start").integer ("version", 3)
                                       .text ("time", juce::Time::getCurrentTime().toISO8601 (true)));
     logAudio (audio.getStatus());
     logKit();
@@ -316,6 +318,9 @@ void SessionLog::logHit (const hvd::HitEvent& event, const hvd::Kit& kit, const 
 
     if (event.origin.source == hvd::HitSource::key && event.origin.key != hvd::invalidKey)
         line.text ("key", fromUtf8 (hvd::keyName (event.origin.key)));
+
+    if (event.origin.generated)
+        line.integer ("gen", 1);    // 누르고 있어 이어진 타격, 더블·플램의 뒤 타
 
     // 반주가 진행 중이면 이 타격의 소리가 곡의 어느 자리에 놓였는지 적는다. 준비 시간 동안에는 음수다.
     if (sync.active && session.getTrackFile() != juce::File())

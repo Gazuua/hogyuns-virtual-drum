@@ -29,7 +29,18 @@ struct HitOrigin
 {
     HitSource source = HitSource::screen;
     std::uint16_t key = 0;      // source가 key일 때 그 키의 번호(KeyCode). 아니면 0
+
+    // 사람이 누른 때가 아니라 이어서 낸 타격: 반복·버즈 롤·패턴의 둘째 타부터(버즈 롤은 튀는 타격도),
+    // 더블·플램·드래그의 뒤 타. 엔진과 연주 로직이 켠다. 박자를 잴 때 뺀다.
+    bool generated = false;
 };
+
+/** 사람이 그 순간에 친 타격인지: 키, 마우스, MIDI로 쳤고 이어서 낸 것이 아니다. 박자를 잴 때 이것만 센다. */
+constexpr bool isPlayedByHand (const HitOrigin& origin) noexcept
+{
+    return ! origin.generated
+        && (origin.source == HitSource::key || origin.source == HitSource::mouse || origin.source == HitSource::midi);
+}
 
 /** 엔진이 실제로 낸 타격 하나. 화면, 녹화, MIDI 쪽에서 꺼내 쓴다. */
 struct HitEvent

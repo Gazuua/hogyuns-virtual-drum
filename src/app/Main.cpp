@@ -1355,6 +1355,81 @@ bool checkPracticeLog (const juce::File& folder, const juce::File& song, const h
     return ok;
 }
 
+/** 연습 기록 (version 3부터의 로그): 이어서 낸 타격(gen)만 박자에서 빼고, 사람이 같은 키로 빠르게 두 번 친 것은 센다.
+    그 전 로그는 같은 키·패드가 0.09초 안에 잇따르면 이어진 타격으로 짐작한다 (checkPracticeLog). 로그는 folder에 남긴다. */
+bool checkPracticeLogGenerated (const juce::File& folder, const juce::File& song, const hvd::Chart& chart, juce::String& report)
+{
+    report << "\n[practice log with generated hits]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const char* what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    if (chart.beats.size() < 40)
+    {
+        expect (false, "the test song has a beat grid");
+        return false;
+    }
+
+    PlayLog log;
+    log.start (folder);
+    expect (log.begin(), "a log file for the check was made");
+    const auto file = log.getFile();
+
+    auto clock = 100.0;
+    const auto hit = [&log, &clock] (double songSeconds, bool generated)
+    {
+        PlayLog::Line line (clock, "hit");
+        line.text ("pad", "snare").number ("v", 0.9, 3).text ("src", "key").text ("key", "KeyD").number ("song", songSeconds, 4);
+
+        if (generated)
+            line.integer ("gen", 1);
+
+        log.write (line);
+    };
+
+    log.write (PlayLog::Line (clock, "start").integer ("version", 3).text ("time", "2026-12-02T21:00:00.000+09:00"));
+    log.write (PlayLog::Line (clock, "track").text ("file", song.getFullPathName()).number ("length", chart.duration, 3));
+    log.write (PlayLog::Line (clock, "play").number ("song", 0.0, 4).number ("speed", 1.0, 3));
+
+    // 박마다 스물네 번, 그 가운데 네 번은 같은 키를 60ms 뒤에 한 번 더 (사람이 빨리 두 번 친 것).
+    // 그리고 키를 누르고 있어 이어진 타격 여섯 번 (gen).
+    for (int i = 0; i < 24; ++i)
+    {
+        clock += 0.5;
+        const auto beat = chart.beats[static_cast<std::size_t> (i + 4)];
+        hit (beat, false);
+
+        if (i % 6 == 0)
+        {
+            clock += 0.06;
+            hit (beat + 0.06, false);
+        }
+    }
+
+    for (int i = 0; i < 6; ++i)
+    {
+        clock += 0.07;
+        hit (chart.beats[30] + 0.07 * i, i > 0);
+    }
+
+    log.stop();
+
+    const auto takes = readPracticeTakes (file);
+    expect (takes.size() == 1, "the log reads as one take");
+
+    if (takes.size() != 1)
+        return false;
+
+    report << "played " << takes[0].numPlayed << ", generated " << takes[0].numRolled << ", timed " << static_cast<int> (takes[0].hits.size()) << "\n";
+    expect (takes[0].numPlayed == 34 && takes[0].numRolled == 5 && takes[0].hits.size() == 29,
+            "only hits marked as generated are left out of the timing, quick presses by hand stay");
+    return ok;
+}
+
 /** 자체 검사가 남긴 연주 로그를 읽어, 친 것과 그때의 상황이 제대로 적혔는지 본다.
     takeHits는 키로 친 타격의 수(단타 8번 + 반복 키), songNotes는 마지막에 시범 연주한 곡의 채보다. */
 bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd::ChartNote>& songNotes, juce::String& report)
@@ -1421,6 +1496,8 @@ bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd
 
     expect (count ("hit", "src", "key") == takeHits && count ("hit", "key", "Space") == 2, "hits carry the key that played them");
     expect (repeats == takeHits - 8 && repeats >= 3, "hits of a held repeat key carry that key");
+    expect (count ("start", "version", "3") == 1 && count ("hit", "gen", "1") == repeats - 1,
+            "hits after the first of a held repeat key are marked as generated");
     expect (count ("down") == 9 && count ("up") == 9, "key presses and releases are logged");
     expect (count ("hit", "src", "replay") == takeHits, "replayed hits are marked as replay");
     expect (count ("hit", "src", "auto") >= 25, "autoplay hits are marked as auto");
@@ -2266,7 +2343,7 @@ private:
                 const auto song = static_cast<double> (played["song"]) + static_cast<double> (played["speed"]) * (startT - playT);
                 test->report << "first hit after the track played: play line " << juce::String (startT - playT, 3) << " s earlier, song "
                              << juce::String (song, 3) << " s at the first hit (track " << juce::String (now, 3) << " s)\n";
-                test->expect (static_cast<int> (start["version"]) == 2 && ! played.isVoid() && static_cast<double> (opened["t"]) <= playT
+                test->expect (static_cast<int> (start["version"]) >= 2 && ! played.isVoid() && static_cast<double> (opened["t"]) <= playT
                                   && startT - playT > 0.3 && std::abs (song - now) < 0.03 && sync.active,
                               "a track played before the log file is written at the time it played");
             }
@@ -2407,7 +2484,7 @@ private:
 
         if (kit != nullptr && pad >= 0)
             for (int i = 0; i < 20; ++i)
-                trainer.addHit (event, *kit, 1.0 + 0.05 * i, 0.2 * i, lap + (i < 10 ? 0u : 1u));    // 열한 번째부터 다음 바퀴
+                trainer.addHit (event, *kit, 1.0 + 0.05 * i, lap + (i < 10 ? 0u : 1u));    // 열한 번째부터 다음 바퀴
 
         const auto afterOneLap = trainer.getRule().speed;
         trainer.reachLap (lap + 2);
@@ -2605,6 +2682,7 @@ private:
                 // 14. 연습 기록: 로그에서 연주를 읽어 박자를 재고, 화면이 그것을 보여 주는지
                 auto& practice = dynamic_cast<PracticePage&> (headless->getPage (MainComponent::pageIndexFromName ("practice")));
                 test->ok = checkPracticeLog (test->temp.getChildFile ("logs"), session.getCharts().getSong (test->songIndex).file, songChart, test->report) && test->ok;
+                test->ok = checkPracticeLogGenerated (test->temp.getChildFile ("logs-v3"), session.getCharts().getSong (test->songIndex).file, songChart, test->report) && test->ok;
                 headless->showPage (MainComponent::pageIndexFromName ("practice"));
                 test->expect (practice.getNumTakes() == 2, "practice page lists the takes found in the log folder");
                 test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws a take");

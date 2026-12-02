@@ -290,11 +290,11 @@ void Session::drainHitEvents()
             onHit (event);
 
         if (training && sync.active)
-            loopTrainer.addHit (event, *shownKit, sync.positionAt (event.time, sampleRate), engine.secondsAt (event.time), sync.lapAt (event.time));
+            loopTrainer.addHit (event, *shownKit, sync.positionAt (event.time, sampleRate), sync.lapAt (event.time));
 
         takes.add (event, *shownKit);
 
-        if (measuring)
+        if (measuring && hvd::isPlayedByHand (event.origin))
         {
             // 가장 가까운 16분음표 자리에서 얼마나 벗어났는지 잰다.
             const auto grid = sampleRate * 60.0 / static_cast<double> (engine.getTempo()) / 4.0;

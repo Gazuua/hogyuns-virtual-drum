@@ -283,6 +283,7 @@ void Performer::postHit (std::uint16_t pad, float velocity, std::uint32_t delayS
     command.delaySamples = delaySamples;
     command.skipSamples = skipSamples;
     command.origin = { HitSource::key, key };
+    command.origin.generated = delaySamples > 0;    // 더블·플램·드래그의 뒤 타
     engine.postFromInput (command);
 
     if (delaySamples == 0)

@@ -2273,6 +2273,15 @@ void testHitOrigin()
         });
     };
 
+    // 이어서 낸 타격(누르고 있는 동안의 둘째 타부터, 더블·플램의 뒤 타)으로 표시된 것의 수
+    const auto countGenerated = [] (const std::vector<hvd::HitEvent>& events, int pad)
+    {
+        return std::count_if (events.begin(), events.end(), [=] (const hvd::HitEvent& event)
+        {
+            return event.pad == pad && event.origin.generated;
+        });
+    };
+
     // 지시에 적은 출처가 타격 알림까지 그대로 온다: 바로 치는 것, 늦춰 치는 것, 시각을 정해 치는 것
     {
         auto kit = makeImpulseKit();
@@ -2327,6 +2336,10 @@ void testHitOrigin()
         CHECK (countFrom (events, 1, hvd::HitSource::key, keyS) == 3);    // 0, 480, 960프레임
         CHECK (countFrom (events, 2, hvd::HitSource::key, keyD) == 2);    // 첫 타와 10ms 뒤의 둘째 타
 
+        // 사람이 누른 때는 키마다 첫 타뿐이다. 나머지는 이어서 낸 타격으로 표시돼 박자를 잴 때 빠진다.
+        CHECK (countGenerated (events, 0) == 0 && countGenerated (events, 1) == 2 && countGenerated (events, 2) == 1);
+        CHECK (std::count_if (events.begin(), events.end(), [] (const hvd::HitEvent& event) { return hvd::isPlayedByHand (event.origin); }) == 3);
+
         rig.performer.keyUp (keyS, 1050 * msNs);
         rig.play (64);
         drain (rig.engine);
@@ -2342,6 +2355,24 @@ void testHitOrigin()
         events = drain (buzzRig.engine);
         CHECK (events.size() == 3);
         CHECK (countFrom (events, 0, hvd::HitSource::key, keyA) == 3);
+        CHECK (countGenerated (events, 0) == 2);    // 첫 스트로크의 첫 타만 누른 때다
+
+        // 패턴도 첫 스텝만 누른 때다
+        hvd::MappingSpec pattern;
+        pattern.bindings.push_back (bind ("KeyA", "a", 1.0f, "pattern"));
+        pattern.bindings.back().steps = "XX";
+
+        Rig patternRig (pattern);
+        patternRig.engine.setTempo (120.0f);    // 스텝 하나가 6000프레임
+        patternRig.performer.keyDown (keyA, 1000 * msNs);
+        patternRig.play (13000);
+        events = drain (patternRig.engine);
+        CHECK (events.size() == 3 && countGenerated (events, 0) == 2);
+
+        // 마우스, MIDI는 사람이 친 것이고 화면 미리 듣기, 다시 재생, 오토 모드는 아니다
+        CHECK (hvd::isPlayedByHand ({ hvd::HitSource::mouse, 0 }) && hvd::isPlayedByHand ({ hvd::HitSource::midi, 0 }));
+        CHECK (! hvd::isPlayedByHand ({ hvd::HitSource::screen, 0 }) && ! hvd::isPlayedByHand ({ hvd::HitSource::replay, 0 })
+               && ! hvd::isPlayedByHand ({ hvd::HitSource::autoplay, 0 }));
     }
 
     // 다시 재생하는 타격은 리플레이로 표시된다.

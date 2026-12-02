@@ -52,6 +52,7 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
     auto speed = 1.0f;
     auto lastSong = -1.0e9;
     auto open = false;               // takes의 마지막 것이 지금 이어지고 있는지
+    auto version = 1;                // start 줄의 version. 3부터 이어서 낸 타격에 gen이 적혀 있다
 
     struct LastHit
     {
@@ -120,9 +121,11 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
             take.slowestSpeed = juce::jmin (take.slowestSpeed, speed);
             lastSong = song;
 
-            // 같은 키로 같은 패드를 아주 촘촘하게 잇따라 친 것은 누르고 있어서 이어진 타격이다.
+            // 누르고 있어 이어진 타격과 더블·플램의 뒤 타는 사람이 누른 때가 아니므로 박자에서 뺀다.
+            // version 3부터는 gen으로 적혀 있다. 그 전 로그는 같은 키로 같은 패드를 아주 촘촘하게 잇따라 친 것으로 짐작한다.
             auto& last = lastHits[pad];
-            const auto rolled = source == "key" && key.isNotEmpty() && key == last.key && seconds - last.seconds < hvd::heldRollGapSeconds;
+            const auto rolled = version >= 3 ? line.contains ("\"gen\":1")
+                                             : source == "key" && key.isNotEmpty() && key == last.key && seconds - last.seconds < hvd::heldRollGapSeconds;
             last.seconds = seconds;
             last.key = key;
 
@@ -187,6 +190,7 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
             else
             {
                 const auto started = juce::Time::fromISO8601 (parsed["time"].toString());
+                version = parsed.hasProperty ("version") ? static_cast<int> (parsed["version"]) : 1;
 
                 if (started != juce::Time())
                 {

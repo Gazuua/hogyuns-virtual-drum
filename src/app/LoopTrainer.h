@@ -44,9 +44,9 @@ public:
     void stop();
     bool isOn() const noexcept                         { return on; }
 
-    /** 엔진이 낸 타격 하나. songSeconds는 그 소리가 곡에 놓인 자리, engineSeconds는 엔진 시계(초), hitLap은 그때의
-        바퀴 번호(AudioHost::TrackSync::lapAt). 사람이 친 것만 센다. 다음 바퀴의 타격이면 앞 바퀴를 먼저 마친다. */
-    void addHit (const hvd::HitEvent& event, const hvd::Kit& kit, double songSeconds, double engineSeconds, std::uint32_t hitLap);
+    /** 엔진이 낸 타격 하나. songSeconds는 그 소리가 곡에 놓인 자리, hitLap은 그때의 바퀴 번호(AudioHost::TrackSync::lapAt).
+        사람이 친 것만 센다 (hvd::isPlayedByHand). 다음 바퀴의 타격이면 앞 바퀴를 먼저 마친다. */
+    void addHit (const hvd::HitEvent& event, const hvd::Kit& kit, double songSeconds, std::uint32_t hitLap);
 
     /** 반주가 지금까지 이어 돈 바퀴 수(TrackSync::laps). 늘었으면 바퀴를 마치고 박자를 재어 속도를 정한다.
         그 바퀴의 타격을 모두 addHit()로 넘긴 뒤에 부른다. */
@@ -64,12 +64,6 @@ public:
 private:
     void finishLap();
 
-    struct LastHit
-    {
-        hvd::KeyCode key = hvd::invalidKey;
-        double seconds = -1.0;
-    };
-
     hvd::TrackPlayer& track;
     const ChartLibrary& charts;
     hvd::SpeedTrainer rule;
@@ -80,5 +74,4 @@ private:
 
     std::vector<hvd::PracticeHit> lapHits;    // 이번 바퀴에 박자를 잴 타격
     int lapPlayed = 0;                        // 이번 바퀴에 사람이 친 타격 (누르고 있어 이어진 것은 뺀다)
-    std::vector<LastHit> lastHits;            // 패드마다 마지막 타격 (누르고 있어 이어진 타격을 가려낸다)
 };

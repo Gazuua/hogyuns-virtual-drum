@@ -73,7 +73,6 @@ bool LoopTrainer::start (const juce::File& songFile)
     lap = track.getLapCount();
     lapHits.clear();
     lapPlayed = 0;
-    lastHits.clear();
     return true;
 }
 
@@ -84,28 +83,14 @@ void LoopTrainer::stop()
     lapPlayed = 0;
 }
 
-void LoopTrainer::addHit (const hvd::HitEvent& event, const hvd::Kit& kit, double songSeconds, double engineSeconds, std::uint32_t hitLap)
+void LoopTrainer::addHit (const hvd::HitEvent& event, const hvd::Kit& kit, double songSeconds, std::uint32_t hitLap)
 {
-    const auto source = event.origin.source;
-
-    if (! on || ! track.isPlaying() || event.pad >= kit.pads.size()
-        || (source != hvd::HitSource::key && source != hvd::HitSource::mouse && source != hvd::HitSource::midi))
+    // 사람이 친 것만 센다. 누르고 있어 이어진 타격과 더블·플램의 뒤 타는 엔진이 표시해 준다 (연습 기록과 같은 규칙).
+    if (! on || ! track.isPlaying() || event.pad >= kit.pads.size() || ! hvd::isPlayedByHand (event.origin))
         return;
 
     // 이음매 뒤의 타격이면 앞 바퀴를 먼저 마친다. 앞 바퀴의 늦게 넘어온 타격은 지금 바퀴에 넣는다.
     reachLap (hitLap);
-
-    // 같은 키로 같은 패드를 아주 촘촘하게 잇따라 친 것은 누르고 있어서 이어진 타격이다 (연습 기록과 같은 규칙).
-    if (lastHits.size() < kit.pads.size())
-        lastHits.resize (kit.pads.size());
-
-    auto& last = lastHits[event.pad];
-    const auto rolled = source == hvd::HitSource::key && event.origin.key != hvd::invalidKey && event.origin.key == last.key
-                        && engineSeconds - last.seconds < hvd::heldRollGapSeconds;
-    last = { source == hvd::HitSource::key ? event.origin.key : hvd::invalidKey, engineSeconds };
-
-    if (rolled)
-        return;
 
     ++lapPlayed;
 

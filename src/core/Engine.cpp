@@ -514,6 +514,9 @@ void Engine::emitRunnerHit (Runner& runner, int offset) noexcept
     {
         case RunnerParams::Kind::repeat:
         {
+            auto origin = runner.origin;
+            origin.generated = runner.count > 0;    // 첫 타는 키를 누른 때다
+
             const auto accented = params.accentEvery > 0 ? (runner.count % params.accentEvery) == 0
                                                          : runner.count == 0;
 
@@ -527,7 +530,7 @@ void Engine::emitRunnerHit (Runner& runner, int offset) noexcept
             if (params.velocityJitter > 0.0f)
                 velocity *= 1.0f + params.velocityJitter * nextRandom();
 
-            startVoice (runner.pad, velocity, offset, runner.origin);
+            startVoice (runner.pad, velocity, offset, origin);
             break;
         }
 
@@ -537,6 +540,8 @@ void Engine::emitRunnerHit (Runner& runner, int offset) noexcept
             auto velocity = runner.velocity * swellScale (params, runner.nextTime - runner.startTime) * liveVelocityScale;
             auto gap = static_cast<double> (params.bounceGapSamples);
             auto time = runner.nextTime;
+            auto origin = runner.origin;
+            origin.generated = runner.count > 0;    // 첫 스트로크의 첫 타만 키를 누른 때다
 
             for (int bounce = 0; bounce < params.bounces; ++bounce)
             {
@@ -546,10 +551,11 @@ void Engine::emitRunnerHit (Runner& runner, int offset) noexcept
                     bounceVelocity *= 1.0f + params.velocityJitter * nextRandom();
 
                 if (bounce == 0)
-                    startVoice (runner.pad, bounceVelocity, offset, runner.origin);
+                    startVoice (runner.pad, bounceVelocity, offset, origin);
                 else
-                    scheduleHit (static_cast<std::uint64_t> (time), runner.pad, bounceVelocity, runner.origin);
+                    scheduleHit (static_cast<std::uint64_t> (time), runner.pad, bounceVelocity, origin);
 
+                origin.generated = true;
                 time += gap;
                 gap *= static_cast<double> (params.bounceGapShrink);
                 velocity *= params.bounceDecay;
@@ -567,9 +573,11 @@ void Engine::emitRunnerHit (Runner& runner, int offset) noexcept
             }
 
             const auto level = params.steps[runner.count % params.numSteps];
+            auto origin = runner.origin;
+            origin.generated = runner.count > 0;    // 첫 스텝은 키를 누른 때다
 
             if (level > 0)
-                startVoice (runner.pad, runner.velocity * static_cast<float> (level) / 255.0f, offset, runner.origin);
+                startVoice (runner.pad, runner.velocity * static_cast<float> (level) / 255.0f, offset, origin);
 
             break;
         }
