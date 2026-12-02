@@ -571,7 +571,8 @@ juce::String KeysPage::padName (const juce::String& padId) const
         if (const auto index = kit->findPad (padId.toStdString()); index >= 0)
             return fromUtf8 (kit->pads[static_cast<std::size_t> (index)].name);
 
-    return padId;
+    // 킷에서 지운 패드를 가리키는 키는 내부 이름 대신 이렇게 보인다.
+    return padIds.contains (padId) ? padId : ko ("없는 패드");
 }
 
 juce::String KeysPage::describe (int index) const
@@ -661,6 +662,10 @@ void KeysPage::rebuild()
         for (auto* combo : { &pressPadCombo, &releasePadCombo, &splashPadCombo, &heldSwap.from, &heldSwap.to, &releasedSwap.from, &releasedSwap.to })
             fillPadCombo (*combo, true);
 
+        // 킷에 없는 패드를 가리키면 아무것도 고르지 않은 채 이렇게 보인다.
+        for (auto* combo : { &padCombo, &pressPadCombo, &releasePadCombo, &splashPadCombo, &heldSwap.from, &heldSwap.to, &releasedSwap.from, &releasedSwap.to })
+            combo->setTextWhenNothingSelected (ko ("없는 패드"));
+
         // 키마다 지정된 줄을 모은다.
         const auto& document = session.getKeymapDocument();
         bindingsByKey.assign (hvd::numKeyCodes, {});
@@ -690,7 +695,7 @@ void KeysPage::rebuild()
                 all.add (describe (index));
 
             caps[code].tip = all.joinIntoString (", ");
-            caps[code].colour = ((action.isEmpty() || action == "hit") && ! pads.isEmpty()) ? ui::padColour (pads[0]) : ui::theme().otherPad;
+            caps[code].colour = ((action.isEmpty() || action == "hit") && padIds.contains (pads[0])) ? ui::padColour (pads[0]) : ui::theme().otherPad;
         }
 
         keyboard.setCaps (std::move (caps));
@@ -773,7 +778,7 @@ void KeysPage::showBinding()
         {
             const auto stroke = binding["stroke"].toString().isEmpty() ? juce::String ("single") : binding["stroke"].toString();
 
-            padCombo.setSelectedId (padIds.indexOf (pads[0]) + 2, juce::dontSendNotification);
+            padCombo.setSelectedId (padIds.contains (pads[0]) ? padIds.indexOf (pads[0]) + 2 : 0, juce::dontSendNotification);
 
             juce::StringArray extra;
 
@@ -837,10 +842,10 @@ void KeysPage::showBinding()
         }
         else if (action == "pedal")
         {
-            // 콤보의 번호: 1은 없음, 패드는 순서 + 2
+            // 콤보의 번호: 1은 없음, 패드는 순서 + 2. 킷에 없는 패드면 아무것도 고르지 않는다 ("없는 패드").
             const auto selectPad = [this] (juce::ComboBox& combo, const juce::String& padId)
             {
-                combo.setSelectedId (padIds.indexOf (padId) + 2, juce::dontSendNotification);
+                combo.setSelectedId (padId.isEmpty() ? 1 : (padIds.contains (padId) ? padIds.indexOf (padId) + 2 : 0), juce::dontSendNotification);
             };
 
             const auto showPair = [&selectPad] (PadSwapPicker& picker, const juce::var& swaps)

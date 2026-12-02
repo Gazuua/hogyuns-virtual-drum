@@ -639,8 +639,34 @@ void KitPage::removePad()
     if (id.isEmpty())
         return;
 
-    ui::confirm (this, ko ("패드 삭제"),
-                 padTitle.getText() + ko (" 패드를 킷에서 지울까요? 샘플 파일은 지우지 않습니다."), ko ("삭제"),
+    // 키 배열은 다른 킷과 함께 쓰는 파일이라 그 패드를 치는 키는 지우지 않는다. 몇 개인지만 알린다.
+    const auto& keymap = session.getKeymapDocument();
+    juce::StringArray keys;
+
+    for (int i = 0; i < keymap.getNumBindings(); ++i)
+    {
+        const auto line = keymap.getBinding (i);
+        const auto mentions = [&id] (const juce::var& swaps)
+        {
+            if (const auto* object = swaps.getDynamicObject())
+                for (const auto& pair : object->getProperties())
+                    if (pair.name.toString() == id || pair.value.toString() == id)
+                        return true;
+
+            return false;
+        };
+
+        if (keymap.getBindingPads (i).contains (id) || line["releasePad"] == id || line["splash"] == id
+            || mentions (line["swap"]) || mentions (line["releasedSwap"]))
+            keys.addIfNotAlreadyThere (line["key"].toString());
+    }
+
+    auto message = padTitle.getText() + ko (" 패드를 킷에서 지울까요? 샘플 파일은 지우지 않습니다.");
+
+    if (! keys.isEmpty())
+        message << "\n" << ko ("키 ") << keys.size() << ko ("개가 이 패드를 칩니다. 그 키는 키 배열에 남지만 소리가 나지 않습니다.");
+
+    ui::confirm (this, ko ("패드 삭제"), message, ko ("삭제"),
                  [this, id]
                  {
                      session.keepKitBackup();
