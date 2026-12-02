@@ -830,6 +830,43 @@ bool checkBackupRoundTrip (Session& session, juce::String& report)
     return ok;
 }
 
+/** 리듬 게임 화면은 고른 곡을 목록 번호가 아니라 파일로 기억한다. 폴더에 곡이 늘어 번호가 밀려도 같은 곡이 골라져 있다. */
+bool checkGameSongIdentity (GamePage& page, ChartLibrary& charts, const juce::File& folder, juce::String& report)
+{
+    report << "\n[game song selection]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const char* what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    // 곡 목록은 파일 이름과 크기만 본다(300KB 미만은 건너뛴다). 소리는 없어도 된다.
+    const auto makeSong = [&folder] (const char* name)
+    {
+        const auto file = folder.getChildFile (name);
+        const juce::MemoryBlock data (400 * 1024, true);
+        file.replaceWithData (data.getData(), data.getSize());
+        return file;
+    };
+
+    folder.createDirectory();
+    makeSong ("b.wav");
+    const auto chosen = makeSong ("d.wav");
+    charts.setMusicFolder (folder);
+    charts.dispatchPendingMessages();    // 화면이 바뀐 목록을 받는다
+    page.selectSong (chosen);
+    expect (charts.findSong (chosen) == 1 && page.getSelectedSong() == chosen, "a song is selected");
+
+    makeSong ("a.wav");    // 고른 곡의 번호가 1에서 2로 밀린다
+    charts.rescan();
+    charts.dispatchPendingMessages();
+    expect (charts.findSong (chosen) == 2 && page.getSelectedSong() == chosen, "the same song stays selected after the folder is rescanned");
+
+    return ok;
+}
+
 /** 작은 킷과 키 배열을 임시 폴더에 만들어 세션을 따로 열고, 사용자의 파일을 지키는 일들을 본다.
     - 읽지 못하는 킷은 고르지 않고, 읽지 못한 파일을 화면에서 고쳐도 예전 내용으로 덮지 않고, 킷을 다시 읽어도 키가 죽지 않는다.
     - 한 번에 많이 바꾸는 동작 바로 앞의 상태는 20초 규칙과 상관없이 백업으로 남는다. */
@@ -2102,6 +2139,7 @@ private:
         {
             test->expect (test->lanePad >= 0 && s.getEngine().getHitCount (test->lanePad) == test->lanePadHits + 1, "clicking the snare lane plays the snare");
             gamePage().endPlay();
+            test->ok = checkGameSongIdentity (gamePage(), s.getCharts(), test->temp.getChildFile ("game songs"), test->report) && test->ok;
 
             // 10. 기본 킷으로 연주한 곡을 음악 폴더에 넣고, 받아 적게 한다 (드럼 분리 도구는 쓰지 않는다).
             const auto musicFolder = test->temp.getChildFile ("music");

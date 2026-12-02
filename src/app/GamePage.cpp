@@ -222,8 +222,8 @@ GamePage::GamePage (Session& sessionToUse)
 
     ui::setupButton (*this, retryButton, ko ("다시 하기"), [this]
     {
-        if (playingSong >= 0)
-            startSong (playingSong, runner.getSetup().autoplay);
+        if (playingFile != juce::File())
+            startSong (songIndexOf (playingFile), runner.getSetup().autoplay);
         else
             startDemo (runner.getSetup().autoplay);
     });
@@ -299,21 +299,25 @@ void GamePage::changeListenerCallback (juce::ChangeBroadcaster* source)
     {
         rebuildRows();
 
-        // 분석이 끝나기를 기다리던 곡이 있으면 바로 시작한다.
-        if (pendingStartSong >= 0 && pendingStartSong < library.getNumSongs())
+        // 분석이 끝나기를 기다리던 곡이 있으면 바로 시작한다. 목록에서 빠졌으면 그만둔다.
+        if (pendingStartFile != juce::File())
         {
-            const auto& song = library.getSong (pendingStartSong);
+            const auto songIndex = songIndexOf (pendingStartFile);
 
-            if (song.hasChart)
+            if (songIndex < 0)
             {
-                const auto songIndex = std::exchange (pendingStartSong, -1);
+                pendingStartFile = juce::File();
+            }
+            else if (const auto& song = library.getSong (songIndex); song.hasChart)
+            {
+                pendingStartFile = juce::File();
 
                 if (isShowing() && ! playView)
                     startSong (songIndex, autoplayToggle.getToggleState());
             }
             else if (song.error.isNotEmpty())
             {
-                pendingStartSong = -1;
+                pendingStartFile = juce::File();
             }
         }
     }
@@ -377,7 +381,7 @@ void GamePage::rebuildRows()
     songTable.repaint();
 
     // 고른 곡이 목록에 남아 있으면 그 줄을 다시 고른다.
-    const auto found = std::find (rows.begin(), rows.end(), selectedSong);
+    const auto found = std::find (rows.begin(), rows.end(), songIndexOf (selectedFile));
 
     if (found != rows.end())
         songTable.selectRow (static_cast<int> (found - rows.begin()), true);
@@ -406,7 +410,8 @@ void GamePage::rebuildRows()
 
 void GamePage::updateSelection()
 {
-    const auto valid = selectedSong >= 0 && selectedSong < library.getNumSongs();
+    const auto selected = songIndexOf (selectedFile);
+    const auto valid = selected >= 0;
 
     if (! valid)
     {
@@ -419,14 +424,14 @@ void GamePage::updateSelection()
     {
         juce::String text = ko (levelNames[level]);
 
-        if (valid && library.getSong (selectedSong).hasChart)
-            text << "\n" << ui::formatStars (library.getSong (selectedSong).stars[static_cast<std::size_t> (level)]);
+        if (valid && library.getSong (selected).hasChart)
+            text << "\n" << ui::formatStars (library.getSong (selected).stars[static_cast<std::size_t> (level)]);
 
         levelButtons[static_cast<std::size_t> (level)].setButtonText (text);
     }
 
     startButton.setEnabled (valid);
-    drumlessToggle.setEnabled (valid && library.getSong (selectedSong).hasBacking);
+    drumlessToggle.setEnabled (valid && library.getSong (selected).hasBacking);
 
     if (! valid)
     {
@@ -434,7 +439,7 @@ void GamePage::updateSelection()
         return;
     }
 
-    const auto& song = library.getSong (selectedSong);
+    const auto& song = library.getSong (selected);
     const auto level = static_cast<std::size_t> (getLevel());
 
     songTitleLabel.setText (song.title, juce::dontSendNotification);
@@ -607,8 +612,9 @@ void GamePage::updateProgress()
 
 void GamePage::showChartMenu()
 {
-    const auto valid = selectedSong >= 0 && selectedSong < library.getNumSongs();
-    const auto hasChart = valid && library.getSong (selectedSong).hasChart;
+    const auto selected = songIndexOf (selectedFile);
+    const auto valid = selected >= 0;
+    const auto hasChart = valid && library.getSong (selected).hasChart;
     const auto progress = library.getProgress();
     const auto installed = library.isSeparatorInstalled();
 
@@ -631,8 +637,8 @@ void GamePage::showChartMenu()
                             switch (result)
                             {
                                 case analyseThisItem:
-                                    if (page.selectedSong >= 0)
-                                        page.library.analyse ({ page.selectedSong }, true);
+                                    if (const auto songIndex = page.songIndexOf (page.selectedFile); songIndex >= 0)
+                                        page.library.analyse ({ songIndex }, true);
                                     break;
 
                                 case analyseAllItem:
@@ -646,7 +652,7 @@ void GamePage::showChartMenu()
                                     break;
 
                                 case cancelItem:
-                                    page.pendingStartSong = -1;
+                                    page.pendingStartFile = juce::File();
                                     page.library.cancelAnalysis();
                                     break;
 
@@ -662,8 +668,8 @@ void GamePage::analyseMissing()
 {
     std::vector<int> wanted;
 
-    for (const auto songIndex : rows)
-        if (! library.getSong (songIndex).hasChart)
+    for (int row = 0; row < static_cast<int> (rows.size()); ++row)
+        if (const auto songIndex = songOfRow (row); songIndex >= 0 && ! library.getSong (songIndex).hasChart)
             wanted.push_back (songIndex);
 
     if (wanted.empty())
@@ -691,10 +697,12 @@ void GamePage::paintRowBackground (juce::Graphics& g, int row, int, int, bool se
 
 void GamePage::paintCell (juce::Graphics& g, int row, int column, int width, int height, bool)
 {
-    if (row < 0 || row >= static_cast<int> (rows.size()))
+    const auto songIndex = songOfRow (row);
+
+    if (songIndex < 0)
         return;
 
-    const auto& song = library.getSong (rows[static_cast<std::size_t> (row)]);
+    const auto& song = library.getSong (songIndex);
     const auto level = static_cast<std::size_t> (getLevel());
     juce::String text;
     auto colour = ui::theme().text;
@@ -757,19 +765,45 @@ void GamePage::paintCell (juce::Graphics& g, int row, int column, int width, int
 
 void GamePage::selectedRowsChanged (int lastRowSelected)
 {
-    if (lastRowSelected >= 0 && lastRowSelected < static_cast<int> (rows.size()))
-        selectedSong = rows[static_cast<std::size_t> (lastRowSelected)];
+    if (const auto songIndex = songOfRow (lastRowSelected); songIndex >= 0)
+        selectedFile = library.getSong (songIndex).file;
 
     updateSelection();
 }
 
 void GamePage::cellDoubleClicked (int row, int, const juce::MouseEvent&)
 {
-    if (row >= 0 && row < static_cast<int> (rows.size()))
+    if (const auto songIndex = songOfRow (row); songIndex >= 0)
     {
-        selectedSong = rows[static_cast<std::size_t> (row)];
+        selectedFile = library.getSong (songIndex).file;
         startSelected();
     }
+}
+
+int GamePage::songOfRow (int row) const
+{
+    if (! juce::isPositiveAndBelow (row, static_cast<int> (rows.size())))
+        return -1;
+
+    const auto songIndex = rows[static_cast<std::size_t> (row)];
+    return songIndex < library.getNumSongs() ? songIndex : -1;
+}
+
+int GamePage::songIndexOf (const juce::File& songFile) const
+{
+    return songFile == juce::File() ? -1 : library.findSong (songFile);
+}
+
+void GamePage::selectSong (const juce::File& songFile)
+{
+    selectedFile = songFile;
+    rebuildRows();
+}
+
+juce::File GamePage::getSelectedSong() const
+{
+    const auto songIndex = songOfRow (songTable.getSelectedRow());
+    return songIndex >= 0 ? library.getSong (songIndex).file : juce::File();
 }
 
 void GamePage::sortOrderChanged (int newSortColumnId, bool isForwards)
@@ -789,7 +823,8 @@ void GamePage::chooseFolder()
                               if (const auto folder = fileChooser.getResult(); folder.isDirectory())
                               {
                                   session.setSetting ("musicFolder", folder.getFullPathName());
-                                  selectedSong = -1;
+                                  selectedFile = juce::File();
+                                  pendingStartFile = juce::File();
                                   library.setMusicFolder (folder);
                               }
                           });
@@ -798,19 +833,21 @@ void GamePage::chooseFolder()
 //==============================================================================
 void GamePage::startSelected()
 {
-    if (selectedSong < 0 || selectedSong >= library.getNumSongs())
+    const auto selected = songIndexOf (selectedFile);
+
+    if (selected < 0)
         return;
 
-    if (! library.getSong (selectedSong).hasChart)
+    if (! library.getSong (selected).hasChart)
     {
         // 채보부터 만든다. 끝나면 changeListenerCallback()이 시작한다.
-        pendingStartSong = selectedSong;
-        library.analyse ({ selectedSong }, true);
+        pendingStartFile = selectedFile;
+        library.analyse ({ selected }, true);
         updateProgress();
         return;
     }
 
-    if (const auto error = startSong (selectedSong, autoplayToggle.getToggleState()); error.isNotEmpty())
+    if (const auto error = startSong (selected, autoplayToggle.getToggleState()); error.isNotEmpty())
         ui::showMessage (ko ("시작하지 못했습니다"), error);
 }
 
@@ -851,7 +888,7 @@ juce::String GamePage::startSong (int songIndex, bool autoplay)
 
     detail << "\n" << (drumless ? ko ("드럼 뺀 반주") : ko ("원곡 그대로"));
 
-    playingSong = songIndex;
+    playingFile = song.file;
     playingLevel = level;
 
     juce::String error;
@@ -882,7 +919,7 @@ void GamePage::startDemo (bool autoplay)
     setup.autoplay = autoplay;
     setup.offsetMs = offsetSlider.getValue();
 
-    playingSong = -1;
+    playingFile = juce::File();
     playingLevel = 1;
 
     if (runner.start (juce::File(), std::move (setup)).isNotEmpty())
@@ -907,8 +944,8 @@ void GamePage::finished()
     const auto& setup = runner.getSetup();
 
     // 오토 모드를 쓴 판과 느리게 튼 판은 기록으로 남기지 않는다.
-    if (! resultRecorded && ! runner.wasAssisted() && setup.speed >= 0.999 && playingSong >= 0)
-        library.recordResult (playingSong, playingLevel, game.getScore(), game.getGrade());
+    if (const auto songIndex = songIndexOf (playingFile); ! resultRecorded && ! runner.wasAssisted() && setup.speed >= 0.999 && songIndex >= 0)
+        library.recordResult (songIndex, playingLevel, game.getScore(), game.getGrade());
 
     resultRecorded = true;
 

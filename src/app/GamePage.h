@@ -36,6 +36,12 @@ public:
     /** 목록의 곡으로 한 판을 시작한다. 실패하면 이유를 돌려준다. */
     juce::String startSong (int songIndex, bool autoplay);
 
+    /** 곡을 고른다. 곡 목록을 다시 훑어 번호가 바뀌어도 같은 곡이 골라져 있다. */
+    void selectSong (const juce::File& songFile);
+
+    /** 목록에서 골라진 줄의 곡. 없으면 빈 값. */
+    juce::File getSelectedSong() const;
+
     /** 한 판을 그만두고 곡 고르기로 돌아간다. */
     void endPlay();
 
@@ -65,6 +71,12 @@ private:
     void chooseFolder();
     int getLevel() const;
     void setLevel (int level);
+
+    /** 곡 파일의 지금 목록 번호. 목록에 없으면 -1. */
+    int songIndexOf (const juce::File& songFile) const;
+
+    /** 표의 줄이 가리키는 곡 번호. 곡 목록을 다시 훑은 뒤 표를 아직 다시 만들지 않았으면 -1일 수 있다. */
+    int songOfRow (int row) const;
 
     // 마우스로 레인 치기. 연주 화면의 드럼 그림처럼 입력 스레드가 받아 바로 친다.
     void publishLaneTargets();
@@ -99,11 +111,12 @@ private:
     juce::TextButton pauseButton, stopButton, retryButton, backButton, applyOffsetButton;
     juce::ToggleButton playAutoToggle;
 
+    // 곡은 목록 번호가 아니라 파일로 기억한다. 새로 고침이나 폴더 바꾸기로 목록이 다시 만들어지면 번호가 바뀐다.
     std::vector<int> rows;              // 표의 줄 → 곡 번호
-    int selectedSong = -1;
-    int playingSong = -1;               // 지금 하는 곡. 연습 패턴이면 -1
+    juce::File selectedFile;            // 고른 곡
+    juce::File playingFile;             // 지금 하는 곡. 연습 패턴이면 빈 값
     int playingLevel = 0;
-    int pendingStartSong = -1;          // 분석이 끝나면 바로 시작할 곡
+    juce::File pendingStartFile;        // 분석이 끝나면 바로 시작할 곡
     int sortColumn = 0;
     bool sortForwards = true;
     bool playView = false;
