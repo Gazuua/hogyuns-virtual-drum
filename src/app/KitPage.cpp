@@ -170,7 +170,7 @@ KitPage::KitPage (Session& sessionToUse)
 
     ui::setupButton (*this, replaceButton, ko ("샘플 바꾸기"), [this] { chooseSamples (false); });
     ui::setupButton (*this, appendButton, ko ("샘플 더하기"), [this] { chooseSamples (true); });
-    replaceButton.setTooltip (ko ("소리 파일을 끌어 놓아도 바뀝니다"));
+    replaceButton.setTooltip (ko ("소리 파일을 여기나 목록의 패드 위에 끌어 놓아도 바뀝니다"));
     appendButton.setTooltip (ko ("Ctrl을 누른 채 끌어 놓아도 더해집니다"));
 
     // 버튼 종류: 드문 일은 조용하게, 지우는 일은 위험 표시
@@ -238,7 +238,8 @@ void KitPage::paintOverChildren (juce::Graphics& g)
 
     g.setColour (t.text);
     g.setFont (juce::FontOptions (ui::type::section, juce::Font::bold));
-    g.drawText (ko ("놓으면 바꾸기  ·  Ctrl 더하기"), editorPanel, juce::Justification::centred, true);
+    g.drawText (padTitle.getText() + "  ·  " + (dropAppends ? ko ("놓으면 더하기") : ko ("놓으면 바꾸기  ·  Ctrl 더하기")),
+                editorPanel, juce::Justification::centred, true);
 }
 
 void KitPage::resized()
@@ -549,10 +550,32 @@ bool KitPage::isInterestedInFileDrag (const juce::StringArray& files)
     return false;
 }
 
-void KitPage::fileDragEnter (const juce::StringArray&, int, int)
+void KitPage::fileDragEnter (const juce::StringArray& files, int x, int y)
 {
     fileDragOver = true;
+    fileDragMove (files, x, y);
     repaint();
+}
+
+void KitPage::fileDragMove (const juce::StringArray&, int x, int y)
+{
+    // 탐색기에서 끄는 동안에는 이 창이 키 메시지를 받지 않아 currentModifiers가 낡았다. 키 상태를 바로 읽는다.
+    // 놓을 때도 이 함수가 먼저 불리므로(filesDropped는 나중에 온다) 놓은 순간의 Ctrl이 남는다.
+    const auto appends = juce::ModifierKeys::getCurrentModifiersRealtime().isCtrlDown();
+
+    // 패드 목록의 한 줄 위에 있으면 그 패드를 고른다. 놓으면 그 패드에 들어간다.
+    if (const auto row = padList.getRowContainingPosition (x - padList.getX(), y - padList.getY());
+        padList.getBounds().contains (x, y) && row >= 0 && row != selectedPad)
+    {
+        padList.selectRow (row);
+        repaint();
+    }
+
+    if (appends != dropAppends)
+    {
+        dropAppends = appends;
+        repaint();
+    }
 }
 
 void KitPage::fileDragExit (const juce::StringArray&)
@@ -572,7 +595,7 @@ void KitPage::filesDropped (const juce::StringArray& files, int, int)
         if (const juce::File file (path); ui::isAudioFile (file))
             audioFiles.add (file);
 
-    applySamples (audioFiles, juce::ModifierKeys::currentModifiers.isCtrlDown());
+    applySamples (audioFiles, dropAppends);
 }
 
 void KitPage::chooseSamples (bool append)

@@ -363,5 +363,31 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
         }
     }
 
+    // 소리 파일을 패드 목록의 한 줄 위에 놓으면 그 패드에 들어간다.
+    {
+        main.showPage (kitIndex);
+
+        if (auto* list = findFirst<juce::ListBox> (kitPage))
+        {
+            list->selectRow (0);    // 킥을 고른 채
+            const auto row = list->getRowPosition (2, true);    // 크래시
+            const auto at = kitPage.getLocalPoint (list, row.getCentre());
+            const juce::StringArray files (root.getChildFile ("dropped.wav").getFullPathName());
+
+            auto* target = dynamic_cast<juce::FileDragAndDropTarget*> (&kitPage);
+
+            if (target != nullptr)
+            {
+                target->fileDragEnter (files, at.x, at.y);
+                target->fileDragMove (files, at.x, at.y);
+                target->filesDropped (files, at.x, at.y);
+            }
+
+            const auto crashSamples = juce::JSON::toString (session.getKitDocument().findPad ("crash1")["samples"]);
+            const auto kickSamples = juce::JSON::toString (session.getKitDocument().findPad ("kick")["samples"]);
+            expect (crashSamples.contains ("dropped") && ! kickSamples.contains ("dropped"), "a file dropped on a pad in the list goes to that pad");
+        }
+    }
+
     return ok;
 }

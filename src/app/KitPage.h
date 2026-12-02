@@ -24,6 +24,7 @@ public:
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray& files, int x, int y) override;
+    void fileDragMove (const juce::StringArray& files, int x, int y) override;
     void fileDragExit (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
@@ -66,6 +67,7 @@ private:
     bool filesShown = false;        // 샘플 파일 목록을 펼쳤는지
     bool hasSamples = false;        // 고른 패드에 샘플이 있는지
     bool fileDragOver = false;      // 소리 파일을 끌고 들어와 있는지
+    bool dropAppends = false;       // 끄는 동안 Ctrl을 누르고 있는지 (놓으면 더하기)
 
     juce::Label kitInfo, padTitle, previewCaption, silencedNote;
     juce::Rectangle<int> listPanel, editorPanel, editorArea;    // paint가 칸 바탕을 그리는 자리, 편집 칸 안쪽
