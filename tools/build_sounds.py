@@ -10,6 +10,7 @@ external/sample-libraries 에 받아 둔 드럼 라이브러리(CC0, CC BY, CC B
     python -I tools/build_sounds.py --list                # 무엇을 만들 수 있는지만 본다
     python -I tools/build_sounds.py --only snare,kick     # 이 패드의 소리만
     python -I tools/build_sounds.py --force               # 이미 있는 소리도 다시 만든다
+    python -I tools/build_sounds.py --sounds kick/naked   # 이 소리만 다시 만든다 (패드/소리 id, 쉼표로 여럿)
 
 소리 하나는 "파일 이름 틀" 하나로 적는다. 틀의 {mic}은 마이크, {v}는 세기 단계, {r}은 번갈아 재생 번호다.
 라이브러리마다 폴더 구성은 달라도 파일 이름에 세기 단계와 번갈아 재생 번호가 들어 있어서 이것으로 충분하다.
@@ -997,9 +998,19 @@ def main() -> int:
     parser.add_argument("--only", default="", help="쉼표로 나눈 패드 id. 이 패드의 소리만 만든다")
     parser.add_argument("--list", action="store_true", help="만들 수 있는 소리를 보여 주기만 한다")
     parser.add_argument("--force", action="store_true", help="이미 있는 소리도 다시 만든다")
+    parser.add_argument("--sounds", default="", help="쉼표로 나눈 패드/소리 id (예: kick/naked). 이 소리만 이미 있어도 다시 만든다")
     options = parser.parse_args()
 
     only = {name.strip() for name in options.only.split(",") if name.strip()}
+    chosen = {tuple(name.strip().split("/", 1)) for name in options.sounds.split(",") if name.strip()}
+
+    if any(len(pair) != 2 for pair in chosen):
+        parser.error("--sounds는 패드/소리 id 꼴로 적습니다 (예: kick/naked)")
+
+    if chosen:
+        only |= {pad for pad, _ in chosen}
+        options.force = True
+
     kit_folder = options.kit.resolve()
     kit_path = kit_folder / "kit.json"
     kit_file = KitFile(kit_path)
@@ -1007,7 +1018,12 @@ def main() -> int:
     pads = {pad["id"]: pad for pad in kit["pads"]}
     workers = max(2, (os.cpu_count() or 4) // 2)
 
-    specs = [spec for spec in SOUNDS if (not only or spec["pad"] in only)]
+    specs = [spec for spec in SOUNDS if (not only or spec["pad"] in only) and (not chosen or (spec["pad"], spec["id"]) in chosen)]
+
+    if chosen and len(specs) != len(chosen):
+        unknown = chosen - {(spec["pad"], spec["id"]) for spec in specs}
+        parser.error(f"모르는 소리: {', '.join('/'.join(pair) for pair in sorted(unknown))}")
+
     missing_libraries = sorted({spec["lib"] for spec in specs if not (LIBRARIES / spec["lib"] / ".complete").exists()})
 
     if missing_libraries:

@@ -222,7 +222,7 @@ juce::String runLoudnessTool (const LoudnessOptions& options, bool& ok)
         if (found != wanted.end() && selected && loudness > -90.0f && pad.layers.size() > 0)
         {
             const auto volume = juce::jlimit (0.0f, hvd::maxPadVolume, pad.volume * std::pow (10.0f, (found->second - loudness) / 20.0f));
-            const auto rounded = std::round (volume * 1000.0f) / 1000.0f;
+            const auto rounded = std::round (static_cast<double> (volume) * 1000.0) / 1000.0;    // double로: kit.json에 0.728처럼 적힌다
 
             if (std::abs (rounded - pad.volume) >= 0.001f)
             {
