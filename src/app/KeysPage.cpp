@@ -999,7 +999,7 @@ void KeysPage::pedalButtonClicked()
 
     juce::PopupMenu menu;
     menu.addItem (1, ko ("다시 등록"));
-    menu.addItem (2, ko ("등록 지우기"));
+    menu.addItem (2, ko ("등록 삭제"));
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&pedalButton),
                         [this] (int result)
@@ -1010,9 +1010,14 @@ void KeysPage::pedalButtonClicked()
                             }
                             else if (result == 2)
                             {
-                                session.setPedal ({});
-                                pedalConnected = false;
-                                updatePedalStatus();
+                                // 다시 쓰려면 스위치를 하나씩 밟아 다시 등록해야 하므로 묻는다.
+                                ui::confirm (this, ko ("페달 등록 삭제"), ko ("풋스위치 등록을 지웁니다. 다시 쓰려면 다시 등록해야 합니다."),
+                                             ko ("삭제"), [this]
+                                             {
+                                                 session.setPedal ({});
+                                                 pedalConnected = false;
+                                                 updatePedalStatus();
+                                             }, true);
                             }
                         });
 }
@@ -1047,6 +1052,11 @@ void KeysPage::updatePedalStatus()
                 keys << (i > 0 ? "     " : "") << juce::String (static_cast<int> (i) + 1) << "  " << fromUtf8 (hvd::keyLabel (learned.keys[i]));
 
             banner.keys.setText (keys, juce::dontSendNotification);
+
+            // 밟은 스위치가 없으면 마칠 것이 없다. 그대로 마치면 예전 등록이 남아 된 것처럼 보인다.
+            const auto stepped = ! learned.keys.empty() && learned.device.isNotEmpty();
+            banner.doneButton.setEnabled (stepped);
+            banner.doneButton.setTooltip (stepped ? juce::String() : ko ("스위치를 밟으면 켜집니다"));
         }
     }
 
