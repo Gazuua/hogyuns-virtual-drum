@@ -22,6 +22,7 @@ ffmpeg와 ffprobe가 PATH에 있어야 한다.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 import os
@@ -919,6 +920,77 @@ for pad, key in (("ride", 52), ("ride_bell", 53)):
     sfz_sound(pad, "salamander-ride1", "Salamander 라이드 1", "salamander-drumkit", "salamander/ride1", SALAMANDER, key)
 
 
+class KitFile:
+    """kit.json에 이 도구가 맡은 것만 얹어 쓴다: 원래 소리 항목, 만든 소리 항목, 소리가 없던 패드의 첫 소리.
+
+    도구가 도는 동안 프로그램이 kit.json을 저장할 수 있다(음량, 드럼 그림의 자리 등). 처음 읽은 사본을 그대로 쓰면
+    그 사이 고친 것이 사라지므로, 쓸 때마다 파일을 다시 읽어 맡은 것만 다시 얹고 달라진 것이 없으면 쓰지 않는다.
+    얹기는 여러 번 해도 같아서, 그 사이 프로그램이 옛 내용으로 덮었어도 다음 쓰기에서 되살아난다.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.originals: dict[str, tuple[str, str]] = {}    # 패드 id → 원래 소리의 (이름, 계열)
+        self.made: dict[tuple[str, str], dict] = {}        # (패드 id, 소리 id) → 만든 소리 항목
+        self.backed_up = False
+
+    def read(self) -> dict:
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"킷 파일을 읽지 못해 멈춥니다: {self.path} ({error})") from error
+
+    def apply(self, kit: dict) -> None:
+        pads = {pad.get("id"): pad for pad in kit.get("pads", [])}
+
+        for pad_id, (name, family) in self.originals.items():
+            pad = pads.get(pad_id)
+
+            # 그 사이 패드를 지웠거나, 다른 소리를 골랐거나, 이미 들어 있다.
+            if pad is None or "sound" in pad or "layers" not in pad \
+                    or any(entry.get("id") == "original" for entry in pad.get("sounds", [])):
+                continue
+
+            original = {"id": "original", "name": name, "family": family, "layers": copy.deepcopy(pad["layers"])}
+            pad.setdefault("sounds", []).insert(0, original)
+            pad["sound"] = "original"
+
+        for (pad_id, sound_id), entry in self.made.items():
+            pad = pads.get(pad_id)
+
+            if pad is None:
+                continue
+
+            sounds = pad.setdefault("sounds", [])
+            existing = next((item for item in sounds if item.get("id") == sound_id), None)
+
+            if existing is None:
+                sounds.append(copy.deepcopy(entry))
+            elif existing != entry:
+                existing.clear()
+                existing.update(copy.deepcopy(entry))
+
+            # 소리가 하나도 없던 패드는 처음 만든 소리를 고른다.
+            if not pad.get("layers"):
+                pad["layers"] = copy.deepcopy(entry["layers"])
+                pad["sound"] = sound_id
+
+    def save(self) -> dict:
+        """파일을 다시 읽어 맡은 것을 얹고, 달라졌으면 쓴다. 얹은 내용을 돌려준다."""
+        current = self.read()
+        merged = copy.deepcopy(current)
+        self.apply(merged)
+
+        if merged != current:
+            if not self.backed_up:
+                keep_backup(self.path)    # 처음 쓰기 직전의 내용을 남긴다
+                self.backed_up = True
+
+            write_kit(self.path, merged)
+
+        return merged
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--kit", type=Path, default=ROOT / "kits" / "default", help="소리를 넣을 킷 폴더")
@@ -930,8 +1002,8 @@ def main() -> int:
     only = {name.strip() for name in options.only.split(",") if name.strip()}
     kit_folder = options.kit.resolve()
     kit_path = kit_folder / "kit.json"
-    kit = json.loads(kit_path.read_text(encoding="utf-8"))
-    keep_backup(kit_path)    # 아래에서 소리 하나를 만들 때마다 kit.json을 다시 쓴다
+    kit_file = KitFile(kit_path)
+    kit = kit_file.read()    # 재고 고르는 데만 쓴다. 파일에는 kit_file이 맡은 것만 얹는다
     pads = {pad["id"]: pad for pad in kit["pads"]}
     workers = max(2, (os.cpu_count() or 4) // 2)
 
@@ -976,6 +1048,7 @@ def main() -> int:
             original = {"id": "original", "name": name, "family": family, "layers": json.loads(json.dumps(pad["layers"]))}
             sounds.insert(0, original)
             pad["sound"] = "original"
+            kit_file.originals[pad_id] = (name, family)
 
         targets[pad_id] = loudness_of(kit_folder, original["layers"])
 
@@ -1020,28 +1093,15 @@ def main() -> int:
             scale = 10 ** (gain_db / 20.0)
             list(pool.map(lambda hit: render_hit(kit_folder, hit, scale), hits))
 
-        entry = {"id": spec["id"], "name": spec["name"], "family": spec["family"],
-                 "source": spec["lib"], "layers": layers_json(hits)}
-
-        if existing is not None:
-            existing.clear()
-            existing.update(entry)
-        else:
-            sounds.append(entry)
-
-        # 소리가 하나도 없던 패드는 처음 만든 소리를 고른다.
-        if not pad.get("layers"):
-            pad["layers"] = json.loads(json.dumps(entry["layers"]))
-            pad["sound"] = entry["id"]
-
+        kit_file.made[(spec["pad"], spec["id"])] = {"id": spec["id"], "name": spec["name"], "family": spec["family"],
+                                                    "source": spec["lib"], "layers": layers_json(hits)}
         made += 1
         print(f"{spec['pad']:13s} {spec['id']:22s} 타격 {len(hits):2d}개  {20 * math.log10(scale):+6.1f} dB  {spec['name']}", flush=True)
 
         # 중간에 멈춰도 만든 것은 남도록 소리 하나마다 저장한다.
-        write_kit(kit_path, kit)
+        kit_file.save()
 
-    write_kit(kit_path, kit)
-
+    kit = kit_file.save()
     total = sum(len(pad.get("sounds", [])) for pad in kit["pads"])
     print(f"완료: 이번에 만든 소리 {made}개, 킷에 모아 둔 소리 모두 {total}개 → {kit_path}")
     return 0
