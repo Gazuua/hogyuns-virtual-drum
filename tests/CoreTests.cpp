@@ -1690,6 +1690,7 @@ void testClickMatcher()
     matcher.addUi ({ 0, 9, false, 5950.0, 5950.0 });    // 입력 스레드에는 기록이 없다
     const auto unplayed = matcher.flush();
     CHECK (unplayed.size() == 1 && unplayed[0].spot == 9);
+    CHECK (! matcher.takePlayed ({ 0, 4, false, 6300.0, 6300.0 }));   // 0.2초 뒤 새로 누른 클릭은 6100의 기록과 짝짓지 않는다
     CHECK (matcher.takePlayed ({ 0, 3, false, 6400.0, 6100.0 }));     // 늦게 온 메시지
     CHECK (! matcher.takePlayed ({ 0, 3, false, 6500.0, 6500.0 }));   // 새로 누른 클릭
 

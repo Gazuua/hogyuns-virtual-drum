@@ -62,8 +62,14 @@ struct MouseTargets
     bool operator== (const MouseTargets&) const = default;
 };
 
+/** 입력 스레드가 rawMs에 친 기록이 pressedMs(클릭이 생긴 시각의 어림, 메시지 시각, 약 16ms 단위)에 누른 것인지. */
+inline bool isNearPress (double rawMs, double pressedMs) noexcept
+{
+    return rawMs <= pressedMs + 40.0 && rawMs >= pressedMs - 40.0;
+}
+
 /** 입력 스레드가 rawMs에 친 클릭이 화면 스레드가 받은 클릭과 같은 클릭인지 (시각은 모두 ms).
-    receivedMs는 화면 스레드가 받은 시각, pressedMs는 그 클릭이 생긴 시각의 어림이다 (메시지 시각, 약 16ms 단위).
+    receivedMs는 화면 스레드가 받은 시각, pressedMs는 그 클릭이 생긴 시각의 어림이다.
     입력 스레드가 먼저 받으므로 보통은 받은 시각 바로 앞에 기록이 있다. 화면 스레드가 바빴으면 한참 늦게 받으므로
     생긴 시각으로도 맞춰 본다. */
 inline bool isSameClick (double rawMs, double receivedMs, double pressedMs) noexcept
@@ -71,7 +77,7 @@ inline bool isSameClick (double rawMs, double receivedMs, double pressedMs) noex
     if (rawMs <= receivedMs + 5.0 && rawMs >= receivedMs - 500.0)
         return true;
 
-    return rawMs <= pressedMs + 40.0 && rawMs >= pressedMs - 40.0;
+    return isNearPress (rawMs, pressedMs);
 }
 
 /** 입력 스레드가 친 클릭 하나 (시각은 ms). */
@@ -112,7 +118,7 @@ public:
     {
         for (auto click = waiting.begin(); click != waiting.end();)
         {
-            if (const auto match = findMatch (*click); match != raws.end())
+            if (const auto match = findMatch (*click, false); match != raws.end())
             {
                 failures = match->spot == click->spot ? 0 : failures + 1;
                 raws.erase (raws.begin(), match + 1);
@@ -135,16 +141,11 @@ public:
     }
 
     /** 입력 스레드가 맡지 않을 때 온 화면 클릭. 그래도 입력 스레드가 이미 친 기록이 있으면(맡기기를 막 그만둔 때
-        늦게 온 메시지) 그 기록을 지우고 true. */
+        늦게 온 메시지) 그 기록을 지우고 true. 누른 때 가까이의 기록만 본다. 받은 때로 넓게 보면
+        그만둘 때 남은 짝 없는 기록(자리 가장자리 등)이 0.5초 안에 새로 누른 클릭을 삼킨다. */
     bool takePlayed (const UiClick& click)
     {
-        const auto match = findMatch (click);
-
-        if (match == raws.end())
-            return false;
-
-        raws.erase (raws.begin(), match + 1);
-        return true;
+        return take (findMatch (click, true));
     }
 
     /** 기다리는 화면 클릭을 모두 거둔다. 입력 스레드가 이미 친 것은 빼고, 아직 아무도 치지 않은 것을 돌려준다. */
@@ -153,7 +154,7 @@ public:
         std::vector<UiClick> unplayed;
 
         for (const auto& click : waiting)
-            if (! takePlayed (click))
+            if (! take (findMatch (click, false)))
                 unplayed.push_back (click);
 
         waiting.clear();
@@ -176,15 +177,19 @@ private:
     std::vector<UiClick> waiting;     // 화면 스레드로 왔으나 아직 기록을 찾지 못한 것
     int failures = 0;
 
-    /** 같은 단추로 친 기록 가운데 누른 때가 가장 가까운 것. 없으면 raws.end(). */
-    std::vector<RawClick>::iterator findMatch (const UiClick& click)
+    /** 같은 단추로 친 기록 가운데 누른 때가 가장 가까운 것. 없으면 raws.end().
+        nearPressOnly면 누른 때 가까이의 기록만, 아니면 받은 때 바로 앞의 기록도 본다 (isSameClick). */
+    std::vector<RawClick>::iterator findMatch (const UiClick& click, bool nearPressOnly)
     {
         auto best = raws.end();
         auto bestDistance = 0.0;
 
         for (auto candidate = raws.begin(); candidate != raws.end(); ++candidate)
         {
-            if (candidate->right != click.right || ! isSameClick (candidate->timeMs, click.timeMs, click.pressedMs))
+            const auto same = nearPressOnly ? isNearPress (candidate->timeMs, click.pressedMs)
+                                            : isSameClick (candidate->timeMs, click.timeMs, click.pressedMs);
+
+            if (candidate->right != click.right || ! same)
                 continue;
 
             const auto distance = std::abs (candidate->timeMs - click.pressedMs);
@@ -197,6 +202,16 @@ private:
         }
 
         return best;
+    }
+
+    /** 짝을 찾았으면 그 기록과 그보다 앞선 기록을 지우고 true. */
+    bool take (std::vector<RawClick>::iterator match)
+    {
+        if (match == raws.end())
+            return false;
+
+        raws.erase (raws.begin(), match + 1);
+        return true;
     }
 };
 
