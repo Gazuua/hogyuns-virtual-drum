@@ -72,6 +72,12 @@ Theme makeMidnight()
     t.fieldLine = rgb (0x1f2631);
     t.fieldText = t.text;
 
+    t.judgePerfect = rgb (0xffd54f);
+    t.judgeGreat = rgb (0x81c784);
+    t.judgeGood = rgb (0x64b5f6);
+    t.judgeMiss = rgb (0xe57373);
+    t.fieldShade = juce::Colours::black.withAlpha (0.6f);
+
     t.menu = rgb (0x1f2630);
     t.tabTrack = t.surface;
     t.tabSelectedFill = t.selection;
@@ -140,6 +146,12 @@ Theme makeGraphite()
     t.field = rgb (0x141416);
     t.fieldLine = rgb (0x2a2a2d);
     t.fieldText = t.text;
+
+    t.judgePerfect = rgb (0xffd54f);
+    t.judgeGreat = rgb (0x81c784);
+    t.judgeGood = rgb (0x64b5f6);
+    t.judgeMiss = rgb (0xe57373);
+    t.fieldShade = juce::Colours::black.withAlpha (0.6f);
 
     t.menu = rgb (0x2c2c2f);
     t.tabTrack = t.surface;
@@ -210,6 +222,12 @@ Theme makeLight()
     t.field = rgb (0x1b2230);
     t.fieldLine = rgb (0x2c3445);
     t.fieldText = rgb (0xf1f5f9);
+
+    t.judgePerfect = rgb (0xffd54f);
+    t.judgeGreat = rgb (0x81c784);
+    t.judgeGood = rgb (0x64b5f6);
+    t.judgeMiss = rgb (0xe57373);
+    t.fieldShade = juce::Colours::black.withAlpha (0.6f);
 
     t.menu = rgb (0xffffff);
     t.tabTrack = rgb (0xe4e7eb);

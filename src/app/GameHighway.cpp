@@ -5,6 +5,16 @@
 namespace
 {
 
+/** 게임 판의 큰 숫자. 글자 크기 단계(ui::type) 밖이지만 멀리서도 읽히게 일부러 크게 쓴다. */
+namespace bigType
+{
+    constexpr float score = 30.0f;        // 점수 (옆 칸)
+    constexpr float value = 20.0f;        // 콤보, 정확도 (옆 칸)
+    constexpr float combo = 54.0f;        // 판 위의 콤보 수
+    constexpr float countdown = 64.0f;    // 준비 시간
+    constexpr float grade = 92.0f;        // 결과 등급
+}
+
 /** 판정의 색. 연주 판(늘 어두움) 위에서는 밝은 색을, 칸(테마의 면) 위에서는 그 바탕에서 읽히는 색을 쓴다. */
 juce::Colour judgementColour (hvd::Judgement judgement, bool onField = true)
 {
@@ -13,10 +23,10 @@ juce::Colour judgementColour (hvd::Judgement judgement, bool onField = true)
 
     switch (judgement)
     {
-        case hvd::Judgement::perfect:    return bright ? juce::Colour (0xffffd54f) : juce::Colour (0xffa35c00);
-        case hvd::Judgement::great:      return bright ? juce::Colour (0xff81c784) : t.good;
-        case hvd::Judgement::good:       return bright ? juce::Colour (0xff64b5f6) : t.info;
-        case hvd::Judgement::miss:       return bright ? juce::Colour (0xffe57373) : t.danger;
+        case hvd::Judgement::perfect:    return bright ? t.judgePerfect : t.warning;
+        case hvd::Judgement::great:      return bright ? t.judgeGreat : t.good;
+        case hvd::Judgement::good:       return bright ? t.judgeGood : t.info;
+        case hvd::Judgement::miss:       return bright ? t.judgeMiss : t.danger;
         case hvd::Judgement::pending:    break;
     }
 
@@ -377,11 +387,11 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
         g.drawRoundedRectangle (box.reduced (0.5f), 6.0f, 1.0f);
 
         g.setColour (fieldText);
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
         g.drawFittedText (lane.name, box.removeFromTop (box.getHeight() * 0.5f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
 
         g.setColour (t.dark ? t.accent : t.accent.brighter (0.6f));
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
         g.drawFittedText (lane.keys.isEmpty() ? ko ("키 없음") : lane.keys.joinIntoString ("  "), box.toNearestInt(), juce::Justification::centred, 1, 0.6f);
     }
 
@@ -412,7 +422,7 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
         const auto box = juce::Rectangle<float> (x - 10.0f, hitY - 46.0f - 18.0f * popup.age, layout.laneWidth + 20.0f, 20.0f);
 
         g.setColour (judgementColour (popup.judgement).withAlpha (1.0f - popup.age * popup.age));
-        g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
         g.drawText (judgementName (popup.judgement), box.toNearestInt(), juce::Justification::centred);
 
         if (popup.judgement != hvd::Judgement::perfect)
@@ -428,27 +438,27 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
     if (const auto& popup = popups[static_cast<std::size_t> (hvd::Lane::kick)]; popup.age < 1.0f && popup.judgement != hvd::Judgement::pending)
     {
         g.setColour (judgementColour (popup.judgement).withAlpha (0.9f * (1.0f - popup.age * popup.age)));
-        g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
         g.drawText (ko ("킥 ") + judgementName (popup.judgement), centre.translated (0.0f, -12.0f * popup.age).toNearestInt(), juce::Justification::centred);
     }
 
     if (missPopup.age < 1.0f)
     {
         g.setColour (judgementColour (hvd::Judgement::miss).withAlpha (1.0f - missPopup.age));
-        g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (ui::type::title, juce::Font::bold));
         g.drawText (judgementName (hvd::Judgement::miss), centre.translated (0.0f, -26.0f).toNearestInt(), juce::Justification::centred);
     }
 
     // 콤보
     if (const auto combo = game.getCombo(); combo >= 5)
     {
-        const auto size = 54.0f + 10.0f * comboPulse;
+        const auto size = bigType::combo + 10.0f * comboPulse;
         const auto box = juce::Rectangle<float> (lanesArea.getX(), layout.top + 70.0f, lanesArea.getWidth(), 70.0f);
 
         g.setColour (fieldText.withAlpha (0.20f + 0.25f * comboPulse));
         g.setFont (juce::FontOptions (size, juce::Font::bold));
         g.drawText (juce::String (combo), box.toNearestInt(), juce::Justification::centred);
-        g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
         g.drawText (ko ("콤보"), box.translated (0.0f, 52.0f).withHeight (20.0f).toNearestInt(), juce::Justification::centred);
     }
 
@@ -457,7 +467,7 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
     {
         const auto countdown = layout.field.withTrimmedBottom (160.0f);
         g.setColour (fieldText.withAlpha (0.85f));
-        g.setFont (juce::FontOptions (64.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (bigType::countdown, juce::Font::bold));
         g.drawText (juce::String (static_cast<int> (std::ceil (-now / speed))), countdown.toNearestInt(), juce::Justification::centred);
 
         g.setColour (fieldText.withAlpha (0.75f));
@@ -469,12 +479,12 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
 
     if (runner->getState() == GameRunner::State::paused)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.setColour (t.fieldShade);
         g.fillRoundedRectangle (layout.field, t.panelRadius);
         g.setColour (fieldText);
-        g.setFont (juce::FontOptions (26.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (ui::type::display, juce::Font::bold));
         g.drawText (ko ("멈춤"), layout.field.toNearestInt(), juce::Justification::centred);
-        g.setFont (juce::FontOptions (14.0f));
+        g.setFont (juce::FontOptions (ui::type::body));
         g.setColour (fieldText.withAlpha (0.7f));
         g.drawText (ko ("Esc 계속"), layout.field.translated (0.0f, 34.0f).toNearestInt(), juce::Justification::centred);
     }
@@ -498,7 +508,7 @@ void GameHighway::paintHud (juce::Graphics& g, const Layout& layout)
     auto area = layout.hud.reduced (16.0f, 14.0f).toNearestInt();
 
     g.setColour (ui::theme().text);
-    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    g.setFont (juce::FontOptions (ui::type::section, juce::Font::bold));
     g.drawFittedText (infoTitle, area.removeFromTop (44), juce::Justification::topLeft, 2, 0.8f);
 
     g.setColour (ui::theme().textMuted);
@@ -523,9 +533,9 @@ void GameHighway::paintHud (juce::Graphics& g, const Layout& layout)
         area.removeFromTop (8);
     };
 
-    label (ko ("점수"), ui::withCommas (game.getScore()), 30.0f, ui::theme().text);
-    label (ko ("콤보"), juce::String (game.getCombo()) + ko ("  (최고 ") + juce::String (game.getMaxCombo()) + ")", 20.0f, ui::theme().accent);
-    label (ko ("정확도"), juce::String (game.getAccuracy() * 100.0, 1) + "%", 20.0f, ui::theme().text);
+    label (ko ("점수"), ui::withCommas (game.getScore()), bigType::score, ui::theme().text);
+    label (ko ("콤보"), juce::String (game.getCombo()) + ko ("  (최고 ") + juce::String (game.getMaxCombo()) + ")", bigType::value, ui::theme().accent);
+    label (ko ("정확도"), juce::String (game.getAccuracy() * 100.0, 1) + "%", bigType::value, ui::theme().text);
 
     // 판정 수
     const hvd::Judgement kinds[] = { hvd::Judgement::perfect, hvd::Judgement::great, hvd::Judgement::good, hvd::Judgement::miss };
@@ -534,7 +544,7 @@ void GameHighway::paintHud (juce::Graphics& g, const Layout& layout)
     {
         auto row = area.removeFromTop (22);
         g.setColour (judgementColour (kind, false));
-        g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
         g.drawText (judgementName (kind), row.removeFromLeft (96), juce::Justification::left);
         g.setColour (ui::theme().text);
         g.drawText (juce::String (game.getCount (kind)), row, juce::Justification::left);
@@ -571,7 +581,7 @@ void GameHighway::paintResult (juce::Graphics& g, const Layout& layout)
 {
     const auto& game = runner->getGame();
 
-    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.setColour (ui::theme().fieldShade);
     g.fillRoundedRectangle (layout.field, ui::theme().panelRadius);
 
     const auto panel = layout.resultPanel;
@@ -583,25 +593,25 @@ void GameHighway::paintResult (juce::Graphics& g, const Layout& layout)
     auto area = panel.reduced (24.0f, 18.0f).toNearestInt();
 
     g.setColour (ui::theme().textMuted);
-    g.setFont (juce::FontOptions (14.0f));
+    g.setFont (juce::FontOptions (ui::type::body));
     g.drawText (runner->wasAssisted() ? ko ("결과  ·  오토") : ko ("결과"), area.removeFromTop (20), juce::Justification::centred);
 
     const auto grade = game.getGrade();
     g.setColour (grade == 'S' ? judgementColour (hvd::Judgement::perfect, false)
                                 : (grade == 'A' ? judgementColour (hvd::Judgement::great, false)
                                                 : (grade == 'B' ? judgementColour (hvd::Judgement::good, false) : ui::theme().text)));
-    g.setFont (juce::FontOptions (92.0f, juce::Font::bold));
+    g.setFont (juce::FontOptions (bigType::grade, juce::Font::bold));
     g.drawText (juce::String::charToString (static_cast<juce::juce_wchar> (grade)), area.removeFromTop (104), juce::Justification::centred);
 
     g.setColour (ui::theme().text);
-    g.setFont (juce::FontOptions (30.0f, juce::Font::bold));
+    g.setFont (juce::FontOptions (bigType::score, juce::Font::bold));
     g.drawText (ui::withCommas (game.getScore()), area.removeFromTop (38), juce::Justification::centred);
 
     // 끝난 판은 남은 노트까지 모두 판정했으므로 옆 칸의 정확도(판정한 노트 기준)와 같은 값이다.
     juce::String line;
     line << ko ("정확도 ") << juce::String (game.getAccuracy() * 100.0, 1) << "%" << ui::separator() << ko ("최고 콤보 ") << game.getMaxCombo()
          << " / " << static_cast<int> (game.getNotes().size());
-    g.setFont (juce::FontOptions (15.0f));
+    g.setFont (juce::FontOptions (ui::type::body));
     g.drawText (line, area.removeFromTop (26), juce::Justification::centred);
 
     area.removeFromTop (6);
@@ -612,7 +622,7 @@ void GameHighway::paintResult (juce::Graphics& g, const Layout& layout)
     for (const auto kind : kinds)
     {
         g.setColour (judgementColour (kind, false));
-        g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
         g.drawText (judgementName (kind) + " " + juce::String (game.getCount (kind)), counts.removeFromLeft (cell), juce::Justification::centred);
     }
 

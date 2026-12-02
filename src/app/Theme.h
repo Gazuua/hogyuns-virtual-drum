@@ -93,6 +93,12 @@ struct Theme
 
     /** fill 위에 올릴 글자색 (밝은 바탕이면 어두운 글자). */
     juce::Colour textOn (juce::Colour fill) const;
+
+    //==============================================================================
+    // 리듬 게임 판정의 색. 연주 판(field, 늘 어두움) 위에 쓴다. 칸 위에서는 어두운 테마면 이것을,
+    // 밝은 테마면 warning·good·info·danger를 쓴다.
+    juce::Colour judgePerfect, judgeGreat, judgeGood, judgeMiss;
+    juce::Colour fieldShade;        // 멈춤·결과 때 연주 판을 덮는 막(반투명)
 };
 
 /** 지금 테마. */
