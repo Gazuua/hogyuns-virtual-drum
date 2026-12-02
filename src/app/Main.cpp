@@ -2305,7 +2305,23 @@ public:
                 writeReport (reportPath, note + "FAILED: could not start (is --out given, and is it a file name?)\n");
                 setApplicationReturnValue (1);
                 quit();
+                return;
             }
+
+            // 인코더가 멈추면 창 없는 프로세스가 영영 남지 않게, 구간 길이에 맞춘 시간 제한을 둔다 (보통은 구간의 3분의 1쯤 걸린다).
+            const auto limitSeconds = 120.0 + 3.0 * juce::jmax (0.0, request.endSeconds - request.startSeconds);
+
+            juce::Timer::callAfterDelay (juce::roundToInt (limitSeconds * 1000.0), [this, reportPath, note, limitSeconds]
+            {
+                if (videoTool == nullptr || ! videoTool->isRunning())
+                    return;
+
+                videoTool->onFinished = nullptr;
+                videoTool->cancel();
+                writeReport (reportPath, note + "FAILED: TIMEOUT, the video was not made in " + juce::String (juce::roundToInt (limitSeconds)) + " s\n");
+                setApplicationReturnValue (1);
+                quit();
+            });
 
             return;
         }
@@ -2592,6 +2608,9 @@ private:
         return options;
     }
 
+    static constexpr int selfTestLimitMs = 240000;    // 자체 검사 전체의 시간 제한
+    static constexpr int maxVideoWaits = 2400;        // 영상 하나를 기다리는 한도 (50ms마다, 2분)
+
     /** 자체 검사가 단계 사이에 들고 다니는 것들. */
     struct SelfTest
     {
@@ -2619,6 +2638,8 @@ private:
 
         std::deque<Step> steps;                // 아직 돌지 않은 단계
         bool stepsRunning = false;
+        bool finished = false;                 // finishSelfTest를 불렀는지 (시간 제한과 겹치지 않게)
+        int videoWaits = 0;                    // 지금 만드는 영상을 기다린 횟수 (50ms마다)
 
         void expect (bool condition, const juce::String& what)
         {
@@ -2678,6 +2699,17 @@ private:
         test->temp = juce::File::getSpecialLocation (juce::File::tempDirectory)
                          .getChildFile ("hvd-selftest-" + juce::String (juce::Time::currentTimeMillis()));
         test->temp.createDirectory();
+
+        // 평소 30초쯤 걸린다. 어느 단계가 끝나지 않으면(영상 인코더가 멈추는 등) 이 시간 뒤에 그때까지의 결과로 맺는다.
+        juce::Timer::callAfterDelay (selfTestLimitMs, [this, test]
+        {
+            if (test->finished)
+                return;
+
+            test->report << "\n";
+            test->expect (false, "TIMEOUT: the self test did not finish in " + juce::String (selfTestLimitMs / 1000) + " s");
+            finishSelfTest (test);
+        });
 
         // 1. 코어 자동 테스트
         std::string coreLog;
@@ -3508,9 +3540,17 @@ private:
 
             auto& session = headless->getSession();
 
-            if (session.isMakingVideo())
+            if (session.isMakingVideo() && ++test->videoWaits < maxVideoWaits)
             {
                 waitForVideo (test, videoFile, stage);
+                return;
+            }
+
+            if (std::exchange (test->videoWaits, 0) >= maxVideoWaits)
+            {
+                session.cancelVideo();
+                test->expect (false, "TIMEOUT: a video was not made in " + juce::String (maxVideoWaits / 20) + " s");
+                finishSelfTest (test);
                 return;
             }
 
@@ -3608,6 +3648,9 @@ private:
 
     void finishSelfTest (const std::shared_ptr<SelfTest>& test)
     {
+        if (std::exchange (test->finished, true))
+            return;
+
         if (headless != nullptr)
         {
         {
