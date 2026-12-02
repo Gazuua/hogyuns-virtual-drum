@@ -8,19 +8,24 @@
 class JsonDocument
 {
 public:
-    /** 파일을 읽는다. 읽지 못하면(없거나, JSON 객체가 아니면) false이고 문서는 그대로다. */
+    /** 파일을 읽는다. 읽지 못하면(없거나, JSON 객체가 아니면) false이고 내용은 그대로지만, 다시 읽을 때까지 저장하지 않는다.
+        밖에서 고치다 깨진 파일을 예전 내용으로 덮지 않으려는 것이다. */
     bool load (const juce::File& source);
 
-    bool isLoaded() const noexcept    { return root.isObject(); }
-    juce::File getFile() const        { return file; }
+    bool isLoaded() const noexcept        { return root.isObject(); }
+    bool hasReadError() const noexcept    { return readError; }    // 마지막 읽기에 실패했다. save()가 쓰지 않는다
+    juce::File getFile() const            { return file; }
 
     /** 파일 안의 "name". 화면에 보이는 이름이고 파일 이름과는 따로다. */
     juce::String getName() const      { return root["name"].toString(); }
     void setName (const juce::String& newName);
 
 protected:
+    bool canSave() const noexcept         { return root.isObject() && ! readError; }
+
     juce::File file;
     juce::var root;
+    bool readError = false;
 };
 
 /** kit.json을 고치고 저장하는 편집용 문서.

@@ -830,6 +830,90 @@ bool checkBackupRoundTrip (Session& session, juce::String& report)
     return ok;
 }
 
+/** 킷이나 키 배열 파일을 읽지 못할 때: 그 킷은 고르지 않고, 화면에서 고쳐도 읽지 못한 파일을 예전 내용으로 덮지 않고,
+    킷을 다시 읽어도 키가 죽지 않는다. 작은 킷과 키 배열을 임시 폴더에 만들어 세션을 따로 연다. */
+bool checkUnreadableFiles (const juce::File& temp, juce::String& report)
+{
+    report << "\n[unreadable kit and keymap]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const char* what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    const auto root = temp.getChildFile ("unreadable");
+    const auto kitFolder = root.getChildFile ("kits").getChildFile ("default");
+    const auto kitFile = kitFolder.getChildFile ("kit.json");
+    const auto brokenKitFile = root.getChildFile ("kits").getChildFile ("broken").getChildFile ("kit.json");
+    const auto keymapFile = root.getChildFile ("keymaps").getChildFile ("test.json");
+
+    const juce::String kitText (R"({"name": "small", "pads": [{"id": "kick", "name": "Kick", "samples": ["samples/kick.wav"]}]})");
+    const juce::String brokenKitText (R"({"name": "broken", "pads": [)");
+    const juce::String keymapText (R"({"name": "test", "tempo": 120, "bindings": [{"key": "Space", "pad": "kick", "velocity": 1.0}]})");
+    const auto brokenKeymapText = keymapText.dropLastCharacters (1);
+    const auto brokenOwnKitText = kitText.dropLastCharacters (1);
+
+    kitFolder.getChildFile ("samples").createDirectory();
+    brokenKitFile.getParentDirectory().createDirectory();
+    keymapFile.getParentDirectory().createDirectory();
+    expect (writeSineWav (kitFolder.getChildFile ("samples").getChildFile ("kick.wav"), 0.2, 48000.0)
+                && kitFile.replaceWithText (kitText) && brokenKitFile.replaceWithText (brokenKitText) && keymapFile.replaceWithText (keymapText),
+            "a small kit, a broken kit and a keymap are written");
+
+    Session::Options options;
+    options.dataRoot = root;
+    options.keymapFile = keymapFile;
+    options.rememberSettings = false;
+    options.startKeyboard = false;
+    options.musicFolder = root;
+    options.chartsFolder = root.getChildFile ("charts");
+
+    Session session (options);
+    expect (session.getKit() != nullptr && session.getMapping() != nullptr, "the small kit and the keymap are in use");
+
+    // 1. 키 배열 파일이 밖에서 깨지면, 킷을 다시 읽어도 키가 살아 있고, 화면에서 고쳐도 그 파일을 덮지 않는다.
+    keymapFile.replaceWithText (brokenKeymapText);
+    session.reloadKeymap();
+    session.reloadKit();
+    const auto space = hvd::keyFromName ("Space");
+    expect (space && session.getMapping() != nullptr && ! session.getMapping()->onPress[*space].empty(), "keys still play after the kit is read again");
+
+    session.getKeymapDocument().setBindingProperty (0, "note", "edited after a failed read");
+    session.markKeymapEdited();
+    session.poll();
+    expect (keymapFile.loadFileAsString() == brokenKeymapText, "an edit does not write over a keymap file that cannot be read");
+
+    keymapFile.replaceWithText (keymapText);
+    session.reloadKeymap();
+    session.getKeymapDocument().setBindingProperty (0, "note", "edited after the file was fixed");
+    session.markKeymapEdited();
+    session.poll();
+    expect (keymapFile.loadFileAsString().contains ("edited after the file was fixed"), "an edit is saved again once the keymap file reads");
+
+    // 2. 읽지 못하는 킷을 고르면 지금 킷을 그대로 쓴다. 설정도 바꾸지 않는다 (다음에 킷 없이 켜지지 않게).
+    session.selectKit ("broken");
+    expect (session.getKitFolderName() == "default" && session.getSetting ("kit", "default").toString() == "default",
+            "a kit that cannot be read is not selected");
+    expect (session.getKit() != nullptr && session.getMapping() != nullptr && ! session.getMessages().isEmpty(),
+            "the kit in use keeps playing and the failure is shown");
+
+    // 3. 지금 킷 파일이 밖에서 깨지면, 화면에서 고쳐도 그 파일을 덮지 않는다. 고쳐 놓으면 다시 저장된다.
+    kitFile.replaceWithText (brokenOwnKitText);
+    session.reloadKit();    // 화면 타이머가 파일이 바뀐 것을 알아챘을 때와 같은 길
+    session.setPadValue (0, "volume", 0.25);
+    expect (! session.saveKit (false) && kitFile.loadFileAsString() == brokenOwnKitText, "an edit does not write over a kit file that cannot be read");
+    expect (session.getKit() != nullptr && session.getMapping() != nullptr, "the kit read before keeps playing");
+
+    kitFile.replaceWithText (kitText);
+    session.reloadKit();
+    session.setPadValue (0, "volume", 0.25);
+    expect (session.saveKit (false) && kitFile.loadFileAsString().contains ("0.25"), "an edit is saved again once the kit file reads");
+
+    return ok;
+}
+
 /** 연습 기록: 아는 내용의 로그를 로그 기록기로 직접 써 놓고, 연주로 제대로 읽히는지와 박자가 맞게 재지는지 본다.
     song은 채보가 있는 곡, chart는 그 채보다. 로그는 folder에 남긴다 (연습 기록 화면이 이어서 읽는다). */
 bool checkPracticeLog (const juce::File& folder, const juce::File& song, const hvd::Chart& chart, juce::String& report)
@@ -2242,10 +2326,14 @@ private:
         if (headless != nullptr)
             checkNoticeBand (*test);
 
-        test->report << "\nresult: " << (test->ok ? "ALL OK" : "FAILED") << "\n";
-        writeReport (test->reportPath, test->report);
         test->earlyLog = nullptr;    // 세션을 읽으므로 세션보다 먼저
         headless = nullptr;
+
+        // 16. 읽지 못하는 킷과 키 배열. 세션을 따로 열므로 화면 세션을 닫은 뒤에 한다 (오디오 장치를 겹쳐 열지 않게).
+        test->ok = checkUnreadableFiles (test->temp, test->report) && test->ok;
+
+        test->report << "\nresult: " << (test->ok ? "ALL OK" : "FAILED") << "\n";
+        writeReport (test->reportPath, test->report);
         test->temp.deleteRecursively();
 
         setApplicationReturnValue (test->ok ? 0 : 1);

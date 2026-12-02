@@ -6,6 +6,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "AppSettings.h"
@@ -369,6 +370,7 @@ private:
     void drainHitEvents();
     void rebuildMidiTable();
     void useLoadedKit (KitLoadResult result);    // 읽어 둔 킷으로 바꾼다 (reloadKit의 뒷부분)
+    void useKeymapSpec (const hvd::MappingSpec& spec);    // 키 배열을 지금 킷에 맞춰 풀어 쓴다
     void rememberFileTimes();
 
     /** 파일의 지금 내용을 기억한다. 전에 기억한 것과 달라졌으면 전의 내용을 백업으로 남긴다. */
@@ -404,6 +406,7 @@ private:
     std::shared_ptr<const hvd::Mapping> shownMapping;
     KeymapDocument keymapDocument;
     float loadedTempo = 0.0f;    // 키 배열 파일에서 마지막으로 읽은 템포
+    std::optional<hvd::MappingSpec> keymapSpec;    // 마지막으로 읽은 키 배열. 파일을 못 읽는 동안 킷이 바뀌면 이것을 새 킷에 붙인다
 
     juce::Time kitFileTime, keymapFileTime;
     juce::StringArray kitMessages, keymapMessages, messages;

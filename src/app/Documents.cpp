@@ -60,8 +60,9 @@ void writePads (juce::DynamicObject& binding, const juce::StringArray& pads)
 bool JsonDocument::load (const juce::File& source)
 {
     juce::var parsed;
+    readError = ! loadJsonObject (source, parsed);
 
-    if (! loadJsonObject (source, parsed))
+    if (readError)
         return false;
 
     file = source;
@@ -78,7 +79,7 @@ void JsonDocument::setName (const juce::String& newName)
 //==============================================================================
 bool KitDocument::save() const
 {
-    return isLoaded() && writeTextSafely (file, juce::JSON::toString (root) + "\n");
+    return canSave() && writeTextSafely (file, juce::JSON::toString (root) + "\n");
 }
 
 juce::var KitDocument::findPad (const juce::String& padId) const
@@ -408,7 +409,7 @@ bool KeymapDocument::save() const
 {
     const auto* object = root.getDynamicObject();
 
-    if (object == nullptr)
+    if (object == nullptr || ! canSave())
         return false;
 
     // 사람이 읽고 고치기 쉽게, 목록(줄 설명과 키 줄들)은 한 줄에 하나씩 적는다.

@@ -316,11 +316,24 @@ void Session::selectKit (const juce::String& folderName)
     if (! folder.getChildFile ("kit.json").existsAsFile() || folder == kitFolder)
         return;
 
+    // 읽은 뒤에 바꾼다. 못 읽으면 지금 킷을 그대로 쓰고 설정도 두어, 화면에서 고친 것이 엉뚱한 킷에 저장되거나
+    // 다음에 킷 없이 켜지지 않게 한다.
+    stopTakePlayback();
+    auto result = loadKit (folder.getChildFile ("kit.json"));
+
+    if (result.kit == nullptr)
+    {
+        kitMessages.addIfNotAlreadyThere (ko ("킷을 읽지 못했습니다: ") + folderName + ", " + result.error);
+        updateMessages();
+        sendChangeMessage();
+        return;
+    }
+
     kitFolder = folder;
     setSetting ("kit", folderName);
     muted.clear();
     solo.clear();
-    reloadKit();
+    useLoadedKit (std::move (result));
 }
 
 juce::String Session::duplicateKit (const juce::String& newName)
@@ -479,6 +492,7 @@ void Session::useLoadedKit (KitLoadResult result)
     else
     {
         kitMessages.add (ko ("킷을 읽지 못했습니다: ") + result.error);
+        kitDocument.load (kitFile);    // 깨진 파일이면 문서가 저장을 막는다 (예전 내용으로 덮지 않게)
     }
 
     kitFileTime = kitFile.getLastModificationTime();
@@ -593,7 +607,8 @@ bool Session::saveKit (bool reload)
 
     if (! kitDocument.save())
     {
-        kitMessages.add (ko ("킷 파일을 저장하지 못했습니다: ") + getKitFile().getFullPathName());
+        kitMessages.addIfNotAlreadyThere (kitDocument.hasReadError() ? ko ("킷 파일을 읽지 못해 바꾼 것을 저장하지 않았습니다")
+                                                                     : ko ("킷 파일을 저장하지 못했습니다: ") + getKitFile().getFullPathName());
         updateMessages();
         sendChangeMessage();
         return false;
@@ -759,6 +774,15 @@ void Session::selectKeymap (const juce::String& name)
     if (! file.existsAsFile() || file == keymapFile)
         return;
 
+    // 읽을 수 있을 때만 바꾼다. 못 읽으면 지금 키 배열을 그대로 쓰고 설정도 둔다.
+    if (const auto check = loadKeymap (file); ! check.ok)
+    {
+        keymapMessages.addIfNotAlreadyThere (ko ("키 배열을 읽지 못했습니다: ") + check.error);
+        updateMessages();
+        sendChangeMessage();
+        return;
+    }
+
     keymapFile = file;
     setSetting ("keymap", name);
     reloadKeymap();
@@ -790,7 +814,8 @@ bool Session::saveKeymap()
 
     if (! ok)
     {
-        keymapMessages.add (ko ("키 배열 파일을 저장하지 못했습니다: ") + keymapFile.getFullPathName());
+        keymapMessages.add (keymapDocument.hasReadError() ? ko ("키 배열 파일을 읽지 못해 바꾼 것을 저장하지 않았습니다")
+                                                          : ko ("키 배열 파일을 저장하지 못했습니다: ") + keymapFile.getFullPathName());
         updateMessages();
     }
 
@@ -810,31 +835,22 @@ void Session::reloadKeymap()
         for (const auto& warning : result.warnings)
             keymapMessages.add (ko ("키 배열: ") + warning);
 
+        // 못 읽으면 문서가 저장을 막아(JsonDocument::load) 손으로 고치던 파일을 예전 내용으로 덮지 않는다.
+        keymapDocument.load (keymapFile);
+
         if (result.ok)
         {
-            keymapDocument.load (keymapFile);
-
-            std::vector<std::string> warnings;
-            shownMapping = hvd::resolveMapping (result.spec, *shownKit, warnings);
-
-            for (const auto& warning : warnings)
-                keymapMessages.add (ko ("키 배열: ") + fromUtf8 (warning));
-
-            performer.setMapping (shownMapping);
-            engine.setBeatsPerBar (shownMapping->beatsPerBar);
-
-            // 파일의 템포가 바뀌었을 때만 적용한다. 그래야 탭으로 맞춘 템포가 다시 읽을 때마다 되돌아가지 않는다.
-            if (shownMapping->tempo != loadedTempo)
-            {
-                loadedTempo = shownMapping->tempo;
-                engine.setTempo (loadedTempo);
-            }
-
+            keymapSpec = result.spec;
+            useKeymapSpec (*keymapSpec);
             sessionLog.logKeymap();
         }
         else
         {
             keymapMessages.add (ko ("키 배열을 읽지 못했습니다: ") + result.error);
+
+            // 킷을 다시 읽어 키가 비었으면 마지막으로 읽은 키 배열을 새 킷에 붙인다. 아니면 쓰던 것을 그대로 쓴다.
+            if (shownMapping == nullptr && keymapSpec.has_value())
+                useKeymapSpec (*keymapSpec);
         }
     }
 
@@ -842,6 +858,25 @@ void Session::reloadKeymap()
 
     updateMessages();
     sendChangeMessage();
+}
+
+void Session::useKeymapSpec (const hvd::MappingSpec& spec)
+{
+    std::vector<std::string> warnings;
+    shownMapping = hvd::resolveMapping (spec, *shownKit, warnings);
+
+    for (const auto& warning : warnings)
+        keymapMessages.add (ko ("키 배열: ") + fromUtf8 (warning));
+
+    performer.setMapping (shownMapping);
+    engine.setBeatsPerBar (shownMapping->beatsPerBar);
+
+    // 파일의 템포가 바뀌었을 때만 적용한다. 그래야 탭으로 맞춘 템포가 다시 읽을 때마다 되돌아가지 않는다.
+    if (shownMapping->tempo != loadedTempo)
+    {
+        loadedTempo = shownMapping->tempo;
+        engine.setTempo (loadedTempo);
+    }
 }
 
 //==============================================================================
