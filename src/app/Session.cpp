@@ -80,7 +80,7 @@ Session::Session (const Options& options)
       charts (options.dataRoot, options.chartsFolder),
       loopTrainer (track, charts)
 {
-    startuptrace::mark ("charts");    // 여기까지: 설정과 채보 목록 읽기 (멤버들이 만들어지며)
+    startuptrace::mark ("session");    // 여기까지: 화면 틀과 세션의 멤버 만들기 (설정 읽기, 오디오 장치 관리자, 엔진 등)
 
     for (auto& pad : midiPads)
         pad.store (-1, std::memory_order_relaxed);
@@ -96,10 +96,8 @@ Session::Session (const Options& options)
         startupLogFile = options.startupLogFile;
     }
 
-    kitFolder = getKitsFolder().getChildFile (getSetting ("kit", "default").toString());
-
-    if (! getKitFile().existsAsFile())
-        kitFolder = getKitsFolder().getChildFile ("default");
+    // 켤 때 미리 읽기 시작한 킷(findSavedKitFile)과 같은 규칙으로 정한다.
+    kitFolder = kitFileFor (dataRoot, getSetting ("kit", "default").toString()).getParentDirectory();
 
     keymapFile = options.keymapFile;
 
@@ -459,9 +457,13 @@ juce::File Session::findSavedKitFile (const juce::File& dataRoot)
 {
     juce::var settings;
     juce::JSON::parse (getSettingsFile().loadFileAsString(), settings);
+    return kitFileFor (dataRoot, settings.getProperty ("kit", "default").toString());
+}
 
+juce::File Session::kitFileFor (const juce::File& dataRoot, const juce::String& folderName)
+{
     const auto kits = dataRoot.getChildFile ("kits");
-    const auto saved = kits.getChildFile (settings.getProperty ("kit", "default").toString()).getChildFile ("kit.json");
+    const auto saved = kits.getChildFile (folderName).getChildFile ("kit.json");
     return saved.existsAsFile() ? saved : kits.getChildFile ("default").getChildFile ("kit.json");
 }
 

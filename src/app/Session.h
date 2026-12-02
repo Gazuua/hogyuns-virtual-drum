@@ -118,6 +118,9 @@ public:
     /** 설정에 적힌 킷의 파일 (없으면 기본 킷). 세션을 만들기 전에 킷을 미리 읽기 시작할 때 쓴다. */
     static juce::File findSavedKitFile (const juce::File& dataRoot);
 
+    /** 킷 폴더 이름의 kit.json. 그 킷이 없으면 기본 킷의 것. 켤 때 미리 읽는 킷과 세션이 쓰는 킷이 같은 규칙을 쓴다. */
+    static juce::File kitFileFor (const juce::File& dataRoot, const juce::String& folderName);
+
     /** 패드 설정 하나를 바꾼다. 소리에는 바로 반영되고, 파일에는 saveKit()을 불러야 저장된다.
         field: volume, pan, pitch(반음), reverbSend, startMs, velocityCurve */
     void setPadValue (int pad, const juce::Identifier& field, double value);

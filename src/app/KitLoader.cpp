@@ -6,6 +6,7 @@
 
 #include "Json.h"
 #include "SampleCache.h"
+#include "StartupTrace.h"
 #include "core/Engine.h"
 #include "core/StandardPads.h"
 #include "Text.h"
@@ -52,8 +53,15 @@ std::future<KitLoadResult> takePreloadedKit (const juce::File& kitFile)
 {
     auto& pending = preload();
 
-    if (! pending.result.valid() || pending.file != kitFile)
+    if (! pending.result.valid())
         return {};
+
+    // 미리 읽은 것이 다른 파일이면 버리고 새로 읽는다. 켜는 시간이 늘어나므로 시작 기록에 남긴다.
+    if (pending.file != kitFile)
+    {
+        startuptrace::mark ("preloadMiss");
+        return {};
+    }
 
     return std::move (pending.result);
 }
