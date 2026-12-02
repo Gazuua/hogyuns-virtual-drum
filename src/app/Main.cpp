@@ -2188,7 +2188,8 @@ private:
     }
 
     /** 리듬 게임의 판정 시각. 곡 없는 판을 엔진 시계를 정해 돌린다. 판정 보정을 늦게 두어도 늦은 쪽 판정 구간이
-        줄지 않고, 노트 순서가 섞여 있어도 마지막 노트 뒤에 끝난다. 검사 끝에 부르므로 다른 검사에 닿지 않는다. */
+        줄지 않고, 보정은 오토 모드인지가 아니라 누가 쳤는지로 정하며, 노트 순서가 섞여 있어도 마지막 노트 뒤에 끝난다.
+        검사 끝에 부르므로 다른 검사에 닿지 않는다. */
     void checkGameTiming (SelfTest& test)
     {
         auto& session = headless->getSession();
@@ -2245,6 +2246,17 @@ private:
         test.expect (late.judgement == hvd::Judgement::good && std::abs (late.offsetMs - 130.0f) < 15.0f
                          && runner.getGame().getCount (hvd::Judgement::miss) == 0,
                      "a late hit inside the window is not missed when the offset is set late");
+
+        // 오토 모드를 켠 동안 사람이 친 타격은 보정하고, 끈 뒤에 남은 시범 타격은 보정하지 않는다.
+        runner.setAutoplay (true);
+        const auto human = hit (2.03 + shift, hvd::HitSource::key);
+        runner.setAutoplay (false);
+        const auto demo = hit (3.0, hvd::HitSource::autoplay);
+        test.report << "hits around auto mode: " << juce::String (human.offsetMs, 1) << " ms, " << juce::String (demo.offsetMs, 1) << " ms\n";
+        test.expect (human.judgement == hvd::Judgement::perfect && std::abs (human.offsetMs - 30.0f) < 15.0f,
+                     "a player's hit in auto mode is judged like any other player's hit");
+        test.expect (demo.judgement == hvd::Judgement::perfect && std::abs (demo.offsetMs) < 15.0f,
+                     "a demo hit left after auto mode is judged without the player's offset");
 
         // 마지막 노트는 9초다. 노트 순서가 섞여 있어도 그 전에 끝나지 않는다.
         runner.tickAt (clockAt (6.0));

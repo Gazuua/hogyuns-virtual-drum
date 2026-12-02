@@ -1,5 +1,7 @@
 #include "GameRunner.h"
 
+#include <algorithm>
+
 #include "Text.h"
 #include "core/StandardPads.h"
 
@@ -11,6 +13,7 @@ constexpr double inputDelaySeconds = 0.004;   // 키를 누른 뒤 엔진이 타
 constexpr double tailSeconds = 3.0;           // 마지막 노트 뒤에 더 틀어 두는 시간
 constexpr double fadeSeconds = 1.5;
 constexpr double autoplayLookAhead = 0.3;
+constexpr double autoplayLateAllowance = 0.03;   // 이만큼 지난 시범 노트는 바로 친다 (계속할 때 반주가 소리를 줄이며 지나간 자리)
 constexpr double missGraceSeconds = 0.012;       // 놓침은 이만큼 더 기다려 정한다. 그사이 친 타격이 아직 넘어오지 않았을 수 있다
 
 } // namespace
@@ -201,6 +204,14 @@ void GameRunner::setPaused (bool shouldPause)
         state = State::paused;
         pauseClock = session.getEngine().getClock();
 
+        // 시범 연주가 미리 넘겨 둔 타격(0.3초 앞까지)은 아래에서 지운다. 아직 울리지 않은 노트부터 다시 걸게 되돌린다.
+        if (setup.autoplay)
+        {
+            auto now = songSeconds + latency * setup.speed;    // 반주가 아직 요청을 받지 않았으면 마지막으로 본 위치
+            renderedSecondsAt (pauseClock, now);
+            nextAutoNote = std::min (nextAutoNote, firstNoteFrom (now));
+        }
+
         if (usingTrack)
         {
             session.getTrack().setPlaying (false);
@@ -224,12 +235,6 @@ void GameRunner::setPaused (bool shouldPause)
         }
         else
             pausedSeconds += session.getEngine().secondsAt (session.getEngine().getClock()) - session.getEngine().secondsAt (pauseClock);
-
-        // 멈춘 동안 지나간 시범 노트는 다시 걸지 않는다.
-        const auto& notes = game.getNotes();
-
-        while (nextAutoNote < notes.size() && notes[nextAutoNote].seconds < songSeconds)
-            ++nextAutoNote;
     }
 }
 
@@ -249,11 +254,7 @@ void GameRunner::setAutoplay (bool shouldAutoplay)
         // 지금 위치 다음의 노트부터 대신 친다. 반주가 아직 요청을 받지 않았으면 마지막으로 본 위치에서.
         auto now = songSeconds + latency * setup.speed;
         renderedSecondsAt (session.getEngine().getClock(), now);
-        const auto& notes = game.getNotes();
-        nextAutoNote = 0;
-
-        while (nextAutoNote < notes.size() && notes[nextAutoNote].seconds < now + 0.02)
-            ++nextAutoNote;
+        nextAutoNote = firstNoteFrom (now + 0.02);
     }
 
     // 끌 때는 이미 엔진에 넘겨 둔 타격(0.3초 안쪽)까지만 울리고 멈춘다.
@@ -287,6 +288,14 @@ double GameRunner::humanCompensation() const noexcept
     return (latency + inputDelaySeconds + setup.offsetMs / 1000.0) * setup.speed;
 }
 
+std::size_t GameRunner::firstNoteFrom (double seconds) const noexcept
+{
+    const auto& notes = game.getNotes();
+    const auto found = std::lower_bound (notes.begin(), notes.end(), seconds,
+                                         [] (const hvd::ChartNote& note, double at) { return note.seconds < at; });
+    return static_cast<std::size_t> (found - notes.begin());
+}
+
 void GameRunner::handleHit (const hvd::HitEvent& event)
 {
     if (state != State::playing)
@@ -301,12 +310,12 @@ void GameRunner::handleHit (const hvd::HitEvent& event)
     hvd::RhythmGame::HitResult result;
 
     // 치는 사람은 "들리는" 곡에 맞춰 친다. 들리는 소리는 출력 지연만큼 전에 만든 것이므로 그만큼을 뺀다.
-    // 오토 모드에서는 엔진이 정확한 시각에 치므로 보정하지 않는다.
+    // 시범 연주가 친 것은 엔진이 정확한 시각에 냈으므로 보정하지 않는다 (오토 모드인지가 아니라 누가 쳤는지로 정한다).
     // 반주가 아직 시작·계속을 받지 않았으면 그 전(판을 시작하기 전, 멈춘 동안)의 타격이라 판정하지 않는다.
     if (auto seconds = 0.0; renderedSecondsAt (event.time, seconds))
     {
-        const auto compensation = setup.autoplay ? 0.0 : humanCompensation();
-        result = game.hit (lane, seconds - compensation);
+        const auto byAutoplay = event.origin.source == hvd::HitSource::autoplay;
+        result = game.hit (lane, seconds - (byAutoplay ? 0.0 : humanCompensation()));
     }
 
     Feedback item;
@@ -341,13 +350,14 @@ void GameRunner::pumpAutoplay()
         if (note.lane == hvd::Lane::hihat && (note.flags & hvd::ChartNote::openHat) != 0 && openHatPad >= 0)
             pad = openHatPad;
 
-        if (pad >= 0 && note.seconds >= now)
+        // 조금 지난 노트는 바로 치고, 많이 지난 것(화면이 오래 멈춤)은 건너뛴다.
+        if (pad >= 0 && note.seconds >= now - autoplayLateAllowance * setup.speed)
         {
             hvd::EngineCommand command;
             command.type = hvd::EngineCommand::Type::hitAt;
             command.pad = static_cast<std::uint16_t> (pad);
             command.velocity = juce::jlimit (0.2f, 1.0f, note.velocity);
-            command.time = clock + static_cast<std::uint64_t> (std::llround ((note.seconds - now) / setup.speed * sampleRate));
+            command.time = clock + static_cast<std::uint64_t> (std::llround (std::max (0.0, note.seconds - now) / setup.speed * sampleRate));
             command.origin.source = hvd::HitSource::autoplay;
 
             if (! engine.postFromControl (command))

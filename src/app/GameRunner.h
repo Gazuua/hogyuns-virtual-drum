@@ -98,6 +98,9 @@ private:
     /** 사람이 친 타격의 곡 시각에서 빼는 값: 출력 지연, 입력 지연, 사용자의 판정 보정. */
     double humanCompensation() const noexcept;
 
+    /** seconds 이후의 첫 노트 번호. */
+    std::size_t firstNoteFrom (double seconds) const noexcept;
+
     void releaseTrack();
     void finish();
     void logResult (const char* state);
