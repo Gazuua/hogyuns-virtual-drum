@@ -70,6 +70,10 @@ private:
     /** 패턴 칸에 적은 것을 그 칸을 채운 줄에 넣는다 (바뀌었을 때만). */
     void commitSteps();
 
+    /** 반복·버즈 롤의 간격과 패턴의 박 나눔을 콤보에 보인다. 목록에 없는 값은 그 값을 항목으로 넣어 보인다. */
+    void showRate (const juce::var& binding, bool buzz);
+    void showDivision (double division);
+
     int currentBindingIndex() const;
     juce::String padName (const juce::String& padId) const;
 

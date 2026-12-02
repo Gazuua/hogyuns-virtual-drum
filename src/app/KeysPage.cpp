@@ -46,6 +46,12 @@ constexpr Choice rates[] = {
 
 constexpr int divisions[] = { 2, 3, 4, 6, 8 };
 
+// 목록에 없는 값(파일에 손으로 적은 값)을 그대로 보이려고 잠깐 넣는 항목의 번호. 고르면 아무것도 바꾸지 않는다.
+constexpr int writtenValueId = 100;
+
+// 버즈 롤에 간격을 적지 않았을 때 코어가 쓰는 간격 (Mapping.cpp buildStroke)
+constexpr double defaultBuzzIntervalMs = 85.0;
+
 template <std::size_t N>
 void fillChoices (juce::ComboBox& combo, const Choice (&choices)[N])
 {
@@ -53,6 +59,7 @@ void fillChoices (juce::ComboBox& combo, const Choice (&choices)[N])
         combo.addItem (ko (choices[i].label), static_cast<int> (i) + 1);
 }
 
+/** 목록에서 value의 자리. 없으면 -1 (첫 항목으로 잘못 보이지 않게). */
 template <std::size_t N>
 int indexOfChoice (const Choice (&choices)[N], const juce::String& value)
 {
@@ -60,7 +67,7 @@ int indexOfChoice (const Choice (&choices)[N], const juce::String& value)
         if (value == choices[i].value)
             return static_cast<int> (i);
 
-    return 0;
+    return -1;
 }
 
 /** 키 하나로 패드 하나를 세기 1로 치는 새 줄. */
@@ -148,10 +155,6 @@ KeysPage::KeysPage (Session& sessionToUse)
     // 편집 항목들
     fillChoices (actionCombo, actions);
     fillChoices (strokeCombo, strokes);
-    fillChoices (rateCombo, rates);
-
-    for (const auto division : divisions)
-        divisionCombo.addItem (juce::String (division), division);
 
     ui::setupCombo (*this, actionCombo, [this] { if (! updating) actionChanged(); });
     ui::setupCombo (*this, strokeCombo, [this] { if (! updating) strokeChanged(); });
@@ -175,7 +178,7 @@ KeysPage::KeysPage (Session& sessionToUse)
 
     ui::setupCombo (*this, rateCombo, [this]
     {
-        if (const auto index = currentBindingIndex(); ! updating && index >= 0)
+        if (const auto index = currentBindingIndex(); ! updating && index >= 0 && rateCombo.getSelectedId() != writtenValueId)
         {
             auto& keymap = session.getKeymapDocument();
             keymap.setBindingProperty (index, "rate", rates[juce::jmax (0, rateCombo.getSelectedItemIndex())].value);
@@ -186,7 +189,7 @@ KeysPage::KeysPage (Session& sessionToUse)
 
     ui::setupCombo (*this, divisionCombo, [this]
     {
-        if (const auto index = currentBindingIndex(); ! updating && index >= 0)
+        if (const auto index = currentBindingIndex(); ! updating && index >= 0 && divisionCombo.getSelectedId() != writtenValueId)
         {
             session.getKeymapDocument().setBindingProperty (index, "division", divisionCombo.getSelectedId());
             commit();
@@ -761,15 +764,25 @@ void KeysPage::showBinding()
 
             if (stroke == "repeat")
             {
-                const auto rate = binding["rate"].toString();
-                rateCombo.setSelectedItemIndex (indexOfChoice (rates, rate.isEmpty() ? juce::String ("1/16") : rate), juce::dontSendNotification);
+                showRate (binding, false);
                 accentSlider.setValue (juce::jmax (0.0, json::numberOr (binding["accentEvery"], 0.0)), juce::dontSendNotification);
                 softSlider.setValue (json::numberOr (binding["softVelocity"], 0.8), juce::dontSendNotification);
                 row (RowId::rate).shown = row (RowId::accent).shown = row (RowId::soft).shown = true;
             }
+            else if (stroke == "buzz")
+            {
+                showRate (binding, true);    // 버즈 롤도 같은 간격 항목을 쓴다
+                row (RowId::rate).shown = true;
+            }
             else if (stroke == "double" || stroke == "flam" || stroke == "drag")
             {
                 gapSlider.setValue (json::numberOr (binding["gapMs"], hvd::defaultGapMs (stroke.toStdString())), juce::dontSendNotification);
+
+                // 더블과 플램은 박으로 적은 간격("gap")이 있으면 그것을 쓴다 (드래그는 밀리초만). 그때 슬라이더는 소리를 바꾸지 못한다.
+                const auto beats = stroke != "drag" ? binding["gap"].toString() : juce::String();
+                gapSlider.setEnabled (beats.isEmpty());
+                gapSlider.setTooltip (beats.isEmpty() ? juce::String() : ko ("파일에 적힌 박 간격 ") + beats + ko ("을 씁니다"));
+                row (RowId::gap).caption.setTooltip (gapSlider.getTooltip());
                 row (RowId::gap).shown = true;
             }
             else if (stroke == "pattern")
@@ -780,7 +793,7 @@ void KeysPage::showBinding()
 
                 stepsLine = line;
                 stepsKeyName = binding["key"].toString();
-                divisionCombo.setSelectedId (juce::roundToInt (json::numberOr (binding["division"], 4.0)), juce::dontSendNotification);
+                showDivision (json::numberOr (binding["division"], 4.0));
                 row (RowId::steps).shown = row (RowId::division).shown = true;
             }
         }
@@ -830,6 +843,59 @@ void KeysPage::showBinding()
 
     layoutEditor();
     repaint();
+}
+
+void KeysPage::showRate (const juce::var& binding, bool buzz)
+{
+    // 코어(Mapping.cpp repeatInterval)와 같은 순서로 읽는다: 박 표기, 밀리초, 기본값.
+    // 목록에 없는 박과 밀리초 간격은 그 값을 항목으로 잠깐 넣어 보인다. 목록에서 고르면 박 표기로 바뀐다.
+    rateCombo.clear (juce::dontSendNotification);
+    fillChoices (rateCombo, rates);
+
+    const auto rate = binding["rate"].toString();
+    const auto intervalMs = json::numberOr (binding["intervalMs"], 0.0);
+    juce::String written;
+
+    if (rate.isNotEmpty())
+    {
+        if (const auto index = indexOfChoice (rates, rate); index >= 0)
+        {
+            rateCombo.setSelectedItemIndex (index, juce::dontSendNotification);
+            return;
+        }
+
+        written = rate;
+    }
+    else if (intervalMs > 0.0 || buzz)
+    {
+        written = ui::formatMs (static_cast<float> (intervalMs > 0.0 ? intervalMs : defaultBuzzIntervalMs));
+    }
+    else
+    {
+        rateCombo.setSelectedItemIndex (indexOfChoice (rates, "1/16"), juce::dontSendNotification);
+        return;
+    }
+
+    rateCombo.addItem (written, writtenValueId);
+    rateCombo.setSelectedId (writtenValueId, juce::dontSendNotification);
+}
+
+void KeysPage::showDivision (double division)
+{
+    divisionCombo.clear (juce::dontSendNotification);
+
+    for (const auto value : divisions)
+        divisionCombo.addItem (juce::String (value), value);
+
+    if (const auto rounded = juce::roundToInt (division);
+        juce::approximatelyEqual (division, static_cast<double> (rounded)) && std::find (std::begin (divisions), std::end (divisions), rounded) != std::end (divisions))
+    {
+        divisionCombo.setSelectedId (rounded, juce::dontSendNotification);
+        return;
+    }
+
+    divisionCombo.addItem (juce::String (division), writtenValueId);
+    divisionCombo.setSelectedId (writtenValueId, juce::dontSendNotification);
 }
 
 void KeysPage::commitSteps()

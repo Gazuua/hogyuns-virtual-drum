@@ -209,6 +209,16 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
         expect (stepsOf ("F11") == "XxXx", "a pattern typed without Enter is kept when another key is picked");
         expect (stepsOf ("F12") == "X...", "and it is not written to the newly picked key");
 
+        // 박이 아니라 밀리초로 적힌 반복 간격은 그 값대로 보인다.
+        keyboard->onKeyClicked (key ("KeyE"));
+        auto shownMs = false;
+
+        for (auto* child : keysPage.getChildren())
+            if (auto* combo = dynamic_cast<juce::ComboBox*> (child); combo != nullptr && combo->isVisible() && combo->getText() == "60ms")
+                shownMs = true;
+
+        expect (shownMs, "a repeat of 60ms shows as 60ms, not as a note value");
+
     }
 
     return ok;
