@@ -422,6 +422,7 @@ void Engine::handle (const EngineCommand& command) noexcept
             slot->params = command.runner;
             slot->nextTime = static_cast<double> (clock);
             slot->startTime = slot->nextTime;
+            slot->gridTime = slot->nextTime;
             slot->count = 0;
             break;
         }
@@ -460,13 +461,29 @@ void Engine::runRunners (int numFrames) noexcept
             const auto offset = std::max (0, static_cast<int> (runner.nextTime - blockStart));
             emitRunnerHit (runner, offset);
 
-            auto interval = runner.params.tempoSynced ? static_cast<double> (runner.params.intervalBeats) * samplesPerBeat()
-                                                      : runner.params.intervalSamples;
+            if (runner.params.tempoSynced)
+            {
+                // 템포에 맞춘 것은 흔들지 않은 격자를 따라가고, 타격만 그 둘레에서 흔든다.
+                // 흔든 간격을 이어 더하면 오차가 쌓여 길게 누를수록 박에서 멀어진다.
+                const auto interval = std::max (static_cast<double> (runner.params.intervalBeats) * samplesPerBeat(), 32.0);
+                runner.gridTime += interval;
+                auto next = runner.gridTime;
 
-            if (runner.params.timingJitter > 0.0f)
-                interval *= 1.0 + static_cast<double> (runner.params.timingJitter * nextRandom());
+                if (runner.params.timingJitter > 0.0f)
+                    next += interval * static_cast<double> (runner.params.timingJitter * nextRandom());
 
-            runner.nextTime += std::max (interval, 32.0);
+                runner.nextTime = std::max (next, runner.nextTime + 32.0);
+            }
+            else
+            {
+                auto interval = runner.params.intervalSamples;
+
+                if (runner.params.timingJitter > 0.0f)
+                    interval *= 1.0 + static_cast<double> (runner.params.timingJitter * nextRandom());
+
+                runner.nextTime += std::max (interval, 32.0);
+            }
+
             ++runner.count;
         }
 

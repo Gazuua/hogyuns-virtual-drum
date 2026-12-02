@@ -1270,6 +1270,30 @@ void testRepeatFollowsTempo()
     CHECK (onsets.size() == 3 && onsets[0].frame == 5000 && onsets[1].frame == 8000 && onsets[2].frame == 11000);
 }
 
+/** 템포에 맞춘 반복은 타격마다 흔들어도 누른 때의 박 격자에서 멀어지지 않는다 (흔들림이 쌓이지 않는다). */
+void testRepeatStaysOnGrid()
+{
+    hvd::MappingSpec spec;
+    spec.bindings.push_back (bind ("KeyA", "a", 1.0f, "repeat"));
+    spec.bindings.back().rate = "1/16";
+    spec.bindings.back().softVelocity = 1.0f;
+    spec.bindings.back().jitter = 0.05f;    // 한 타에 ±300프레임
+
+    Rig rig (spec);
+    rig.engine.setTempo (120.0f);    // 16분음표 = 6000프레임
+
+    rig.performer.keyDown (keyA, 1000 * msNs);
+    const auto onsets = rig.play (64 * 6000);
+
+    auto worst = 0;
+
+    for (std::size_t i = 0; i < onsets.size(); ++i)
+        worst = std::max (worst, std::abs (onsets[i].frame - static_cast<int> (i) * 6000));
+
+    CHECK (onsets.size() >= 62 && onsets.size() <= 65);
+    CHECK (worst <= 301);
+}
+
 void testRepeatFollow()
 {
     hvd::MappingSpec spec;
@@ -4351,6 +4375,7 @@ int hvd::runCoreTests (std::string& log)
         testRepeat,
         testRepeatSwell,
         testRepeatFollowsTempo,
+        testRepeatStaysOnGrid,
         testRepeatFollow,
         testBuzz,
         testPattern,

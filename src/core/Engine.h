@@ -213,6 +213,7 @@ private:
         RunnerParams params;
         double nextTime = 0.0;             // 다음 타격의 시각 (샘플 단위, 소수 가능)
         double startTime = 0.0;
+        double gridTime = 0.0;             // 템포에 맞춘 것: 흔들지 않은 지금 타격의 시각. 다음 격자는 여기에 간격을 더한다
         std::uint32_t count = 0;           // 지금까지 낸 타격(또는 스텝) 수
     };
 
