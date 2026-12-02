@@ -30,8 +30,8 @@ public:
     GameRunner& getRunner() noexcept    { return runner; }
     GameHighway& getHighway() noexcept  { return highway; }
 
-    /** 곡 없이 연습 패턴으로 한 판을 시작한다 (화면 캡처와 자체 검사용). */
-    void startDemo (bool autoplay);
+    /** 곡 없이 연습 패턴으로 한 판을 시작한다 (화면 캡처와 자체 검사용). 실패하면 이유를 돌려준다. */
+    juce::String startDemo (bool autoplay);
 
     /** 목록의 곡으로 한 판을 시작한다. 실패하면 이유를 돌려준다. */
     juce::String startSong (int songIndex, bool autoplay);

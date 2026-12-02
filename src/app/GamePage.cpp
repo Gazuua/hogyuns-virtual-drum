@@ -222,10 +222,15 @@ GamePage::GamePage (Session& sessionToUse)
 
     ui::setupButton (*this, retryButton, ko ("다시 하기"), [this]
     {
-        if (playingFile != juce::File())
-            startSong (songIndexOf (playingFile), runner.getSetup().autoplay);
-        else
-            startDemo (runner.getSetup().autoplay);
+        const auto autoplay = runner.getSetup().autoplay;
+        const auto error = playingFile != juce::File() ? startSong (songIndexOf (playingFile), autoplay) : startDemo (autoplay);
+
+        // 채보나 반주 파일이 없어졌으면 곡 고르기로 돌아가 이유를 알린다.
+        if (error.isNotEmpty())
+        {
+            endPlay();
+            ui::showMessage (ko ("시작하지 못했습니다"), error);
+        }
     });
 
     ui::setupButton (*this, backButton, ko ("곡 고르기"), [this] { endPlay(); });
@@ -313,7 +318,8 @@ void GamePage::changeListenerCallback (juce::ChangeBroadcaster* source)
                 pendingStartFile = juce::File();
 
                 if (isShowing() && ! playView)
-                    startSong (songIndex, autoplayToggle.getToggleState());
+                    if (const auto error = startSong (songIndex, autoplayToggle.getToggleState()); error.isNotEmpty())
+                        ui::showMessage (ko ("시작하지 못했습니다"), error);
             }
             else if (song.error.isNotEmpty())
             {
@@ -908,7 +914,7 @@ juce::String GamePage::startSong (int songIndex, bool autoplay)
     return {};
 }
 
-void GamePage::startDemo (bool autoplay)
+juce::String GamePage::startDemo (bool autoplay)
 {
     // 템포 110, 여덟 마디 8비트 록 (곡 없이 메트로놈처럼 진행)
     constexpr double tempo = 110.0;
@@ -922,13 +928,14 @@ void GamePage::startDemo (bool autoplay)
     playingFile = juce::File();
     playingLevel = 1;
 
-    if (runner.start (juce::File(), std::move (setup)).isNotEmpty())
-        return;
+    if (const auto error = runner.start (juce::File(), std::move (setup)); error.isNotEmpty())
+        return error;
 
     highway.setInfo (ko ("연습 패턴"), ko ("8비트 록, 템포 110\n곡 없이 메트로놈처럼 진행"));
     highway.reset();
     resultRecorded = false;
     setPlayView (true);
+    return {};
 }
 
 void GamePage::endPlay()
