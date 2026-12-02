@@ -252,6 +252,7 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
 
     const auto& setup = runner->getSetup();
     const auto& game = runner->getGame();
+    const auto finished = runner->getState() == GameRunner::State::finished;
     const auto now = runner->getSongSeconds();
     const auto speed = setup.speed;
     const auto yOf = [hitY, now, speed, this] (double seconds) { return hitY - static_cast<float> ((seconds - now) / speed) * scrollSpeed; };
@@ -410,57 +411,9 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
         g.drawFittedText (text, box.toNearestInt(), juce::Justification::centred, 1, 0.7f);
     }
 
-    // 레인마다 방금 받은 판정
-    for (int column = 0; column < numColumns; ++column)
-    {
-        const auto& popup = popups[static_cast<std::size_t> (lanes[static_cast<std::size_t> (column)].lane)];
-
-        if (popup.age >= 1.0f || popup.judgement == hvd::Judgement::pending)
-            continue;
-
-        const auto x = lanesArea.getX() + layout.laneWidth * static_cast<float> (column);
-        const auto box = juce::Rectangle<float> (x - 10.0f, hitY - 46.0f - 18.0f * popup.age, layout.laneWidth + 20.0f, 20.0f);
-
-        g.setColour (judgementColour (popup.judgement).withAlpha (1.0f - popup.age * popup.age));
-        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
-        g.drawText (judgementName (popup.judgement), box.toNearestInt(), juce::Justification::centred);
-
-        if (popup.judgement != hvd::Judgement::perfect)
-        {
-            g.setFont (juce::FontOptions (ui::type::caption));
-            g.drawText (popup.offsetMs < 0.0f ? ko ("빠름") : ko ("늦음"), box.translated (0.0f, 16.0f).toNearestInt(), juce::Justification::centred);
-        }
-    }
-
-    // 킥의 판정과 놓친 표시는 가운데에
-    const auto centre = juce::Rectangle<float> (lanesArea.getX(), hitY - 96.0f, lanesArea.getWidth(), 22.0f);
-
-    if (const auto& popup = popups[static_cast<std::size_t> (hvd::Lane::kick)]; popup.age < 1.0f && popup.judgement != hvd::Judgement::pending)
-    {
-        g.setColour (judgementColour (popup.judgement).withAlpha (0.9f * (1.0f - popup.age * popup.age)));
-        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
-        g.drawText (ko ("킥 ") + judgementName (popup.judgement), centre.translated (0.0f, -12.0f * popup.age).toNearestInt(), juce::Justification::centred);
-    }
-
-    if (missPopup.age < 1.0f)
-    {
-        g.setColour (judgementColour (hvd::Judgement::miss).withAlpha (1.0f - missPopup.age));
-        g.setFont (juce::FontOptions (ui::type::title, juce::Font::bold));
-        g.drawText (judgementName (hvd::Judgement::miss), centre.translated (0.0f, -26.0f).toNearestInt(), juce::Justification::centred);
-    }
-
-    // 콤보
-    if (const auto combo = game.getCombo(); combo >= 5)
-    {
-        const auto size = bigType::combo + 10.0f * comboPulse;
-        const auto box = juce::Rectangle<float> (lanesArea.getX(), layout.top + 70.0f, lanesArea.getWidth(), 70.0f);
-
-        g.setColour (fieldText.withAlpha (0.20f + 0.25f * comboPulse));
-        g.setFont (juce::FontOptions (size, juce::Font::bold));
-        g.drawText (juce::String (combo), box.toNearestInt(), juce::Justification::centred);
-        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
-        g.drawText (ko ("콤보"), box.translated (0.0f, 52.0f).withHeight (20.0f).toNearestInt(), juce::Justification::centred);
-    }
+    // 판정 글과 콤보는 결과 카드 둘레로 비치지 않게 끝난 뒤에는 그리지 않는다.
+    if (! finished)
+        paintCallouts (g, layout);
 
     // 준비 시간에는 남은 시간을 세고, 그동안에만 치는 법을 알린다.
     if (now < 0.0 && runner->getState() == GameRunner::State::playing)
@@ -497,6 +450,65 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
         g.fillRoundedRectangle (bar, 1.5f);
         g.setColour (t.dark ? t.accent : t.accent.brighter (0.6f));
         g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * static_cast<float> (juce::jlimit (0.0, 1.0, now / setup.duration))), 1.5f);
+    }
+}
+
+void GameHighway::paintCallouts (juce::Graphics& g, const Layout& layout)
+{
+    const auto fieldText = ui::theme().fieldText;
+    const auto lanesArea = layout.lanes;
+    const auto hitY = layout.hitY;
+
+    // 레인마다 방금 받은 판정
+    for (std::size_t column = 0; column < lanes.size(); ++column)
+    {
+        const auto& popup = popups[static_cast<std::size_t> (lanes[column].lane)];
+
+        if (popup.age >= 1.0f || popup.judgement == hvd::Judgement::pending)
+            continue;
+
+        const auto x = lanesArea.getX() + layout.laneWidth * static_cast<float> (column);
+        const auto box = juce::Rectangle<float> (x - 10.0f, hitY - 46.0f - 18.0f * popup.age, layout.laneWidth + 20.0f, 20.0f);
+
+        g.setColour (judgementColour (popup.judgement).withAlpha (1.0f - popup.age * popup.age));
+        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
+        g.drawText (judgementName (popup.judgement), box.toNearestInt(), juce::Justification::centred);
+
+        if (popup.judgement != hvd::Judgement::perfect)
+        {
+            g.setFont (juce::FontOptions (ui::type::caption));
+            g.drawText (popup.offsetMs < 0.0f ? ko ("빠름") : ko ("늦음"), box.translated (0.0f, 16.0f).toNearestInt(), juce::Justification::centred);
+        }
+    }
+
+    // 킥의 판정과 놓친 표시는 가운데에
+    const auto centre = juce::Rectangle<float> (lanesArea.getX(), hitY - 96.0f, lanesArea.getWidth(), 22.0f);
+
+    if (const auto& popup = popups[static_cast<std::size_t> (hvd::Lane::kick)]; popup.age < 1.0f && popup.judgement != hvd::Judgement::pending)
+    {
+        g.setColour (judgementColour (popup.judgement).withAlpha (0.9f * (1.0f - popup.age * popup.age)));
+        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
+        g.drawText (ko ("킥 ") + judgementName (popup.judgement), centre.translated (0.0f, -12.0f * popup.age).toNearestInt(), juce::Justification::centred);
+    }
+
+    if (missPopup.age < 1.0f)
+    {
+        g.setColour (judgementColour (hvd::Judgement::miss).withAlpha (1.0f - missPopup.age));
+        g.setFont (juce::FontOptions (ui::type::title, juce::Font::bold));
+        g.drawText (judgementName (hvd::Judgement::miss), centre.translated (0.0f, -26.0f).toNearestInt(), juce::Justification::centred);
+    }
+
+    // 콤보
+    if (const auto combo = runner->getGame().getCombo(); combo >= 5)
+    {
+        const auto size = bigType::combo + 10.0f * comboPulse;
+        const auto box = juce::Rectangle<float> (lanesArea.getX(), layout.top + 70.0f, lanesArea.getWidth(), 70.0f);
+
+        g.setColour (fieldText.withAlpha (0.20f + 0.25f * comboPulse));
+        g.setFont (juce::FontOptions (size, juce::Font::bold));
+        g.drawText (juce::String (combo), box.toNearestInt(), juce::Justification::centred);
+        g.setFont (juce::FontOptions (ui::type::heading, juce::Font::bold));
+        g.drawText (ko ("콤보"), box.translated (0.0f, 52.0f).withHeight (20.0f).toNearestInt(), juce::Justification::centred);
     }
 }
 

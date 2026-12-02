@@ -79,6 +79,7 @@ private:
     Layout getLayout() const;
     int columnOf (hvd::Lane lane) const noexcept;
     void paintField (juce::Graphics&, const Layout&);
+    void paintCallouts (juce::Graphics&, const Layout&);    // 판정 글과 콤보
     void paintHud (juce::Graphics&, const Layout&);
     void paintResult (juce::Graphics&, const Layout&);
 
