@@ -2784,6 +2784,305 @@ void testTrackRequests()
     player.detachTrack();
 }
 
+/** 잰 값을 보고서에 남긴다. */
+void measure (const std::string& text)
+{
+    if (testLog != nullptr)
+        *testLog += "  " + text + "\n";
+}
+
+std::string formatMs (double seconds)
+{
+    char text[32];
+    std::snprintf (text, sizeof (text), "%.3f ms", seconds * 1000.0);
+    return text;
+}
+
+/** interval마다 딸깍이 나는 곡(0초부터). 딸깍은 32프레임이고 첫 샘플이 꼭대기(0.6)다. */
+hvd::TrackData makeClickTrack (double interval, double seconds, double sampleRate)
+{
+    hvd::TrackData track;
+    track.sampleRate = sampleRate;
+
+    const auto frames = static_cast<std::size_t> (seconds * sampleRate);
+    track.samples.assign (frames * 2, 0);
+
+    for (auto k = 0; k * interval < seconds; ++k)
+    {
+        const auto at = static_cast<std::size_t> (std::llround (k * interval * sampleRate));
+
+        for (std::size_t i = 0; i < 32 && at + i < frames; ++i)
+        {
+            const auto value = 0.6 * 32767.0 * (1.0 - static_cast<double> (i) / 32.0) * (i % 2 == 0 ? 1.0 : -1.0);
+            track.samples[(at + i) * 2] = track.samples[(at + i) * 2 + 1] = static_cast<std::int16_t> (std::lround (value));
+        }
+    }
+
+    return track;
+}
+
+/** threshold를 넘는 자리. 하나를 찾으면 gap 프레임 동안은 더 찾지 않는다 (속도를 바꾸면 딸깍이 몇 번 겹쳐 난다). */
+std::vector<std::size_t> findClicks (const std::vector<float>& signal, float threshold, std::size_t gap)
+{
+    std::vector<std::size_t> found;
+
+    for (std::size_t i = 0; i < signal.size(); ++i)
+    {
+        if (std::fabs (signal[i]) > threshold && (found.empty() || i - found.back() >= gap))
+            found.push_back (i);
+    }
+
+    return found;
+}
+
+void testTrackSpeedPosition()
+{
+    // 속도를 바꿔도 조각마다 적는 곡 위치가 톱니처럼 되돌아가지 않고 속도대로 곧게 간다. 리듬 게임과
+    // 속도 올리기가 타격의 곡 위치를 이 값에서 늘여 잡는다. 옮긴 자리에서 시작해 그 속도로 간다.
+    const auto track = makeSineTrack (440.0, 8.0, 44100.0);
+
+    for (const auto speed : { 0.5f, 0.7f, 1.0f, 1.3f, 1.5f })
+    {
+        hvd::TrackPlayer player;
+        player.prepare (48000.0);
+        player.setGain (1.0f);
+        player.setTrack (&track);
+        player.setSpeed (speed);
+        player.seekWithLeadIn (1.0);
+        player.setPlaying (true);
+
+        auto worst = 0.0;
+
+        for (int block = 0; block < 400; ++block)
+        {
+            renderTrack (player, 144, 144);
+            const auto expected = 1.0 + static_cast<double> (speed) * block * 144.0 / 48000.0;
+            worst = std::max (worst, std::abs (player.getRenderStartPosition() - expected));
+        }
+
+        measure ("track position at speed " + std::to_string (speed).substr (0, 4) + ": off the line by " + formatMs (worst));
+        CHECK (worst < 1.0e-6);
+    }
+
+    // 들리는 소리도 그 위치에 있다: 0.25초마다 딸깍이 있는 곡을 0.7배로 틀어, 가장 크게 들린 자리를 위치로 바꿔 본다.
+    // 속도를 바꾸는 창(약 46ms) 때문에 딸깍이 몇 번 겹쳐 나고, 맞춤 탐색 때문에 창 절반(약 11ms)까지 흔들린다.
+    const auto clicks = makeClickTrack (0.25, 6.0, 48000.0);
+
+    hvd::TrackPlayer player;
+    player.prepare (48000.0);
+    player.setGain (1.0f);
+    player.setTrack (&clicks);
+    player.setSpeed (0.7f);
+    player.seekWithLeadIn (0.1);
+    player.setPlaying (true);
+
+    const auto out = renderTrack (player, 336000, 144);
+    auto sum = 0.0, worst = 0.0;
+    auto count = 0;
+
+    for (auto k = 2; k * 0.25 < 4.5; ++k)
+    {
+        const auto predicted = static_cast<std::int64_t> (std::llround ((k * 0.25 - 0.1) / 0.7 * 48000.0));
+        auto loudest = predicted;
+        auto peak = 0.0f;
+
+        for (auto i = predicted - 2400; i < predicted + 2400; ++i)
+        {
+            if (const auto value = std::fabs (out.left[static_cast<std::size_t> (i)]); value > peak)
+            {
+                peak = value;
+                loudest = i;
+            }
+        }
+
+        const auto error = static_cast<double> (loudest - predicted) / 48000.0;
+        sum += error;
+        worst = std::max (worst, std::abs (error));
+        ++count;
+    }
+
+    measure ("clicks heard at 0.7x: mean " + formatMs (sum / count) + ", worst " + formatMs (worst) + " from the position");
+    CHECK (std::abs (sum / count) < 0.002);
+    CHECK (worst < 0.013);
+}
+
+void testTrackLoopSeam()
+{
+    // 구간 반복의 이음매: 한 바퀴가 구간 길이와 꼭 같고, 다시 시작하는 첫 박이 제 시각에 제 크기로 난다.
+    const auto clicks = makeClickTrack (0.5, 4.0, 48000.0);
+
+    {
+        hvd::TrackPlayer player;
+        player.prepare (48000.0);
+        player.setGain (1.0f);
+        player.setTrack (&clicks);
+        player.setLoop (1.0, 2.0, true);
+        player.seek (1.25);
+        player.setPlaying (true);
+
+        // 3.6초 동안: 1.5초의 딸깍(0.25초 뒤), 이음매 뒤 1.0초, 1.5초 ... 0.5초마다 일곱 번
+        const auto out = renderTrack (player, 172800, 144);
+        const auto found = findClicks (out.left, 0.3f, 4800);
+        auto steady = found.size() == 7;
+        auto loud = steady;
+
+        for (std::size_t i = 0; i < found.size(); ++i)
+        {
+            const auto expected = 12000 + 24000 * static_cast<std::int64_t> (i);
+            steady = steady && std::abs (static_cast<std::int64_t> (found[i]) - expected) <= 1;
+
+            const auto peak = peakBetween (out.left, found[i], found[i] + 64);
+            loud = loud && peak > 0.59f && peak < 0.61f;
+        }
+
+        std::string where;
+
+        for (const auto at : found)
+            where += std::to_string (at) + " ";
+
+        measure ("loop clicks at 1x (frames): " + where);
+        CHECK (steady);
+        CHECK (loud);
+        CHECK (player.getLapCount() == 3u);
+    }
+
+    {
+        // 바퀴는 위치가 되돌아가는 바로 그 프레임에서 센다 (속도 올리기가 그 앞뒤의 타격을 바퀴에 나눈다).
+        hvd::TrackPlayer player;
+        player.prepare (48000.0);
+        player.setGain (1.0f);
+        player.setTrack (&clicks);
+        player.setLoop (1.0, 2.0, true);
+        player.seek (1.25);
+        player.setPlaying (true);
+        renderTrack (player, 33120, 144);
+        CHECK (player.getLapCount() == 0u);
+
+        auto before = player.getRenderStartPosition() + 143.0 / 48000.0;    // 마지막 조각의 마지막 프레임
+        auto seamFound = false;
+
+        for (int i = 0; i < 4800 && ! seamFound; ++i)
+        {
+            renderTrack (player, 1, 1);
+            const auto now = player.getRenderStartPosition();
+
+            if (player.getLastLapFrame() == 0)
+            {
+                seamFound = true;
+                CHECK (std::abs (now - (before + 1.0 / 48000.0 - 1.0)) < 1.0e-9);
+                CHECK (now < 1.0 && now > 0.95);    // 이음매는 시작 지점 조금 앞(예비 구간)에 있다
+            }
+            else
+            {
+                CHECK (std::abs (now - (before + 1.0 / 48000.0)) < 1.0e-9);
+            }
+
+            before = now;
+        }
+
+        CHECK (seamFound && player.getLapCount() == 1u);
+        renderTrack (player, 144, 144);
+        CHECK (player.getLastLapFrame() == -1);
+    }
+
+    {
+        // 0.7배: 위치가 이음매에서 구간 길이만큼만 되돌아가고(한 바퀴 = 구간 길이 / 속도), 바퀴의 첫 딸깍도 들린다.
+        hvd::TrackPlayer player;
+        player.prepare (48000.0);
+        player.setGain (1.0f);
+        player.setTrack (&clicks);
+        player.setSpeed (0.7f);
+        player.setLoop (1.0, 2.0, true);
+        player.seek (1.25);
+        player.setPlaying (true);
+
+        Block out;
+        auto previous = 0.0;
+        auto wraps = 0;
+        auto straight = true;
+        const auto step = 0.7 * 144.0 / 48000.0;
+
+        for (int block = 0; block < 2000; ++block)
+        {
+            const auto part = renderTrack (player, 144, 144);
+            out.left.insert (out.left.end(), part.left.begin(), part.left.end());
+            const auto position = player.getRenderStartPosition();
+
+            if (block > 0)
+            {
+                const auto moved = position - previous;
+
+                if (std::abs (moved + 1.0 - step) < 1.0e-6)
+                    ++wraps;
+                else
+                    straight = straight && std::abs (moved - step) < 1.0e-6;
+            }
+
+            previous = position;
+        }
+
+        const auto found = findClicks (out.left, 0.3f, 9600);
+        measure ("loop at 0.7x: " + std::to_string (wraps) + " seams, " + std::to_string (found.size()) + " clicks heard");
+        CHECK (straight && wraps == 4 && player.getLapCount() == 4u);
+        CHECK (found.size() == 8);    // 1.5초, 그 뒤 세 바퀴의 1.0초와 1.5초, 마지막 바퀴의 1.0초
+    }
+}
+
+void testTrackSeekWhilePaused()
+{
+    // 멈춘 채 옮기고 틀면 옛 자리의 소리가 새지 않고, 멈춘 동안 알리는 위치도 새 자리다.
+    auto track = makeSineTrack (440.0, 4.0, 48000.0);
+    std::fill (track.samples.begin() + 2 * 96000, track.samples.end(), std::int16_t {});    // 2초부터는 조용하다
+
+    hvd::TrackPlayer player;
+    player.prepare (48000.0);
+    player.setGain (1.0f);
+    player.setTrack (&track);
+    player.seek (1.0);
+    player.setPlaying (true);
+    renderTrack (player, 9600, 144);
+
+    player.setPlaying (false);
+    renderTrack (player, 4800, 144);
+    CHECK (! player.wasRenderActive());
+
+    player.seek (3.0);
+    renderTrack (player, 144, 144);
+    CHECK (std::abs (player.getRenderStartPosition() - 3.0) < 1.0e-9);
+    CHECK (std::abs (player.getPosition() - 3.0) < 1.0e-9);
+
+    player.setPlaying (true);
+    const auto block = renderTrack (player, 9600, 144);
+    CHECK (peakBetween (block.left, 0, 9600) == 0.0f);
+    CHECK (std::abs (player.getRenderStartPosition() - (3.0 + 9504.0 / 48000.0)) < 1.0e-9);
+}
+
+void testTrackPrepareAgain()
+{
+    // 장치를 다시 열어도(같은 샘플레이트) 위치가 튀지 않고 들리던 자리에서 이어 간다.
+    const auto track = makeSineTrack (440.0, 3.0, 48000.0);
+
+    hvd::TrackPlayer player;
+    player.prepare (48000.0);
+    player.setGain (1.0f);
+    player.setTrack (&track);
+    player.seek (1.0);
+    player.setPlaying (true);
+    renderTrack (player, 14336);
+
+    const auto next = player.getRenderStartPosition() + 256.0 / 48000.0;
+    player.prepare (48000.0);
+    renderTrack (player, 256);
+    measure ("track after the device reopened: off by " + formatMs (player.getRenderStartPosition() - next));
+    CHECK (std::abs (player.getRenderStartPosition() - next) < 1.0e-9);
+
+    const auto block = renderTrack (player, 4800);
+    CHECK (peakBetween (block.left, 2400, 4800) > 0.4f);
+
+    renderTrack (player, 256);
+    CHECK (std::abs (player.getRenderStartPosition() - (next + 5056.0 / 48000.0)) < 1.0e-9);
+}
+
 //==============================================================================
 // 리듬 게임: 레인, 채보, 판정, 드럼 받아 적기
 
@@ -3865,6 +4164,10 @@ int hvd::runCoreTests (std::string& log)
         testReplay,
         testTrackLeadIn,
         testTrackRequests,
+        testTrackSpeedPosition,
+        testTrackLoopSeam,
+        testTrackSeekWhilePaused,
+        testTrackPrepareAgain,
         testLanes,
         testPadKinds,
         testStandardPads,

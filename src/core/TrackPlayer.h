@@ -61,16 +61,20 @@ public:
     void setSpeed (float newSpeed) noexcept;
     float getSpeed() const noexcept               { return speed.load (std::memory_order_relaxed); }
 
+    /** 곡 안의 seconds로 옮긴다. 재생 중이면 지금 소리에서 새 자리로 겹쳐 넘어가고, 소리가 꺼져 있으면(멈춤)
+        만들어 둔 소리를 버리고 새 자리에서 바로 시작한다. 새 소리의 첫 샘플이 곧 seconds다. */
     void seek (double seconds) noexcept
     {
         seekRequest.store (seconds < 0.0 ? 0.0 : seconds, std::memory_order_release);
         requestSerial.fetch_add (1, std::memory_order_release);
     }
 
-    /** seek()과 같지만 0보다 앞(음수)으로도 갈 수 있다. 곡이 시작하기 전까지는 무음이 나온다 (리듬 게임의 준비 시간). */
+    /** seek()과 같지만 0보다 앞(음수)으로도 갈 수 있고, 재생 중이어도 겹치지 않고 바로 새 자리에서 시작한다.
+        곡이 시작하기 전까지는 무음이 나온다 (리듬 게임의 준비 시간, 연주 기록 다시 듣기). */
     void seekWithLeadIn (double seconds) noexcept
     {
-        // 이미 만들어 둔 소리(직전에 틀던 자리의 몇십 ms)를 버리고 새 자리에서 바로 시작하게 한다.
+        // 이미 만들어 둔 소리(직전에 틀던 자리의 몇십 ms)를 버리게 한다. 요청 값보다 먼저 적으므로(release)
+        // render()가 그 요청을 보면 이 표시도 보인다.
         flushOnSeek.store (true, std::memory_order_relaxed);
         seekRequest.store (seconds < -60.0 ? -60.0 : seconds, std::memory_order_release);
         requestSerial.fetch_add (1, std::memory_order_release);
@@ -84,11 +88,23 @@ public:
     double getLoopEnd() const noexcept            { return loopEnd.load (std::memory_order_relaxed); }
     bool isLoopEnabled() const noexcept           { return loopEnabled.load (std::memory_order_relaxed); }
 
+    /** 마지막 render()가 내보낸 소리의 끝이 곡의 어디였는지(초). 화면에 보이는 위치라 0 ~ 곡 길이로 자른다. */
     double getPosition() const noexcept           { return position.load (std::memory_order_relaxed); }
 
-    /** 마지막 render()가 내보낸 첫 샘플의 곡 안 위치(초). getPosition()과 달리 샘플 단위로 정확하고,
-        준비 시간 동안에는 음수다. 오디오 스레드가 render() 직후에 읽어 엔진 시계와 짝지어 둔다. */
+    /** 마지막 render()가 내보낸 첫 샘플의 곡 안 위치(초). 샘플 단위로 셈하고 준비 시간 동안에는 음수다.
+        오디오 스레드가 render() 직후에 읽어 엔진 시계와 짝지어 둔다.
+
+        속도를 바꾸면 조각(약 23ms)마다 원본의 조금씩 다른 자리를 겹쳐 내므로, 이웃 조각의 창 가운데를 잇는
+        직선으로 셈한다. 그래서 이 값은 속도대로 곧게 가고(조각마다 되돌아가지 않는다), 들리는 소리와는
+        맞춤 탐색 폭(창의 4분의 1)까지 다를 수 있다. 원래 속도에서는 들리는 소리와 샘플 단위로 같다. */
     double getRenderStartPosition() const noexcept { return renderStart.load (std::memory_order_relaxed); }
+
+    /** 구간 반복이 끝에서 시작으로 이어 돈 횟수. 이음매가 장치로 나갈 때 센다 (재생 위치가 그 자리에서 되돌아간다).
+        옮기거나 구간 뒤에서 들어와 시작으로 간 것은 세지 않는다. */
+    std::uint32_t getLapCount() const noexcept    { return lapCount.load (std::memory_order_relaxed); }
+
+    /** 마지막 render()에서 이음매가 나간 프레임(그 조각의 처음부터). 없었으면 -1. 오디오 스레드가 render() 직후에 읽는다. */
+    int getLastLapFrame() const noexcept          { return lastLapFrame.load (std::memory_order_relaxed); }
 
     /** 마지막 render()에서 곡이 진행됐는지. */
     bool wasRenderActive() const noexcept         { return renderActive.load (std::memory_order_relaxed); }
@@ -105,16 +121,23 @@ private:
     static constexpr double noSeek = -1.0e9;
     static constexpr int maxMarks = 40;
 
-    /** 늘이거나 줄인 신호의 한 조각이 원본의 어디에서 왔는지. 지금 나가는 소리의 정확한 위치를 아는 데 쓴다. */
+    /** 늘이거나 줄인 신호의 한 조각이 원본의 어디에 놓이는지. 지금 나가는 소리의 위치를 셈하는 데 쓴다.
+        stretched의 base + hop(조각 창의 가운데)에서 원본 위치가 centre이고, 거기서 다음 조각의 가운데까지
+        slope(그때의 속도)로 곧게 간다. */
     struct FrameMark
     {
         int base = 0;                 // stretched 안에서 이 조각이 시작하는 자리
-        std::int64_t source = 0;      // 원본에서의 시작 프레임
+        double centre = 0.0;          // 창 가운데의 원본 위치 (프레임)
+        double slope = 1.0;
     };
 
     void applyTrack (const TrackData* newTrack) noexcept;
+    void jumpTo (double frame, bool flush) noexcept;
+    void resetStretch() noexcept;
+    double rewindTarget() const noexcept;
     double audibleFrame() const noexcept;
-    void generateFrame() noexcept;
+    void generateFrame (int frameInBlock) noexcept;
+    void noteSeam (int frameInBlock) noexcept;
     int findBestOffset (std::int64_t templateStart, std::int64_t nominal) noexcept;
 
     double deviceRate = 48000.0;
@@ -123,14 +146,16 @@ private:
     const TrackData* track = nullptr;
     int window = 2048;
     int hop = 1024;
-    double analysisPosition = 0.0;      // 다음에 읽을 원본 위치 (프레임)
+    double analysisPosition = 0.0;      // 다음 조각을 읽을 원본 위치 (프레임). jumped이면 다음 조각의 처음에서 들릴 위치
     std::int64_t previousStart = 0;     // 직전에 실제로 읽은 조각의 시작
     bool hasTail = false;               // 겹쳐 더할 앞 조각의 뒤쪽 절반이 있는지
     bool skipSearch = true;             // 위치를 건너뛴 직후에는 맞춤 탐색을 하지 않는다
+    bool jumped = true;                 // 옮긴 직후다 (이어 가는 것이 아니다)
     bool rewindPending = false;         // 끝까지 재생했으니 소리가 사라지면 처음으로 돌아간다
     float currentGain = 0.0f;
     double readPosition = 1.0;          // 늘이거나 줄인 신호에서 다음에 읽을 위치
     int filled = 0;
+    int seamAhead = -1;                 // 아직 나가지 않은 구간 반복 이음매의 stretched 자리. 없으면 -1
 
     std::vector<float> windowTable;                    // 한(Hann) 창, maxWindow 길이
     std::array<std::vector<float>, 2> stretched;       // 늘이거나 줄인 신호 (원본 샘플레이트)
@@ -156,6 +181,8 @@ private:
     std::atomic<bool> renderActive { false };
     std::atomic<std::uint32_t> requestSerial { 0 };
     std::atomic<std::uint32_t> renderSerial { 0 };
+    std::atomic<std::uint32_t> lapCount { 0 };
+    std::atomic<int> lastLapFrame { -1 };
 };
 
 } // namespace hvd
