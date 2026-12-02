@@ -2,6 +2,7 @@
 // 화면에서 고친 것이 맞는 줄과 맞는 항목에 들어가는지, 화면끼리 값이 어긋나지 않는지 본다.
 
 #include "DocumentBar.h"
+#include "Documents.h"
 #include "KeyboardView.h"
 #include "MainComponent.h"
 
@@ -387,6 +388,34 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
             const auto kickSamples = juce::JSON::toString (session.getKitDocument().findPad ("kick")["samples"]);
             expect (crashSamples.contains ("dropped") && ! kickSamples.contains ("dropped"), "a file dropped on a pad in the list goes to that pad");
         }
+    }
+
+    // 킷 목록은 폴더 이름이 아니라 킷의 이름(괄호 앞)을 보이고, 이름을 바꾸면 목록도 바뀐다. 고르기는 그대로 폴더로 한다.
+    {
+        main.showPage (kitIndex);
+        auto* bar = findFirst<DocumentBar> (kitPage);
+        auto* combo = bar != nullptr ? findFirst<juce::ComboBox> (*bar) : nullptr;
+        expect (combo != nullptr && combo->getText() == "Small", "the kit list shows the kit's name");
+
+        session.getKitDocument().setName ("Renamed");
+        session.saveKit (true);
+        session.sendSynchronousChangeMessage();
+        expect (combo != nullptr && combo->getText() == "Renamed" && session.getKitFolderName() == "small", "a renamed kit shows its new name in the list");
+
+        if (combo != nullptr)
+        {
+            for (int i = 0; i < combo->getNumItems(); ++i)
+                if (combo->getItemText (i) == "Other kit")
+                    combo->setSelectedItemIndex (i, juce::sendNotificationSync);
+        }
+
+        expect (session.getKitFolderName() == "other", "picking a kit by its name opens its folder");
+        session.selectKit ("small");
+
+        // 이름은 맨 위 객체의 "name"만 읽는다. 패드 안의 "name"이 먼저 나와도, 이스케이프가 있어도.
+        const auto late = root.getChildFile ("late.json");
+        late.replaceWithText (R"json({ "pads": [ { "id": "kick", "name": "inner" } ], "name": "Late \"quoted\" (x)" })json");
+        expect (readDocumentName (late) == "Late \"quoted\" (x)", "a document name after other names is read");
     }
 
     return ok;

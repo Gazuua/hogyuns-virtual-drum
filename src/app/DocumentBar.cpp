@@ -36,10 +36,10 @@ DocumentBar::DocumentBar (Source sourceToUse)
 {
     ui::setupCombo (*this, combo, [this]
     {
-        if (updating || combo.getSelectedItemIndex() < 0 || source.select == nullptr)
+        if (updating || ! juce::isPositiveAndBelow (combo.getSelectedItemIndex(), entries.size()) || source.select == nullptr)
             return;
 
-        if (const auto error = source.select (combo.getText()); error.isNotEmpty())
+        if (const auto error = source.select (entries[combo.getSelectedItemIndex()]); error.isNotEmpty())
         {
             refresh();    // 목록을 지금 쓰는 것으로 되돌린다
             ui::showMessage (source.noun + ko ("을 읽지 못했습니다"), error);
@@ -82,17 +82,55 @@ void DocumentBar::addMenuItem (const juce::String& text, std::function<void()> a
 
 void DocumentBar::setInfo (const juce::String& text)
 {
-    combo.setTooltip (text);
+    info = text;
+    refresh();
 }
 
 void DocumentBar::refresh()
 {
     const juce::ScopedValueSetter<bool> guard (updating, true);
 
-    const auto names = source.names != nullptr ? source.names() : juce::StringArray();
+    entries = source.names != nullptr ? source.names() : juce::StringArray();
+    const auto current = source.current != nullptr ? source.current() : juce::String();
+
+    // 보여 줄 이름: 파일 안의 이름. 지금 것은 아직 저장하지 않은 이름 바꾸기도 보이게 문서에서 읽는다.
+    juce::StringArray fullNames, labels;
+
+    for (const auto& entry : entries)
+    {
+        auto full = entry == current && source.displayName != nullptr ? source.displayName()
+                  : source.label != nullptr ? source.label (entry) : juce::String();
+        full = full.trim();
+
+        // "Naked Drums (Wilkinson Audio, CC BY 4.0)"처럼 긴 이름은 괄호 앞만 목록에 보인다.
+        auto label = full.upToFirstOccurrenceOf (" (", false, false).trim();
+        fullNames.add (full.isNotEmpty() ? full : entry);
+        labels.add (label.isNotEmpty() ? label : entry);
+    }
+
+    // 이름이 겹치면 어느 폴더·파일인지 덧붙인다.
+    const auto plain = labels;
+
+    for (int i = 0; i < labels.size(); ++i)
+        if (plain.indexOf (plain[i]) != i || plain.indexOf (plain[i], false, i + 1) >= 0)
+            labels.set (i, plain[i] + ui::separator() + entries[i]);
+
     combo.clear (juce::dontSendNotification);
-    combo.addItemList (names, 1);
-    combo.setSelectedItemIndex (names.indexOf (source.current != nullptr ? source.current() : juce::String()), juce::dontSendNotification);
+    combo.addItemList (labels, 1);
+
+    const auto index = entries.indexOf (current);
+    combo.setSelectedItemIndex (index, juce::dontSendNotification);
+
+    // 툴팁: 전체 이름과 받은 글 (킷이면 샘플 수 · 크기 · 라이선스)
+    juce::StringArray tip;
+
+    if (index >= 0 && fullNames[index] != labels[index])
+        tip.add (fullNames[index]);
+
+    if (info.isNotEmpty())
+        tip.add (info);
+
+    combo.setTooltip (tip.joinIntoString ("\n"));
 }
 
 int DocumentBar::getIdealWidth() const noexcept

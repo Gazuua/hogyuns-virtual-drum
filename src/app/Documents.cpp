@@ -1,5 +1,7 @@
 #include "Documents.h"
 
+#include <map>
+
 #include "Json.h"
 #include "core/PadKinds.h"
 
@@ -54,7 +56,104 @@ void writePads (juce::DynamicObject& binding, const juce::StringArray& pads)
     }
 }
 
+/** JSON 글 앞부분에서 맨 위 객체의 "name" 값을 찾는다. 없거나 글이 거기서 끊기면 false. */
+bool findTopLevelName (const juce::String& text, juce::String& name)
+{
+    auto p = text.getCharPointer();
+    auto depth = 0;
+
+    // 따옴표로 시작하는 문자열 하나를 건너뛰고 그 내용을 돌려준다 (이스케이프를 푼다).
+    const auto readString = [] (juce::String::CharPointerType& at, juce::var& value)
+    {
+        return juce::JSON::parseQuotedString (at, value).wasOk();
+    };
+
+    while (! p.isEmpty())
+    {
+        const auto c = *p;
+
+        if (c == '"')
+        {
+            juce::var key;
+
+            if (! readString (p, key))
+                return false;
+
+            if (depth != 1)
+                continue;
+
+            auto next = p;
+            next.incrementToEndOfWhitespace();
+
+            if (*next != ':')
+                continue;
+
+            ++next;
+            next.incrementToEndOfWhitespace();
+
+            if (key.toString() != "name")
+            {
+                p = next;
+                continue;
+            }
+
+            juce::var value;
+
+            if (*next != '"' || ! readString (next, value))
+                return false;
+
+            name = value.toString();
+            return true;
+        }
+
+        if (c == '{' || c == '[')
+            ++depth;
+        else if (c == '}' || c == ']')
+            --depth;
+
+        ++p;
+    }
+
+    return false;
+}
+
 } // namespace
+
+//==============================================================================
+juce::String readDocumentName (const juce::File& file)
+{
+    struct Entry
+    {
+        juce::Time modified;
+        juce::int64 size = -1;
+        juce::String name;
+    };
+
+    static std::map<juce::String, Entry> cache;
+
+    const auto modified = file.getLastModificationTime();
+    const auto size = file.getSize();
+    auto& entry = cache[file.getFullPathName()];
+
+    if (entry.size == size && entry.modified == modified)
+        return entry.name;
+
+    entry = { modified, size, {} };
+
+    // 이름은 보통 맨 앞에 있다. 앞 64KB에 없으면 통째로 읽는다.
+    juce::FileInputStream stream (file);
+
+    if (! stream.openedOk())
+        return {};
+
+    juce::MemoryBlock head;
+    stream.readIntoMemoryBlock (head, 64 * 1024);
+
+    if (! findTopLevelName (juce::String::fromUTF8 (static_cast<const char*> (head.getData()), static_cast<int> (head.getSize())), entry.name))
+        entry.name = juce::JSON::parse (file)["name"].toString();
+
+    return entry.name;
+}
 
 //==============================================================================
 bool JsonDocument::load (const juce::File& source)

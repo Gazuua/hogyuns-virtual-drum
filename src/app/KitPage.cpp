@@ -190,10 +190,11 @@ DocumentBar::Source KitPage::makeDocumentSource()
     source.names = [this] { return session.getKitFolderNames(); };
     source.current = [this] { return session.getKitFolderName(); };
     source.select = [this] (const juce::String& name) { return session.selectKit (name); };
+    source.label = [this] (const juce::String& folder) { return readDocumentName (session.getKitsFolder().getChildFile (folder).getChildFile ("kit.json")); };
     source.copyName = [this] { return session.getKitDocument().getName() + ko (" 사본"); };
     source.duplicate = [this] (const juce::String& name) { return session.duplicateKit (name); };
     source.displayName = [this] { return session.getKitDocument().getName(); };
-    source.renameNote = ko ("화면에 보여 줄 킷 이름을 적으세요. 폴더 이름은 바뀌지 않습니다.");
+    source.renameNote = ko ("목록과 상태 줄에 보일 킷 이름을 적으세요. 폴더 이름은 그대로입니다.");
     source.rename = [this] (const juce::String& name)
     {
         session.getKitDocument().setName (name);

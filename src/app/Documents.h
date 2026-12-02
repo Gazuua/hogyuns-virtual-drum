@@ -4,6 +4,10 @@
 
 #include "core/Effects.h"
 
+/** 킷·키 배열 JSON 파일의 맨 위 "name". 목록에 이름을 보일 때 쓴다 (킷 하나가 수백 KB라 다 읽지 않는다).
+    파일 앞부분에서 찾고, 고친 시각과 크기가 같으면 전에 읽은 것을 쓴다. 없거나 못 읽으면 빈 문자열. 화면 스레드에서만 부른다. */
+juce::String readDocumentName (const juce::File& file);
+
 /** JSON 파일 하나를 통째로 들고 고치는 문서. 적혀 있지만 프로그램이 모르는 항목도 그대로 보존된다. */
 class JsonDocument
 {

@@ -403,10 +403,15 @@ DocumentBar::Source KeysPage::makeDocumentSource()
     source.names = [this] { return session.getKeymapNames(); };
     source.current = [this] { return session.getKeymapName(); };
     source.select = [this] (const juce::String& name) { return session.selectKeymap (name); };
-    source.copyName = [this] { return session.getKeymapName() + "-2"; };
+    source.label = [this] (const juce::String& file) { return readDocumentName (session.getKeymapsFolder().getChildFile (file + ".json")); };
+    source.copyName = [this]
+    {
+        const auto name = session.getKeymapDocument().getName();
+        return (name.isNotEmpty() ? name : session.getKeymapName()) + ko (" 사본");
+    };
     source.duplicate = [this] (const juce::String& name) { return session.duplicateKeymap (name); };
     source.displayName = [this] { return session.getKeymapDocument().getName(); };
-    source.renameNote = ko ("화면에 보여 줄 이름을 적으세요. 파일 이름은 바뀌지 않습니다.");
+    source.renameNote = ko ("목록과 상태 줄에 보일 이름을 적으세요. 파일 이름은 그대로입니다.");
     source.rename = [this] (const juce::String& name)
     {
         session.getKeymapDocument().setName (name);
