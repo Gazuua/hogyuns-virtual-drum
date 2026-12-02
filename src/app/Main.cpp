@@ -49,6 +49,31 @@ juce::File findDataRoot()
     return juce::File::getCurrentWorkingDirectory();
 }
 
+/** 창 없이(--mousecheck는 작은 검사 창으로) 한 가지 일만 하고 끝나는 도구·검사 옵션. */
+constexpr const char* toolOptions[] = { "--loudness", "--video", "--coretests", "--charttest", "--transcribe", "--analyse-folder",
+                                        "--testsong", "--chartscore", "--analyse", "--mousecheck", "--selftest", "--screenshot" };
+
+/** 평소처럼 켤 때도 쓰는 옵션. */
+constexpr const char* windowOptions[] = { "--theme", "--keymap" };
+
+bool hasToolOption (const juce::StringArray& args)
+{
+    return std::any_of (std::begin (toolOptions), std::end (toolOptions), [&args] (const char* option) { return args.contains (option); });
+}
+
+/** 도구 옵션 없이 준 '--' 옵션 가운데 평소 실행이 모르는 것. 없으면 빈 문자열. */
+juce::String findUnknownOption (const juce::StringArray& args)
+{
+    if (hasToolOption (args))
+        return {};
+
+    for (const auto& arg : args)
+        if (arg.startsWith ("--") && std::none_of (std::begin (windowOptions), std::end (windowOptions), [&arg] (const char* option) { return arg == option; }))
+            return arg;
+
+    return {};
+}
+
 /** 명령줄의 경로를 현재 폴더 기준으로 푼다. 빈 경로는 빈 File()이다 (현재 폴더가 되지 않게). */
 juce::File resolvePath (const juce::String& path)
 {
@@ -1997,7 +2022,28 @@ public:
 
     const juce::String getApplicationName() override       { return "Hogyun's Virtual Drum"; }
     const juce::String getApplicationVersion() override    { return JUCE_APPLICATION_VERSION_STRING; }
-    bool moreThanOneInstanceAllowed() override             { return true; }
+
+    /** 평소처럼 켠 본 프로그램(HogyunsVirtualDrum.exe)은 하나만 뜬다. 두 번째는 켜져 있는 창을 앞으로 불러오고 끝난다
+        (두 창이 장치와 키, settings.json을 두고 다투지 않게). 도구·검사 실행과 이름이 다른 실행 파일(…Dev 빌드,
+        채보 만들기 사본, previous)은 본 프로그램이 켜져 있어도 돈다. */
+    bool moreThanOneInstanceAllowed() override
+    {
+        const auto args = getCommandLineParameterArray();
+        const auto name = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFileNameWithoutExtension();
+
+        if (! name.equalsIgnoreCase ("HogyunsVirtualDrum") || hasToolOption (args) || findUnknownOption (args).isNotEmpty())
+            return true;
+
+        // 먼저 켜진 쪽이 창을 앞으로 가져올 수 있게 한다. 방금 사용자가 켠 이 프로세스에는 그럴 권한이 있다.
+        allowOtherProgramsToComeForward();
+        return false;
+    }
+
+    void anotherInstanceStarted (const juce::String&) override
+    {
+        if (mainWindow != nullptr)
+            mainWindow->toFront (true);    // 최소화돼 있으면 되살린다
+    }
 
     void initialise (const juce::String&) override
     {

@@ -70,3 +70,8 @@ int countWindowIcons (void* handle)
     return (sizeOf (ICON_BIG) == wantedSize (hwnd, SM_CXICON) ? 1 : 0)
          + (sizeOf (ICON_SMALL) == wantedSize (hwnd, SM_CXSMICON) ? 1 : 0);
 }
+
+void allowOtherProgramsToComeForward()
+{
+    AllowSetForegroundWindow (ASFW_ANY);
+}
