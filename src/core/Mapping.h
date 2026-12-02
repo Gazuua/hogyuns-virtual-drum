@@ -41,7 +41,7 @@ struct BindingSpec
     float releaseVelocity = -1.0f;    // 누름+뗌에서 뗄 때의 세기, 페달을 뗄 때의 세기
     float graceVelocity = -1.0f;      // 플램, 드래그의 꾸밈음 세기
     float softVelocity = -1.0f;       // 반복에서 악센트가 아닌 타격의 세기
-    float ramp = -1.0f;               // 반복에서 타격마다 세기에 곱할 값
+    float ramp = -1.0f;               // 반복에서 타격마다 세기에 곱할 값 (1/4 ~ 4로 묶는다)
     float swellMs = -1.0f;            // 반복과 버즈 롤이 점점 커지는 데 걸리는 시간. 다 커진 뒤에는 그 세기로 이어진다
     float swellStart = -1.0f;         // 커지기 시작할 때의 세기 배율 (0 ~ 1). 적지 않으면 0.4
     float jitter = -1.0f;             // 간격을 흔드는 비율

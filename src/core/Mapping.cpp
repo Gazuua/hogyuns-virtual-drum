@@ -124,7 +124,7 @@ bool buildStroke (const BindingSpec& binding, Stroke& stroke, std::vector<std::s
         stroke.interval = repeatInterval (binding, beatsInterval (0.25f), warnings);
         stroke.accentEvery = static_cast<std::uint8_t> (std::clamp (binding.accentEvery, 0, 64));
         stroke.softScale = scaleOr (binding.softVelocity, base, 0.8f);
-        stroke.rampPerHit = binding.ramp > 0.0f ? binding.ramp : 1.0f;
+        stroke.rampPerHit = binding.ramp > 0.0f ? std::clamp (binding.ramp, 0.25f, 4.0f) : 1.0f;
         stroke.swellMs = binding.swellMs > 0.0f ? binding.swellMs : 0.0f;
         stroke.swellStart = binding.swellStart >= 0.0f ? std::clamp (binding.swellStart, 0.01f, 1.0f) : stroke.swellStart;
         stroke.timingJitter = binding.jitter >= 0.0f ? binding.jitter : 0.012f;

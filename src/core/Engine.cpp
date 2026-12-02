@@ -503,8 +503,9 @@ void Engine::emitRunnerHit (Runner& runner, int offset) noexcept
             auto velocity = runner.velocity * (accented ? 1.0f : params.softScale) * liveVelocityScale;
             velocity *= swellScale (params, runner.nextTime - runner.startTime);
 
+            // 오래 누르면 거듭제곱이 무한대가 된다. 약한 타격이 0배면 0 × 무한대 = NaN이므로 묶는다 (세기는 어차피 1에서 잘린다).
             if (params.rampPerHit != 1.0f)
-                velocity *= std::pow (params.rampPerHit, static_cast<float> (runner.count));
+                velocity *= std::min (std::pow (params.rampPerHit, static_cast<float> (runner.count)), 1.0e4f);
 
             if (params.velocityJitter > 0.0f)
                 velocity *= 1.0f + params.velocityJitter * nextRandom();
@@ -717,7 +718,7 @@ void Engine::startVoice (std::uint16_t padIndex, float velocity, int offset, Hit
         return;
 
     const auto& pad = kit->pads[padIndex];
-    velocity = std::clamp (velocity, 0.0f, 1.0f);
+    velocity = velocity > 0.0f ? std::min (velocity, 1.0f) : 0.0f;    // NaN도 0으로 (std::clamp는 NaN을 그대로 둔다)
 
     hitCounts[padIndex].fetch_add (1, std::memory_order_relaxed);
     lastVelocities[padIndex].store (velocity, std::memory_order_relaxed);

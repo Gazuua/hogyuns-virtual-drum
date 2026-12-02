@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -2354,6 +2355,58 @@ void testEngineSecondsAcrossRates()
     CHECK (std::abs (engine.secondsAt (oneSecond / 2) - 0.5) < 1.0e-9);    // 바뀌기 전의 시각은 그때의 샘플레이트로
 }
 
+/** 세기가 NaN이 되어도 소리와 이펙트가 NaN으로 물들지 않는다. */
+void testNonFiniteVelocity()
+{
+    const auto allFinite = [] (const Block& block)
+    {
+        for (std::size_t i = 0; i < block.left.size(); ++i)
+            if (! std::isfinite (block.left[i]) || ! std::isfinite (block.right[i]))
+                return false;
+
+        return true;
+    };
+
+    auto kit = makeImpulseKit();
+
+    hvd::Engine engine;
+    engine.prepare (48000.0);
+    setKit (engine, kit);
+
+    hvd::FxSettings settings;
+    settings.eqLowDb = 3.0f;
+    settings.reverbLevel = 0.5f;
+    engine.setFxSettings (settings);
+    render (engine, 16);
+
+    hit (engine, 0, std::numeric_limits<float>::quiet_NaN());
+    CHECK (allFinite (render (engine, 256)));
+
+    // 약한 타격 0배 × 점점 세게(타격마다 1000배)를 오래 누르면 세기가 0 × 무한대가 된다
+    hvd::EngineCommand start;
+    start.type = hvd::EngineCommand::Type::runnerStart;
+    start.runnerId = 1;
+    start.pad = 0;
+    start.runner.intervalSamples = 64.0;
+    start.runner.softScale = 0.0f;
+    start.runner.rampPerHit = 1000.0f;
+    engine.postFromInput (start);
+
+    CHECK (allFinite (render (engine, 64 * 40)));
+    hit (engine, 0);
+    const auto after = render (engine, 64);
+    CHECK (allFinite (after) && after.left[0] > 0.5f);
+    engine.detachKit();
+
+    // 키 배열에 적은 점점 세게는 1/4 ~ 4배로 묶는다
+    hvd::MappingSpec spec;
+    spec.bindings.push_back (bind ("KeyA", "a", 1.0f, "repeat"));
+    spec.bindings.back().ramp = 1000.0f;
+    std::vector<std::string> warnings;
+    const auto mapping = hvd::resolveMapping (spec, kit, warnings);
+    CHECK (mapping != nullptr && ! mapping->onPress[0x1e].empty() && isNear (mapping->onPress[0x1e][0].stroke.rampPerHit, 4.0f));
+}
+
 void testEffects()
 {
     // 저음 셸프 +6dB: 변하지 않는 신호(0 Hz)가 약 2배가 된다
@@ -4322,6 +4375,7 @@ int hvd::runCoreTests (std::string& log)
         testHitAtAndAux,
         testHitOrigin,
         testEngineSecondsAcrossRates,
+        testNonFiniteVelocity,
         testEffects,
         testPeakLimiter,
         testTrackPlayback,
