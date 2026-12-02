@@ -56,9 +56,9 @@ LRESULT CALLBACK windowProc (HWND window, UINT message, WPARAM wParam, LPARAM lP
     }
     else if (message == WM_INPUT_DEVICE_CHANGE)
     {
-        // 장치가 꽂히거나 빠졌다. 핸들이 다른 장치를 가리키게 될 수 있다.
+        // 장치가 꽂히거나 빠졌다. 핸들이 다른 장치를 가리키게 될 수 있다. 빠진 장치로 누른 키는 뗌이 오지 않는다.
         if (auto* self = reinterpret_cast<RawKeyboard*> (GetWindowLongPtrW (window, GWLP_USERDATA)))
-            self->forgetDeviceHandles();
+            self->forgetDeviceHandles (wParam == GIDC_REMOVAL ? reinterpret_cast<void*> (lParam) : nullptr);
     }
 
     return DefWindowProcW (window, message, wParam, lParam);
@@ -442,6 +442,32 @@ void RawKeyboard::noteReport (bool fromPedal, std::int64_t timeUs) noexcept
     log.count.store (index + 1, std::memory_order_relaxed);
 }
 
+void RawKeyboard::forgetDeviceHandles (void* removedHandle)
+{
+    // 빠진 장치는 이미 정보를 물을 수 없다. 적어 둔 짝에서 찾는다 (그 장치로 누른 키가 있으면 짝이 있다).
+    if (removedHandle != nullptr)
+        for (int i = 0; i < numKnownHandles; ++i)
+            if (const auto& known = knownHandles[static_cast<std::size_t> (i)]; known.handle == removedHandle && known.device != 0)
+                releaseKeysOf (known.device);
+
+    numKnownHandles = 0;
+    deviceChanges.fetch_add (1, std::memory_order_relaxed);
+}
+
+void RawKeyboard::releaseKeysOf (DeviceId device)
+{
+    for (std::size_t key = 0; key < isDown.size(); ++key)
+    {
+        if (isDown[key] && downDevice[key] == device)
+        {
+            isDown[key] = false;
+
+            if (handler)
+                handler (static_cast<KeyCode> (key), false);
+        }
+    }
+}
+
 void RawKeyboard::processRawInput (void* deviceHandle, unsigned makeCode, unsigned flags)
 {
     DeviceId device = 0;
@@ -592,6 +618,7 @@ void RawKeyboard::processRawKey (unsigned makeCode, unsigned flags, DeviceId dev
     }
 
     auto& down = isDown[key];
+    const auto now = timeUs >= 0 ? timeUs : nowUs();
 
     if (released)
     {
@@ -599,7 +626,7 @@ void RawKeyboard::processRawKey (unsigned makeCode, unsigned flags, DeviceId dev
             return;
 
         down = false;
-        noteReport (fromPedal, timeUs);
+        noteReport (fromPedal, now);
 
         if (handler)
             handler (key, false);
@@ -607,9 +634,21 @@ void RawKeyboard::processRawKey (unsigned makeCode, unsigned flags, DeviceId dev
         return;
     }
 
-    // 이미 눌린 키가 또 오면 Windows의 자동 반복이다.
+    // 이미 눌린 키가 또 오면 Windows의 자동 반복이다. 자동 반복은 1초 안에 시작해 그보다 촘촘하므로,
+    // 마지막 보고에서 오래 지났으면 그 사이의 뗌을 놓친 것이다 (잠금 화면 등을 다녀옴). 먼저 떼고 새로 누른 것으로 본다.
     if (down)
-        return;
+    {
+        const auto sinceLast = now - lastReportUs[key];
+        lastReportUs[key] = now;
+
+        if (sinceLast <= missedReleaseUs)
+            return;
+
+        down = false;
+
+        if (handler)
+            handler (key, false);
+    }
 
     // 다른 프로그램이 맨 앞에 있을 때는 치지 않는다.
     if (! isInFront())
@@ -623,7 +662,9 @@ void RawKeyboard::processRawKey (unsigned makeCode, unsigned flags, DeviceId dev
     }
 
     down = true;
-    noteReport (fromPedal, timeUs);
+    downDevice[key] = device;
+    lastReportUs[key] = now;
+    noteReport (fromPedal, now);
 
     if (handler)
         handler (key, true);

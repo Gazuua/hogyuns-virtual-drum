@@ -194,6 +194,28 @@ bool checkKeyboardRules (juce::String& report)
     probe.endPedalLearning();
     pedalOk = pedalOk && events.empty() && learned.cancelled && learned.keys.empty();
 
+    // 6. 뗌을 놓친 키. 밟은 채 빠진 장치의 키는 빠질 때 떼고, 잠금 화면을 다녀오는 동안 뗀 키는 다음 누름 앞에 뗀다.
+    //    그래야 다시 꽂고 처음 밟은 것, 돌아와 처음 누른 것이 자동 반복으로 버려지지 않는다.
+    constexpr unsigned scanL = 0x26;
+    events.clear();
+    probe.setPedal (footSwitch, std::vector<hvd::KeyCode> { hvd::KeyCode { scanA }, hvd::KeyCode { scanB } });
+    time = 20'000'000;
+    probe.processRawKey (scanA, 0, footSwitch, time);
+    probe.processRawKey (scanA, 0, footSwitch, time += 500'000);              // 자동 반복
+    probe.releaseKeysOf (footSwitch);                                         // 밟은 채 빠졌다
+    probe.processRawKey (scanA, 0, footSwitch, time += 100'000);              // 다시 꽂고 밟음
+    probe.processRawKey (scanA, released, footSwitch, time += 100'000);
+    probe.processRawKey (scanL, 0, mainKeyboard, time += 100'000);
+    probe.processRawKey (scanL, 0, mainKeyboard, time += 900'000);            // 자동 반복
+    probe.processRawKey (scanL, 0, mainKeyboard, time += 10'000'000);         // 잠금 화면에서 돌아와 다시 누름
+    probe.processRawKey (scanL, released, mainKeyboard, time += 100'000);
+    probe.setPedal (0, {});
+
+    const auto missedOk = matches ({ { hvd::pedalKey (0), true }, { hvd::pedalKey (0), false }, { hvd::pedalKey (0), true }, { hvd::pedalKey (0), false },
+                                     { scanL, true }, { scanL, false }, { scanL, true }, { scanL, false } });
+    report << "missed releases: " << (missedOk ? "ok" : "FAILED") << "\n";
+    ok = ok && missedOk;
+
     // 장치 이름이 같으면 같은 값, 다르면 다른 값
     pedalOk = pedalOk && hvd::RawKeyboard::deviceIdOf ("") == 0
                 && hvd::RawKeyboard::deviceIdOf ("VID_046D&PID_C31C") == hvd::RawKeyboard::deviceIdOf ("VID_046D&PID_C31C")

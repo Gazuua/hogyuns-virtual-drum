@@ -128,12 +128,16 @@ public:
         입력 스레드가 부르며, 검사할 때는 직접 부를 수 있다. buttonFlags는 RAWMOUSE의 usButtonFlags다. */
     void processMouseSideButtons (unsigned buttonFlags);
 
-    /** 입력 스레드가 부른다. 장치가 꽂히거나 빠졌으니 핸들과 장치의 짝을 다시 알아내게 한다. */
-    void forgetDeviceHandles() noexcept
-    {
-        numKnownHandles = 0;
-        deviceChanges.fetch_add (1, std::memory_order_relaxed);
-    }
+    /** 입력 스레드가 부른다. 장치가 꽂히거나 빠졌으니 핸들과 장치의 짝을 다시 알아내게 한다.
+        removedHandle이 빠진 장치의 핸들이면, 그 장치로 누른 채 남은 키를 먼저 뗀다 (뗌이 오지 않으므로). */
+    void forgetDeviceHandles (void* removedHandle = nullptr);
+
+    /** 이 장치로 누른 채 남은 키를 모두 뗀다. 입력 스레드가 부르며, 검사할 때는 직접 부를 수 있다. */
+    void releaseKeysOf (DeviceId device);
+
+    /** 눌린 키에 누름이 다시 왔는데 마지막 보고(자동 반복 포함)에서 이만큼 지났으면 그 사이의 뗌을 놓친 것으로 본다
+        (잠금 화면·Ctrl+Alt+Del·UAC 창을 다녀온 동안 뗀 키). Windows의 자동 반복은 1초 안에 시작해 그보다 촘촘하다. */
+    static constexpr std::int64_t missedReleaseUs = 1'500'000;
 
     /** 장치가 꽂히거나 빠질 때마다 하나씩 는다. 화면 스레드가 페달 연결을 다시 확인할 때 쓴다. */
     std::uint32_t getDeviceChangeCount() const noexcept         { return deviceChanges.load (std::memory_order_relaxed); }
@@ -156,7 +160,11 @@ private:
     std::atomic<bool> mouseRegistered { false };
     std::atomic<void*> activeWindow { nullptr };
     std::atomic<bool> requireActiveWindow { false };
+
+    // 키마다 눌렸는지, 누른 장치, 마지막으로 보고가 온 때(마이크로초). 입력 스레드만 쓴다.
     std::array<bool, numKeyCodes> isDown {};
+    std::array<DeviceId, numKeyCodes> downDevice {};
+    std::array<std::int64_t, numKeyCodes> lastReportUs {};
 
     // 페달을 등록하는 동안 눌린 키. 뗄 때까지 연주에 쓰지 않는다. 입력 스레드만 쓴다.
     std::array<bool, numKeyCodes> swallowed {};
