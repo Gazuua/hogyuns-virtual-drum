@@ -402,9 +402,13 @@ DocumentBar::Source KeysPage::makeDocumentSource()
 
 void KeysPage::visibilityChanged()
 {
-    // 다른 화면으로 넘어가면 페달 등록을 그만둔다. 그대로 두면 누르는 키가 계속 연주되지 않는다.
+    // 다른 화면으로 넘어가면 페달 등록과 키 지정을 그만둔다. 그대로 두면 다른 화면에서 누른 키가
+    // 연주되지 않고, 키 지정이면 그 키가 키 배열에 몰래 더해진다.
     if (! isVisible())
+    {
         session.endPedalLearning (false);
+        session.cancelKeyCapture();
+    }
 }
 
 void KeysPage::paint (juce::Graphics& g)

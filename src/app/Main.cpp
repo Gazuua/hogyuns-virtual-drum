@@ -1711,6 +1711,13 @@ private:
         headless->showPage (0);
         test->report << "pages drawn: " << MainComponent::numPages << "\n";
 
+        // 키 지정을 기다리는 채로 키 배열 화면을 떠나면 그만둔다. 그대로 두면 다른 화면에서 누른 키가 키 배열에 더해진다.
+        headless->showPage (MainComponent::pageIndexFromName ("keys"));
+        session.armKeyCapture ([] (hvd::KeyCode) {});
+        headless->showPage (0);
+        test->expect (! session.isKeyCaptureArmed(), "leaving the keys page stops waiting for a key");
+        session.cancelKeyCapture();
+
         // 5. Raw Input 등록이 되는지 (받은 키는 버린다)
         const auto registered = session.getKeyboard().start ([] (hvd::KeyCode, bool) {});
         session.getKeyboard().stop();
