@@ -55,16 +55,18 @@ juce::String readMusic (const juce::File& file, double maxSeconds,
 
 /** 소리 파일을 통째로 읽어 왼쪽과 오른쪽 채널로 나눠 담는다. 모노 파일이면 양쪽에 같은 소리가 들어간다.
     샘플레이트가 64 kHz를 넘으면 절반으로 줄인다. 실패하면 이유를 돌려주고, 성공하면 빈 문자열을 돌려준다.
-    maxSeconds보다 긴 곡은 앞부분만 읽는다. 곡이 일찍 끝나면 읽은 데까지만 담는다. */
+    maxSeconds보다 긴 곡은 앞부분만 읽는다. 곡이 일찍 끝나면 읽은 데까지만 담는다.
+    shouldStop이 true를 돌려주면 덩어리 사이에서 그만두고 오류 문구를 돌려준다. */
 juce::String decodeStereo (const juce::File& file, std::vector<float>& left, std::vector<float>& right, double& sampleRate,
-                           double maxSeconds = 1200.0);
+                           double maxSeconds = 1200.0, const std::function<bool()>& shouldStop = {});
 
 /** 음악 파일을 반주로 틀 수 있게 16비트 스테레오로 통째로 읽는다 (긴 곡을 float로 두면 메모리를 두 배로 쓴다).
     maxSeconds보다 긴 곡은 앞부분만 읽는다. 실패하면 nullptr을 돌려주고 error에 이유를 적는다. */
 std::unique_ptr<hvd::TrackData> readTrackData (const juce::File& file, double maxSeconds, juce::String& error);
 
-/** 소리 파일을 16비트 스테레오 WAV로 풀어 쓴다 (앞 20분까지). 곡이 일찍 끝나면 그 덩어리까지 써서 끝에 무음이 조금 붙는다. */
-juce::String writeAsWav (const juce::File& source, const juce::File& target);
+/** 소리 파일을 16비트 스테레오 WAV로 풀어 쓴다 (앞 20분까지). 곡이 일찍 끝나면 그 덩어리까지 써서 끝에 무음이 조금 붙는다.
+    shouldStop이 true를 돌려주면 덩어리 사이에서 그만두고 오류 문구를 돌려준다 (쓰다 만 target은 남는다). */
+juce::String writeAsWav (const juce::File& source, const juce::File& target, const std::function<bool()>& shouldStop = {});
 
-/** WAV를 OGG(약 192 kbps)로 바꿔 쓴다. */
-bool writeAsOgg (const juce::File& source, const juce::File& target);
+/** WAV를 OGG(약 192 kbps)로 바꿔 쓴다. 다 쓴 뒤에 target으로 옮기고, 실패하거나 shouldStop으로 그만두면 쓰다 만 것을 지운다. */
+bool writeAsOgg (const juce::File& source, const juce::File& target, const std::function<bool()>& shouldStop = {});

@@ -177,7 +177,20 @@ juce::String readMusic (const juce::File& file, double maxSeconds,
     return {};
 }
 
-juce::String decodeStereo (const juce::File& file, std::vector<float>& left, std::vector<float>& right, double& sampleRate, double maxSeconds)
+namespace
+{
+
+const char* const stoppedText = "멈춤";
+
+bool stopRequested (const std::function<bool()>& shouldStop)
+{
+    return shouldStop != nullptr && shouldStop();
+}
+
+} // namespace
+
+juce::String decodeStereo (const juce::File& file, std::vector<float>& left, std::vector<float>& right, double& sampleRate, double maxSeconds,
+                           const std::function<bool()>& shouldStop)
 {
     auto halve = false;
 
@@ -194,6 +207,9 @@ juce::String decodeStereo (const juce::File& file, std::vector<float>& left, std
 
     const auto onChunk = [&] (const MusicChunk& chunk)
     {
+        if (stopRequested (shouldStop))
+            return ko (stoppedText);
+
         if (chunk.cutShort)
             return juce::String();    // 읽은 데까지만 쓴다
 
@@ -220,7 +236,7 @@ juce::String decodeStereo (const juce::File& file, std::vector<float>& left, std
     return readMusic (file, maxSeconds, onOpen, onChunk);
 }
 
-juce::String writeAsWav (const juce::File& source, const juce::File& target)
+juce::String writeAsWav (const juce::File& source, const juce::File& target, const std::function<bool()>& shouldStop)
 {
     juce::WavAudioFormat wav;
     std::unique_ptr<juce::AudioFormatWriter> writer;
@@ -241,13 +257,16 @@ juce::String writeAsWav (const juce::File& source, const juce::File& target)
     // 곡이 일찍 끝난 덩어리도 쓴다 (끝에 무음이 조금 붙는다). 채널이 하나뿐인 곡은 양쪽에 같은 소리가 들어 있다.
     const auto onChunk = [&] (const MusicChunk& chunk)
     {
+        if (stopRequested (shouldStop))
+            return ko (stoppedText);
+
         return writer->writeFromAudioSampleBuffer (chunk.buffer, 0, chunk.numFrames) ? juce::String() : ko ("임시 파일을 쓰다가 실패했습니다");
     };
 
     return readMusic (source, 1200.0, onOpen, onChunk);
 }
 
-bool writeAsOgg (const juce::File& source, const juce::File& target)
+bool writeAsOgg (const juce::File& source, const juce::File& target, const std::function<bool()>& shouldStop)
 {
     auto input = source.createInputStream();
 
@@ -260,27 +279,45 @@ bool writeAsOgg (const juce::File& source, const juce::File& target)
     if (reader == nullptr)
         return false;
 
-    const auto temp = target.getSiblingFile (target.getFileName() + ".part");
-    temp.deleteFile();
+    // 쓰는 중인 파일은 이름 끝에 .part를 붙인다. 같은 곡을 다른 프로그램(채보 일괄 도구)이 함께 써도 부딪히지 않게 이름을 따로 짓는다.
+    const auto temp = target.getSiblingFile (target.getFileName() + "." + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()) + ".part");
+    auto ok = false;
 
     {
         std::unique_ptr<juce::OutputStream> stream = temp.createOutputStream();
 
-        if (stream == nullptr)
-            return false;
-
         juce::OggVorbisAudioFormat ogg;
         const auto quality = juce::jmin (6, ogg.getQualityOptions().size() - 1);
-        const auto writer = ogg.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (reader->sampleRate)
-                                                                                         .withNumChannels (static_cast<int> (reader->numChannels))
-                                                                                         .withBitsPerSample (16)
-                                                                                         .withQualityOptionIndex (quality));
+        std::unique_ptr<juce::AudioFormatWriter> writer;
 
-        if (writer == nullptr || ! writer->writeFromAudioReader (*reader, 0, reader->lengthInSamples))
-            return false;
+        if (stream != nullptr)
+            writer = ogg.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (reader->sampleRate)
+                                                                                  .withNumChannels (static_cast<int> (reader->numChannels))
+                                                                                  .withBitsPerSample (16)
+                                                                                  .withQualityOptionIndex (quality));
+
+        // 덩어리로 나눠 인코딩하며 멈추라는지 본다 (20분짜리 곡은 몇 초 걸린다).
+        if (writer != nullptr)
+        {
+            constexpr int chunk = 65536;
+            juce::AudioBuffer<float> buffer (static_cast<int> (reader->numChannels), chunk);
+            ok = true;
+
+            for (juce::int64 position = 0; ok && position < reader->lengthInSamples; position += chunk)
+            {
+                const auto count = static_cast<int> (std::min<juce::int64> (chunk, reader->lengthInSamples - position));
+                ok = ! stopRequested (shouldStop)
+                     && reader->read (&buffer, 0, count, position, true, true)
+                     && writer->writeFromAudioSampleBuffer (buffer, 0, count);
+            }
+        }
     }
 
-    return temp.moveFileTo (target);
+    if (ok && temp.moveFileTo (target))
+        return true;
+
+    temp.deleteFile();
+    return false;
 }
 
 std::unique_ptr<hvd::TrackData> readTrackData (const juce::File& file, double maxSeconds, juce::String& error)
