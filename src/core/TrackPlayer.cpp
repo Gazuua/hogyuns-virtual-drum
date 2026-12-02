@@ -58,6 +58,8 @@ const TrackData* TrackPlayer::popRetiredTrack() noexcept
 
 const TrackData* TrackPlayer::detachTrack() noexcept
 {
+    hasPendingTrack = false;    // 받아 두기만 한 곡도 넘겨준 쪽이 지운다
+    pendingTrack = nullptr;
     playing.store (false, std::memory_order_relaxed);
     length.store (0.0, std::memory_order_relaxed);
     position.store (0.0, std::memory_order_relaxed);
@@ -74,6 +76,28 @@ void TrackPlayer::setLoop (double startSeconds, double endSeconds, bool enabled)
     loopStart.store (std::max (0.0, startSeconds), std::memory_order_relaxed);
     loopEnd.store (std::max (0.0, endSeconds), std::memory_order_relaxed);
     loopEnabled.store (enabled && endSeconds > startSeconds, std::memory_order_relaxed);
+}
+
+void TrackPlayer::takeIncomingTracks() noexcept
+{
+    const TrackData* newTrack = nullptr;
+
+    while (incoming.pop (newTrack))
+    {
+        // 받아 두고 바꾸지 못한 곡은 들린 적이 없으니 바로 돌려준다.
+        if (hasPendingTrack && pendingTrack != nullptr && pendingTrack != track && pendingTrack != newTrack)
+            retired.push (pendingTrack);
+
+        pendingTrack = newTrack;
+        hasPendingTrack = true;
+    }
+
+    // 지금 곡이 들리지 않을 때 바꾼다. 들리는 중이면 render()가 먼저 10ms에 걸쳐 줄인다 (한 번에 끊으면 딸깍 소리가 난다).
+    if (hasPendingTrack && (track == nullptr || currentGain <= 1.0e-5f))
+    {
+        hasPendingTrack = false;
+        applyTrack (std::exchange (pendingTrack, nullptr));
+    }
 }
 
 void TrackPlayer::applyTrack (const TrackData* newTrack) noexcept
@@ -303,7 +327,8 @@ void TrackPlayer::generateFrame (int frameInBlock) noexcept
     analysisPosition = lineStart + hop * slope;
 
     // 마지막 조각의 뒤쪽 절반까지 다 내보낸 뒤에 끝난 것으로 본다. (끝을 넘은 부분은 무음으로 읽힌다)
-    if (analysisPosition >= static_cast<double> (numFrames + hop) && ! rewindPending)
+    // 다른 곡으로 바꾸려고 줄이는 중이면 재생 표시는 새 곡의 것이므로 건드리지 않는다.
+    if (analysisPosition >= static_cast<double> (numFrames + hop) && ! rewindPending && ! hasPendingTrack)
     {
         // 끝까지 재생했다. 남은 소리가 사라지면 render()가 처음으로 되돌린다.
         playing.store (false, std::memory_order_relaxed);
@@ -322,11 +347,8 @@ void TrackPlayer::render (float* left, float* right, int numFrames) noexcept
 {
     // 요청 쪽은 값을 바꾼 뒤 번호를 올린다. 번호를 먼저 읽으면 그 번호까지의 요청은 이번에 모두 보인다.
     const auto serial = requestSerial.load (std::memory_order_acquire);
-    const TrackData* newTrack = nullptr;
     lastLapFrame.store (-1, std::memory_order_relaxed);
-
-    while (incoming.pop (newTrack))
-        applyTrack (newTrack);
+    takeIncomingTracks();
 
     const auto noTrack = [this, serial]() noexcept
     {
@@ -341,12 +363,25 @@ void TrackPlayer::render (float* left, float* right, int numFrames) noexcept
         return;
     }
 
-    if (const auto target = seekRequest.exchange (noSeek, std::memory_order_acquire); target > noSeek * 0.5)
+    // 다른 곡으로 바꾸려고 지금 곡을 줄이는 중에는 이동을 받지 않는다. 바꾼 뒤의 곡에 쓴다.
+    auto target = hasPendingTrack ? noSeek : seekRequest.exchange (noSeek, std::memory_order_acquire);
+
+    if (target > noSeek * 0.5)
     {
         // 곡을 연 바로 뒤에 건 이동이면 그 곡이 방금 들어왔을 수 있다. 먼저 받아야 이동이 옛 곡에 쓰이고 사라지지 않는다.
-        while (incoming.pop (newTrack))
-            applyTrack (newTrack);
+        takeIncomingTracks();
 
+        // 받은 곡을 지금 곡을 줄인 뒤에 바꾸게 됐으면 이동도 그때 쓴다. 그 사이에 새 이동이 걸렸으면 그것을 둔다.
+        if (hasPendingTrack)
+        {
+            auto expected = noSeek;
+            seekRequest.compare_exchange_strong (expected, target, std::memory_order_acq_rel);
+            target = noSeek;
+        }
+    }
+
+    if (target > noSeek * 0.5)
+    {
         if (track == nullptr || track->frames() < 4)
         {
             noTrack();
@@ -360,12 +395,15 @@ void TrackPlayer::render (float* left, float* right, int numFrames) noexcept
         jumpTo (std::min (std::floor (target * track->sampleRate), last), flush);
     }
 
-    const auto wantPlay = playing.load (std::memory_order_relaxed);
+    // 다른 곡으로 바꾸려고 줄이는 중이면 지금 곡은 멈춘 것으로 친다. 받은 요청은 아직 쓰지 않았으므로 번호도 그대로 둔다.
+    const auto wantPlay = ! hasPendingTrack && playing.load (std::memory_order_relaxed);
     const auto targetGain = wantPlay ? gain.load (std::memory_order_relaxed) : 0.0f;
 
     renderStart.store (audibleFrame() / track->sampleRate, std::memory_order_relaxed);
     renderActive.store (wantPlay || currentGain > 1.0e-5f, std::memory_order_relaxed);
-    renderSerial.store (serial, std::memory_order_relaxed);
+
+    if (! hasPendingTrack)
+        renderSerial.store (serial, std::memory_order_relaxed);
 
     if (! wantPlay && currentGain <= 1.0e-5f)
     {

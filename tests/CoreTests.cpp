@@ -831,10 +831,11 @@ void testStealOrder()
         CHECK (block.left[100] > others + 0.0001f);                // 3ms가 지나기 전에는 아직 남아 있다
         CHECK (isNear (block.left[511], others, 1.0e-4f));         // 작은 소리만 빠졌다
 
-        // 줄어드는 중인 소리도 킷을 바꾸면 바로 멈춘다 (이전 킷의 샘플을 가리키지 않게).
+        // 줄어드는 중인 소리도 킷을 바꾸면 5ms 안에 끝난다 (바꾸기 전 킷은 그 뒤에 내려놓는다).
         hit (engine, 1);
         render (engine, 16);
         setKit (engine, kit);
+        render (engine, 512);
         CHECK (render (engine, 64).left[0] == 0.0f && engine.getActiveVoiceCount() == 0);
     }
 
@@ -936,9 +937,15 @@ void testKitSwap()
     CHECK (isNear (render (engine, 64).left[0], 1.0f));
     CHECK (engine.popRetiredKit() == nullptr);
 
+    // 킷을 바꾸면 울리던 소리는 5ms(240프레임)에 걸쳐 줄어 끝난다 (한 번에 끊으면 딸깍 소리가 난다).
+    // 옛 킷은 그 소리가 다 끝난 뒤에 돌려준다.
     setKit (engine, second);
     auto block = render (engine, 64);
-    CHECK (block.left[0] == 0.0f);    // 킷을 바꾸면 울리던 소리는 멈춘다
+    CHECK (block.left[0] > 0.9f && block.left[63] < block.left[0] && block.left[63] > 0.5f);
+    CHECK (engine.popRetiredKit() == nullptr);
+
+    block = render (engine, 512);
+    CHECK (block.left[200] == 0.0f);
     CHECK (engine.popRetiredKit() == &first);
     CHECK (engine.popRetiredKit() == nullptr);
 
@@ -948,6 +955,30 @@ void testKitSwap()
     CHECK (engine.detachKit() == &second);
     hit (engine, 0);
     CHECK (render (engine, 64).left[0] == 0.0f);
+
+    // 줄어드는 중에 또 바꾸면 남은 소리를 바로 멈추고, 새 킷이 아닌 두 킷을 모두 돌려준다
+    {
+        hvd::Kit third;
+        third.samples.push_back (makeConstantSample (0.25f, 10000));
+        third.pads.push_back (makePad ("a", 0));
+
+        hvd::Engine other;
+        other.prepare (48000.0);
+        setKit (other, first);
+        hit (other, 0);
+        render (other, 64);
+        setKit (other, second);
+        render (other, 64);    // first의 소리가 줄어드는 중
+        setKit (other, third);
+        hit (other, 0);
+        CHECK (isNear (render (other, 64).left[0], 0.25f));
+
+        const auto* retiredA = other.popRetiredKit();
+        const auto* retiredB = other.popRetiredKit();
+        CHECK ((retiredA == &first && retiredB == &second) || (retiredA == &second && retiredB == &first));
+        CHECK (other.popRetiredKit() == nullptr);
+        CHECK (other.detachKit() == &third);
+    }
 }
 
 void testQueueOverflow()
@@ -2889,9 +2920,10 @@ void testTrackPlayback()
     renderTrack (player, 256);
     CHECK (player.wasRenderActive());
 
+    // 들리던 곡은 10ms에 걸쳐 줄인 뒤에 닫는다
     player.setPlaying (false);
     player.setTrack (nullptr);
-    renderTrack (player, 256);
+    renderTrack (player, 1024);
     CHECK (player.popRetiredTrack() == &other);
     CHECK (player.getLength() == 0.0);
     CHECK (! player.wasRenderActive());
@@ -3127,10 +3159,10 @@ void testTrackRequests()
     CHECK (player.wasRenderActive() && std::abs (player.getRenderStartPosition() + 0.5) < 0.01);
     CHECK (isNear (static_cast<float> (player.getLength()), 3.0f, 1.0e-3f));
 
-    // 곡이 없어도 번호는 따라온다 (곡을 닫은 뒤에 기다리기만 하지 않게).
+    // 곡이 없어도 번호는 따라온다 (곡을 닫은 뒤에 기다리기만 하지 않게). 들리던 곡은 10ms에 걸쳐 줄인 뒤에 닫는다.
     player.setPlaying (false);
     player.setTrack (nullptr);
-    renderTrack (player, 256);
+    renderTrack (player, 1024);
     CHECK (player.getRenderSerial() == player.getRequestSerial() && ! player.wasRenderActive());
 
     player.detachTrack();
@@ -3219,6 +3251,13 @@ void testTrackSpeedPosition()
     // 들리는 소리도 그 위치에 있다: 0.25초마다 딸깍이 있는 곡을 0.7배로 틀어, 가장 크게 들린 자리를 위치로 바꿔 본다.
     // 속도를 바꾸는 창(약 46ms) 때문에 딸깍이 몇 번 겹쳐 나고, 맞춤 탐색 때문에 창 절반(약 11ms)까지 흔들린다.
     const auto clicks = makeClickTrack (0.25, 6.0, 48000.0);
+}
+
+/** 재생 중에 곡을 바꾸거나 닫으면 이전 곡을 짧게 줄인 뒤 바꾼다. 한 번에 끊으면 딸깍 소리가 난다. */
+void testTrackSwapFades()
+{
+    const auto track = makeSineTrack (440.0, 2.0, 48000.0);
+    const auto other = makeSineTrack (220.0, 3.0, 48000.0);
 
     hvd::TrackPlayer player;
     player.prepare (48000.0);
@@ -3433,6 +3472,34 @@ void testTrackPrepareAgain()
 
     renderTrack (player, 256);
     CHECK (std::abs (player.getRenderStartPosition() - (next + 5056.0 / 48000.0)) < 1.0e-9);
+    CHECK (player.setTrack (&track));
+    player.setPlaying (true);
+    renderTrack (player, 4800);
+
+    player.setPlaying (false);
+    CHECK (player.setTrack (&other));
+    auto block = renderTrack (player, 256);
+    CHECK (peakBetween (block.left, 0, 64) > 0.3f);                          // 바로 끊지 않는다
+    CHECK (peakBetween (block.left, 192, 256) < peakBetween (block.left, 0, 64));
+    CHECK (player.getRenderSerial() != player.getRequestSerial());          // 아직 바꾸지 않았다
+    CHECK (player.popRetiredTrack() == nullptr);
+
+    block = renderTrack (player, 1024);
+    CHECK (peakBetween (block.left, 512, 1024) == 0.0f);
+    CHECK (player.getRenderSerial() == player.getRequestSerial());
+    CHECK (player.popRetiredTrack() == &track);
+    CHECK (isNear (static_cast<float> (player.getLength()), 3.0f, 1.0e-3f));
+
+    // 바꿀 곡에 건 이동과 재생은 바꾼 뒤의 곡에 쓰인다
+    player.setPlaying (true);
+    renderTrack (player, 4800);
+    CHECK (player.setTrack (&track));
+    player.seek (1.0);
+    renderTrack (player, 1024);
+    CHECK (player.popRetiredTrack() == &other);
+    CHECK (player.getRenderSerial() == player.getRequestSerial() && player.getPosition() > 1.0 && player.getPosition() < 1.1);
+
+    player.detachTrack();
 }
 
 //==============================================================================
@@ -4538,6 +4605,7 @@ int hvd::runCoreTests (std::string& log)
         testTrackLoopSeam,
         testTrackSeekWhilePaused,
         testTrackPrepareAgain,
+        testTrackSwapFades,
         testLanes,
         testPadKinds,
         testStandardPads,

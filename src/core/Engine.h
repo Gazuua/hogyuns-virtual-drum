@@ -105,6 +105,7 @@ public:
     static constexpr int maxVoices = 256;
     static constexpr int maxReleasingVoices = 32;    // 빼앗긴 보이스가 짧게 줄어들며 끝나는 자리
     static constexpr double stealFadeSeconds = 0.003;
+    static constexpr double kitSwapFadeSeconds = 0.005;    // 킷을 바꿀 때 울리던 소리를 줄여 끝내는 시간
     static constexpr int maxPads = 128;
     static constexpr int maxRoundRobinLayers = 16;    // 레이어마다 따로 도는 샘플 차례. 이보다 많은 레이어는 차례를 나눠 쓴다
     static constexpr int maxScheduled = 512;
@@ -207,6 +208,7 @@ private:
         int group = -1;
         std::uint16_t pad = 0;
         bool sounded = false;              // 한 프레임이라도 냈는지. 아직 안 냈으면 빼앗을 때 줄일 필요 없이 비운다
+        bool retiring = false;             // 킷을 바꿀 때 울리던 소리 (옛 킷의 샘플). 다 끝나야 옛 킷을 내려놓는다
         float level = 0.0f;                // 최근에 낸 크기 (봉우리를 잡았다가 천천히 놓는다). 빼앗을 보이스를 고를 때 쓴다
         std::uint64_t serial = 0;          // 시작 순서. 가장 오래된 보이스를 찾는 데 쓴다
     };
@@ -252,6 +254,8 @@ private:
     void chokePad (std::uint16_t padIndex, int offset) noexcept;
     void stopAllVoices() noexcept;
     void stopAllRunners() noexcept;
+    bool fadeOutForKitSwap() noexcept;
+    void retire (const Kit* oldKit, const Kit* newKit) noexcept;
     Voice& allocateVoice (std::uint16_t padIndex, int offset) noexcept;
     void releaseStolenVoice (Voice& voice, int offset) noexcept;
     void mixVoice (Voice& voice, int numFrames) noexcept;
@@ -263,6 +267,7 @@ private:
 
     double sampleRate = 48000.0;
     const Kit* kit = nullptr;
+    const Kit* retiringKit = nullptr;      // 바꾸기 전의 킷. 그 샘플로 울리던 소리가 줄어 끝나면 내려놓는다
     std::uint32_t kitSerial = 0;           // 지금 킷의 번호
     std::uint64_t clock = 0;
     std::uint64_t serialCounter = 0;

@@ -135,6 +135,7 @@ private:
     void jumpTo (double frame, bool flush) noexcept;
     void resetStretch() noexcept;
     double rewindTarget() const noexcept;
+    void takeIncomingTracks() noexcept;
     double audibleFrame() const noexcept;
     void generateFrame (int frameInBlock) noexcept;
     void noteSeam (int frameInBlock) noexcept;
@@ -144,6 +145,8 @@ private:
 
     // 오디오 스레드 쪽 상태
     const TrackData* track = nullptr;
+    const TrackData* pendingTrack = nullptr;    // 받아 두고 아직 바꾸지 않은 곡 (지금 곡이 줄어드는 중). nullptr이면 곡 닫기
+    bool hasPendingTrack = false;
     int window = 2048;
     int hop = 1024;
     double analysisPosition = 0.0;      // 다음 조각을 읽을 원본 위치 (프레임). jumped이면 다음 조각의 처음에서 들릴 위치

@@ -163,6 +163,7 @@ const Kit* Engine::detachKit() noexcept
     runnerResets.fetch_add (1, std::memory_order_release);
     numScheduled = 0;
     kitSerial = 0;
+    retiringKit = nullptr;    // 가리키는 보이스가 없다. 지우는 것은 넘겨준 쪽이 한다
     return std::exchange (kit, nullptr);
 }
 
@@ -274,6 +275,7 @@ void Engine::renderBlock (float* left, float* right, float* click, int numFrames
 
     auto active = 0;
     auto span = 0;
+    auto retiringLeft = 0;
 
     for (int i = 0; i < voiceSpan; ++i)
     {
@@ -288,6 +290,7 @@ void Engine::renderBlock (float* left, float* right, float* click, int numFrames
         {
             ++active;
             span = i + 1;
+            retiringLeft += voice.retiring ? 1 : 0;
         }
     }
 
@@ -301,10 +304,17 @@ void Engine::renderBlock (float* left, float* right, float* click, int numFrames
         mixVoice (voice, numFrames);
 
         if (voice.sample != nullptr)
+        {
             ++active;
+            retiringLeft += voice.retiring ? 1 : 0;
+        }
     }
 
     activeVoices.store (active, std::memory_order_relaxed);
+
+    // 바꾸기 전 킷의 샘플로 울리던 소리가 다 끝났으면 그 킷을 내려놓는다.
+    if (retiringKit != nullptr && retiringLeft == 0)
+        retire (std::exchange (retiringKit, nullptr), kit);
 
     // 이펙트는 드럼 소리에만 건다. 메트로놈은 그 뒤에 더한다.
     fx.process (buses->left.data(), buses->right.data(), buses->sendLeft.data(), buses->sendRight.data(),
@@ -388,16 +398,24 @@ void Engine::handle (const EngineCommand& command) noexcept
 
         case EngineCommand::Type::setKit:
         {
-            // 이전 킷의 샘플을 가리키는 보이스가 남지 않게 바로 멈춘다.
-            stopAllVoices();
+            // 울리던 소리는 짧게 줄여 끝낸다 (한 번에 끊으면 딸깍 소리가 난다). 옛 킷은 그 소리가 다 끝난 뒤에 내려놓는다.
+            // 줄어드는 중에 또 바꾸면 어느 보이스가 어느 킷의 것인지 따로 적지 않았으므로 남은 소리를 바로 멈추고 내려놓는다.
+            if (retiringKit != nullptr)
+            {
+                stopAllVoices();
+                retire (std::exchange (retiringKit, nullptr), command.kit);
+            }
+
             stopAllRunners();
             runnerResets.fetch_add (1, std::memory_order_release);
             numScheduled = 0;
             for (auto& turns : roundRobin)
                 turns.fill (0);
 
-            if (kit != nullptr && kit != command.kit)
-                retiredKits->push (kit);
+            if (fadeOutForKitSwap() && kit != command.kit)
+                retiringKit = kit;
+            else
+                retire (kit, command.kit);
 
             kit = command.kit;
             kitSerial = kit != nullptr ? kit->serial : 0;
@@ -687,6 +705,48 @@ void Engine::stopAllVoices() noexcept
     activeVoices.store (0, std::memory_order_relaxed);
 }
 
+bool Engine::fadeOutForKitSwap() noexcept
+{
+    const auto fadeStep = static_cast<float> (1.0 / std::max (1.0, kitSwapFadeSeconds * sampleRate));
+    auto fading = false;
+
+    const auto fadeOut = [&fading, fadeStep] (Voice& voice) noexcept
+    {
+        if (voice.sample == nullptr)
+            return;
+
+        // 아직 한 프레임도 내지 않은 소리는 줄일 필요 없이 비운다.
+        if (! voice.sounded || voice.startOffset > 0)
+        {
+            voice.sample = nullptr;
+            return;
+        }
+
+        if (voice.fadeStep < fadeStep)
+        {
+            voice.fadeStep = fadeStep;
+            voice.fadeDelay = 0;
+        }
+
+        voice.retiring = true;
+        fading = true;
+    };
+
+    for (int i = 0; i < voiceSpan; ++i)
+        fadeOut (voices[static_cast<std::size_t> (i)]);
+
+    for (auto& voice : releasing)
+        fadeOut (voice);
+
+    return fading;
+}
+
+void Engine::retire (const Kit* oldKit, const Kit* newKit) noexcept
+{
+    if (oldKit != nullptr && oldKit != newKit)
+        retiredKits->push (oldKit);
+}
+
 void Engine::stopAllRunners() noexcept
 {
     for (auto& runner : runners)
@@ -894,6 +954,7 @@ bool Engine::playPad (std::uint16_t padIndex, float velocity, int offset, float 
     voice.group = pad.group;
     voice.pad = padIndex;
     voice.sounded = false;
+    voice.retiring = false;
     voice.level = 0.0f;
     voice.serial = ++serialCounter;
     return true;
