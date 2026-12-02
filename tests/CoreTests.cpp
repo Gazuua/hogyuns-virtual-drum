@@ -596,6 +596,35 @@ void testRoundRobin()
         hit (engine, 0);
         CHECK (isNear (render (engine, 32).left[0], value));
     }
+
+    // 두 레이어를 번갈아 쳐도 레이어마다 따로 돈다 (카운터가 패드에 하나면 레이어마다 한 샘플만 나온다).
+    hvd::Kit layered;
+    layered.samples.push_back (makeConstantSample (0.1f, 16));     // 약한 레이어
+    layered.samples.push_back (makeConstantSample (0.2f, 16));
+    layered.samples.push_back (makeConstantSample (0.6f, 16));     // 센 레이어
+    layered.samples.push_back (makeConstantSample (0.8f, 16));
+
+    hvd::Pad snare;
+    snare.id = "snare";
+    hvd::Layer soft;
+    soft.upTo = 0.5f;
+    soft.nominal = 0.5f;
+    soft.samples = { 0, 1 };
+    hvd::Layer hard;
+    hard.samples = { 2, 3 };
+    snare.layers = { soft, hard };
+    layered.pads.push_back (snare);
+
+    setKit (engine, layered);
+
+    const std::pair<float, float> alternating[] = { { 0.5f, 0.1f }, { 1.0f, 0.6f }, { 0.5f, 0.2f }, { 1.0f, 0.8f },
+                                                    { 0.5f, 0.1f }, { 1.0f, 0.6f } };
+
+    for (const auto& [velocity, value] : alternating)
+    {
+        hit (engine, 0, velocity);
+        CHECK (isNear (render (engine, 32).left[0], value));
+    }
 }
 
 void testLayers()

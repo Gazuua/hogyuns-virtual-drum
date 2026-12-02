@@ -90,6 +90,7 @@ public:
     static constexpr int maxReleasingVoices = 32;    // 빼앗긴 보이스가 짧게 줄어들며 끝나는 자리
     static constexpr double stealFadeSeconds = 0.003;
     static constexpr int maxPads = 128;
+    static constexpr int maxRoundRobinLayers = 16;    // 레이어마다 따로 도는 샘플 차례. 이보다 많은 레이어는 차례를 나눠 쓴다
     static constexpr int maxScheduled = 512;
     static constexpr int maxRunners = 32;
     static constexpr int maxBlockFrames = 1024;    // 이보다 큰 블록은 나눠서 처리한다
@@ -247,7 +248,7 @@ private:
     std::array<ScheduledHit, maxScheduled> scheduled {};
     int numScheduled = 0;
     std::array<Runner, maxRunners> runners {};
-    std::array<std::uint32_t, maxPads> roundRobin {};
+    std::array<std::array<std::uint32_t, maxRoundRobinLayers>, maxPads> roundRobin {};    // [패드][레이어]
     std::array<PadParams, maxPads> padParams {};
     std::unique_ptr<Buses> buses = std::make_unique<Buses>();
     MasterFx fx;

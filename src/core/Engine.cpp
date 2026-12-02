@@ -320,7 +320,8 @@ void Engine::handle (const EngineCommand& command) noexcept
             stopAllVoices();
             stopAllRunners();
             numScheduled = 0;
-            roundRobin.fill (0);
+            for (auto& turns : roundRobin)
+                turns.fill (0);
 
             if (kit != nullptr && kit != command.kit)
                 retiredKits->push (kit);
@@ -733,8 +734,10 @@ bool Engine::playPad (std::uint16_t padIndex, float velocity, int offset, float 
     if (layer->samples.empty())
         return false;
 
-    // 같은 레이어 안에서는 칠 때마다 다음 샘플로 넘어간다.
-    const auto turn = roundRobin[padIndex]++;
+    // 같은 레이어 안에서는 칠 때마다 다음 샘플로 넘어간다. 차례는 레이어마다 따로 센다.
+    // 패드에 하나면 레이어를 늘 같은 순서로 오가는 연타(악센트, 버즈)에서 레이어마다 같은 샘플만 나온다.
+    const auto layerIndex = static_cast<std::size_t> (layer - pad.layers.data());
+    const auto turn = roundRobin[padIndex][layerIndex % static_cast<std::size_t> (maxRoundRobinLayers)]++;
     const auto sampleIndex = layer->samples[turn % layer->samples.size()];
 
     if (sampleIndex >= kit->samples.size() || kit->samples[sampleIndex] == nullptr)
@@ -751,7 +754,7 @@ bool Engine::playPad (std::uint16_t padIndex, float velocity, int offset, float 
 
     // 레이어를 바꾸는 세기에서 녹음된 크기 차이만큼 소리가 뛰지 않게 잇는다.
     if (pad.layers.size() > 1 && smoothLayerSteps.load (std::memory_order_relaxed))
-        gain *= std::pow (10.0f, layerStepCorrectionDb (pad, static_cast<std::size_t> (layer - pad.layers.data()), velocity, params.velocityCurve) / 20.0f);
+        gain *= std::pow (10.0f, layerStepCorrectionDb (pad, layerIndex, velocity, params.velocityCurve) / 20.0f);
     auto step = sample.sampleRate / sampleRate * static_cast<double> (params.pitchRatio);
 
     // 휴머나이즈: 칠 때마다 음량과 음높이를 조금씩 다르게 한다.
