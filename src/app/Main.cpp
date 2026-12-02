@@ -1430,6 +1430,64 @@ bool checkPracticeLogGenerated (const juce::File& folder, const juce::File& song
     return ok;
 }
 
+/** 문제 띠와 설정 창의 문구: 한국어로, 전체 경로와 파일 속 키 이름 없이. 샘플 폴더를 옮겨 파일이 없으면 "파일 없음"으로,
+    까닭마다 한 줄로 알린다. 띠의 줄이 잘려도 툴팁으로 전부 읽힌다. 메인 화면을 만든 뒤에 부른다 (설정 창 문구). */
+bool checkProblemText (const juce::File& temp, juce::String& report)
+{
+    report << "\n[problem text]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const char* what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    // 샘플 폴더를 옮겨 버린 킷 (프리셋이 쓰는 ../default 폴더가 없어진 것과 같다)
+    const auto folder = temp.getChildFile ("moved-kit");
+    folder.createDirectory();
+    const auto kitFile = folder.getChildFile ("kit.json");
+    kitFile.replaceWithText (R"({"name": "moved", "pads": [
+        {"id": "kick", "name": "Kick", "samples": ["../gone/kick_1.wav", "../gone/kick_2.wav"]},
+        {"id": "snare", "name": "Snare", "samples": ["../gone/snare_1.wav"]}]})");
+
+    const auto kit = loadKit (kitFile);
+    const auto kitText = kit.warnings.joinIntoString (" / ");
+    report << "kit warnings: " << kitText << "\n";
+    expect (kit.kit != nullptr && kit.warnings.contains (ko ("샘플 3개: 파일 없음 (kick_1.wav 등)")),
+            "missing samples are told as missing files, in one line");
+    expect (kit.warnings.contains (ko ("Kick: 낼 소리가 없음")), "pads are told by their names");
+    expect (! kitText.contains ("gone") && ! kitText.contains (temp.getFullPathName()), "kit warnings carry no folder paths");
+
+    const auto missing = loadKit (temp.getChildFile ("no-kit").getChildFile ("kit.json"));
+    expect (missing.kit == nullptr && missing.error == ko ("kit.json이 없음: no-kit"), "a missing kit file is told by its folder name");
+
+    // 키 배열: 화면의 키 이름으로
+    hvd::MappingSpec spec;
+    hvd::BindingSpec binding;
+    binding.key = "KeyP";
+    binding.pads = { "no_such_pad" };
+    spec.bindings.push_back (binding);
+
+    std::vector<std::string> warnings;
+    hvd::resolveMapping (spec, *kit.kit, warnings);
+    const auto keyText = warnings.empty() ? juce::String() : fromUtf8 (warnings.front());
+    report << "keymap warning: " << keyText << "\n";
+    expect (keyText.startsWith (ko ("P 키: ")) && ! keyText.contains ("KeyP"), "keymap warnings name the key as it is shown");
+
+    // 띠가 좁아 잘린 줄도 툴팁으로 읽는다
+    NoticeBand band;
+    band.setLines ({ keyText, kitText });
+    expect (band.getTooltip().contains (keyText) && band.getTooltip().contains (kitText), "the problem band shows every line in full as a tooltip");
+
+    // 설정 창 (JUCE의 장치 고르기) 문구
+    expect (TRANS ("Audio buffer size:") == ko ("버퍼 크기") && TRANS ("Active MIDI inputs:") == ko ("MIDI 입력"),
+            "the audio settings speak Korean");
+
+    folder.deleteRecursively();
+    return ok;
+}
+
 /** 자체 검사가 남긴 연주 로그를 읽어, 친 것과 그때의 상황이 제대로 적혔는지 본다.
     takeHits는 키로 친 타격의 수(단타 8번 + 반복 키), songNotes는 마지막에 시범 연주한 곡의 채보다. */
 bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd::ChartNote>& songNotes, juce::String& report)
@@ -2683,6 +2741,7 @@ private:
                 auto& practice = dynamic_cast<PracticePage&> (headless->getPage (MainComponent::pageIndexFromName ("practice")));
                 test->ok = checkPracticeLog (test->temp.getChildFile ("logs"), session.getCharts().getSong (test->songIndex).file, songChart, test->report) && test->ok;
                 test->ok = checkPracticeLogGenerated (test->temp.getChildFile ("logs-v3"), session.getCharts().getSong (test->songIndex).file, songChart, test->report) && test->ok;
+                test->ok = checkProblemText (test->temp, test->report) && test->ok;
                 headless->showPage (MainComponent::pageIndexFromName ("practice"));
                 test->expect (practice.getNumTakes() == 2, "practice page lists the takes found in the log folder");
                 test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws a take");

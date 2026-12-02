@@ -8,6 +8,7 @@
 #include "SampleCache.h"
 #include "core/Engine.h"
 #include "core/StandardPads.h"
+#include "Text.h"
 
 namespace
 {
@@ -61,9 +62,10 @@ KitLoadResult loadKit (const juce::File& kitFile)
 {
     KitLoadResult result;
 
+    // 경고와 오류는 화면에 그대로 나온다. 전체 경로 대신 폴더와 파일 이름만 적는다.
     if (! kitFile.existsAsFile())
     {
-        result.error = "kit file not found: " + kitFile.getFullPathName();
+        result.error = ko ("kit.json이 없음: ") + kitFile.getParentDirectory().getFileName();
         return result;
     }
 
@@ -72,7 +74,7 @@ KitLoadResult loadKit (const juce::File& kitFile)
 
     if (parsed.failed())
     {
-        result.error = "kit.json: " + parsed.getErrorMessage();
+        result.error = ko ("kit.json 형식 오류: ") + parsed.getErrorMessage();
         return result;
     }
 
@@ -80,7 +82,7 @@ KitLoadResult loadKit (const juce::File& kitFile)
 
     if (padsArray == nullptr)
     {
-        result.error = "kit.json has no \"pads\" list";
+        result.error = ko ("kit.json에 pads 목록이 없음");
         return result;
     }
 
@@ -132,6 +134,7 @@ KitLoadResult loadKit (const juce::File& kitFile)
     }
 
     std::map<juce::String, std::uint32_t> loadedSamples;
+    std::map<juce::String, juce::StringArray> failedSamples;    // 못 읽은 까닭 → 파일 이름들. 다 읽은 뒤 까닭마다 한 줄로 알린다
     juce::int64 trimmedFramesTotal = 0;
     auto trimmedMsTotal = 0.0;
 
@@ -145,7 +148,7 @@ KitLoadResult loadKit (const juce::File& kitFile)
 
         if (file.sample == nullptr)
         {
-            result.warnings.add (relativePath + ": " + file.error);
+            failedSamples[file.error].addIfNotAlreadyThere (folder.getChildFile (relativePath).getFileName());
             return -1;
         }
 
@@ -175,7 +178,7 @@ KitLoadResult loadKit (const juce::File& kitFile)
 
         if (kit->groupNames.size() >= static_cast<std::size_t> (hvd::Kit::maxGroups))
         {
-            result.warnings.add ("too many choke groups, ignoring: " + name);
+            result.warnings.add (ko ("초크 그룹이 너무 많아 뺌: ") + name);
             return -1;
         }
 
@@ -195,7 +198,7 @@ KitLoadResult loadKit (const juce::File& kitFile)
     {
         if (kit->pads.size() >= static_cast<std::size_t> (hvd::Engine::maxPads))
         {
-            result.warnings.add ("too many pads, the rest are ignored");
+            result.warnings.add (ko ("패드가 ") + juce::String (hvd::Engine::maxPads) + ko ("개를 넘어 나머지는 뺌"));
             break;
         }
 
@@ -204,13 +207,14 @@ KitLoadResult loadKit (const juce::File& kitFile)
 
         if (pad.id.empty())
         {
-            result.warnings.add ("a pad without \"id\" was skipped");
+            result.warnings.add (ko ("id가 없는 패드를 뺌"));
             continue;
         }
 
         if (kit->findPad (pad.id) >= 0)
         {
-            result.warnings.add ("duplicate pad id skipped: " + juce::String (pad.id));
+            const auto shownName = padVar["name"].toString();
+            result.warnings.add (ko ("같은 id의 패드를 뺌: ") + (shownName.isNotEmpty() ? shownName : fromUtf8 (pad.id)));
             continue;
         }
 
@@ -276,7 +280,7 @@ KitLoadResult loadKit (const juce::File& kitFile)
         }
 
         if (pad.layers.empty())
-            result.warnings.add ("pad has no playable samples: " + juce::String (pad.id));
+            result.warnings.add (fromUtf8 (pad.name) + ko (": 낼 소리가 없음"));
 
         // 레이어의 크기: 번갈아 쓰는 샘플들의 크기(dB) 평균
         for (auto& layer : pad.layers)
@@ -291,6 +295,14 @@ KitLoadResult loadKit (const juce::File& kitFile)
         }
 
         kit->pads.push_back (std::move (pad));
+    }
+
+    for (const auto& [reason, names] : failedSamples)
+    {
+        if (names.size() == 1)
+            result.warnings.add (ko ("샘플 ") + names[0] + ": " + reason);
+        else
+            result.warnings.add (ko ("샘플 ") + juce::String (names.size()) + ko ("개: ") + reason + " (" + names[0] + ko (" 등)"));
     }
 
     // "sympathy": { "kick": 1.0, "tom_floor": 0.5 } — 그 패드들을 치면 이 패드가 함께 작게 울린다 (스네어 울림).
@@ -308,7 +320,7 @@ KitLoadResult loadKit (const juce::File& kitFile)
 
             if (trigger < 0 || trigger == resonator)
             {
-                result.warnings.add ("unknown pad in \"sympathy\": " + entry.name.toString());
+                result.warnings.add (ko ("함께 울릴 패드를 찾지 못함: ") + entry.name.toString());
                 continue;
             }
 

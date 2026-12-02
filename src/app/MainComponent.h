@@ -12,14 +12,15 @@
 #include "Ui.h"
 
 /** 문제 목록 띠. 화면 내용 아래에 한 줄(headerHeight)로 뜨고, 누르면 펼쳐 내용 위로 자라고 다시 누르면 접는다. */
-class NoticeBand final : public juce::Component
+class NoticeBand final : public juce::Component,
+                         public juce::SettableTooltipClient
 {
 public:
     static constexpr int headerHeight = 28;    // 접었을 때의 높이
 
     NoticeBand();
 
-    /** 보일 줄들. 비어 있으면 숨긴다. 바뀌었으면 true. */
+    /** 보일 줄들. 비어 있으면 숨긴다. 바뀌었으면 true. 줄이 길어 잘려도 툴팁으로 전부 볼 수 있다. */
     bool setLines (const juce::StringArray& newLines);
 
     /** 지금(접힘/펼침) 필요한 높이. */
@@ -39,6 +40,9 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NoticeBand)
 };
+
+/** 오디오·MIDI 설정 창(JUCE의 장치 고르기)의 영어 문구를 한국어로 바꿔 둔다. 장치 종류와 장치 이름은 Windows가 주는 그대로다. */
+void useKoreanDeviceSettingsText();
 
 /** 메인 화면. 위 한 줄에 탭과 트랜스포트(전체 음량, 템포, 메트로놈)와 설정, 가운데에 고른 화면
     (연주, 킷, 키 배열, 믹서, 반주·녹음, 리듬 게임, 연습 기록), 아래에 한 줄짜리 상태 표시줄을 둔다. */

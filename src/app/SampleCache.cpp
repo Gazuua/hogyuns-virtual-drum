@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "core/Loudness.h"
+#include "Text.h"
 
 namespace
 {
@@ -78,13 +79,13 @@ bool decodeFile (juce::AudioFormatManager& formats, const juce::File& file,
 
     if (reader == nullptr)
     {
-        error = "unsupported or unreadable audio file";
+        error = file.existsAsFile() ? ko ("읽을 수 없는 형식") : ko ("파일 없음");
         return false;
     }
 
     if (reader->sampleRate <= 0.0 || reader->lengthInSamples < 4)
     {
-        error = "empty audio file";
+        error = ko ("빈 파일");
         return false;
     }
 
@@ -96,7 +97,7 @@ bool decodeFile (juce::AudioFormatManager& formats, const juce::File& file,
 
     if (! reader->read (&buffer, 0, frames, 0, true, true))
     {
-        error = "could not decode";
+        error = ko ("읽다가 실패");
         return false;
     }
 
@@ -104,7 +105,7 @@ bool decodeFile (juce::AudioFormatManager& formats, const juce::File& file,
 
     if (frames - trimmedFrames < 4)
     {
-        error = "no sound in file";
+        error = ko ("소리 없음");
         return false;
     }
 

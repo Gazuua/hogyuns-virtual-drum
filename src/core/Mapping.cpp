@@ -34,6 +34,15 @@ Interval beatsInterval (float beats) noexcept
     return interval;
 }
 
+/** 경고에 쓰는 키 이름: 화면의 이름 (예: "Q 키"). 모르는 이름이면 파일에 적힌 그대로. 경고는 화면에 그대로 나온다. */
+std::string keyText (const std::string& name)
+{
+    if (const auto key = keyFromName (name))
+        return keyLabel (*key) + " 키";
+
+    return "'" + name + "' 키";
+}
+
 /** 더블, 플램의 간격: 박 표기가 있으면 그것을, 없으면 밀리초를, 그것도 없으면 기본값을 쓴다. */
 Interval gapInterval (const BindingSpec& binding, float defaultMs, std::vector<std::string>& warnings)
 {
@@ -42,7 +51,7 @@ Interval gapInterval (const BindingSpec& binding, float defaultMs, std::vector<s
         if (const auto beats = parseBeats (binding.gap); beats > 0.0f)
             return beatsInterval (beats);
 
-        warnings.push_back ("cannot read gap '" + binding.gap + "' on key " + binding.key);
+        warnings.push_back (keyText (binding.key) + ": 읽을 수 없는 간격 '" + binding.gap + "'");
     }
 
     return millisecondsInterval (binding.gapMs > 0.0f ? binding.gapMs : defaultMs);
@@ -66,7 +75,7 @@ Interval repeatInterval (const BindingSpec& binding, const Interval& fallback, s
         if (const auto beats = parseBeats (binding.rate); beats > 0.0f)
             return beatsInterval (beats);
 
-        warnings.push_back ("cannot read rate '" + binding.rate + "' on key " + binding.key);
+        warnings.push_back (keyText (binding.key) + ": 읽을 수 없는 반복 간격 '" + binding.rate + "'");
     }
 
     if (binding.intervalMs > 0.0f)
@@ -163,13 +172,13 @@ bool buildStroke (const BindingSpec& binding, Stroke& stroke, std::vector<std::s
 
         if (stroke.numSteps == 0)
         {
-            warnings.push_back ("pattern on key " + binding.key + " has no steps");
+            warnings.push_back (keyText (binding.key) + ": 스텝이 없는 패턴");
             return false;
         }
     }
     else
     {
-        warnings.push_back ("unknown stroke '" + name + "' on key " + binding.key);
+        warnings.push_back (keyText (binding.key) + ": 모르는 주법 '" + name + "'");
         return false;
     }
 
@@ -237,7 +246,7 @@ std::shared_ptr<const Mapping> resolveMapping (const MappingSpec& spec,
         const auto index = kit.findPad (padId);
 
         if (index < 0)
-            warnings.push_back ("unknown pad '" + padId + "' on key " + keyName);
+            warnings.push_back (keyText (keyName) + ": 킷에 없는 패드 '" + padId + "'");
 
         return index;
     };
@@ -248,7 +257,7 @@ std::shared_ptr<const Mapping> resolveMapping (const MappingSpec& spec,
 
         if (! key.has_value())
         {
-            warnings.push_back ("unknown key: " + binding.key);
+            warnings.push_back ("모르는 키 이름 '" + binding.key + "'");
             continue;
         }
 
@@ -263,7 +272,7 @@ std::shared_ptr<const Mapping> resolveMapping (const MappingSpec& spec,
                 continue;
 
             if (binding.pads.empty())
-                warnings.push_back ("key " + binding.key + " has no pads");
+                warnings.push_back (keyText (binding.key) + ": 칠 패드를 적지 않음");
 
             for (const auto& padId : binding.pads)
             {
@@ -288,7 +297,7 @@ std::shared_ptr<const Mapping> resolveMapping (const MappingSpec& spec,
         else if (binding.action == "choke")
         {
             if (binding.pads.empty())
-                warnings.push_back ("key " + binding.key + " has no pads");
+                warnings.push_back (keyText (binding.key) + ": 멈출 패드를 적지 않음");
 
             for (const auto& padId : binding.pads)
             {
@@ -375,7 +384,7 @@ std::shared_ptr<const Mapping> resolveMapping (const MappingSpec& spec,
         }
         else
         {
-            warnings.push_back ("unknown action '" + binding.action + "' on key " + binding.key);
+            warnings.push_back (keyText (binding.key) + ": 모르는 동작 '" + binding.action + "'");
         }
     }
 

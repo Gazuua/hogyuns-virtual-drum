@@ -123,7 +123,8 @@ float defaultGapMs (std::string_view stroke) noexcept;
     읽지 못하면 0을 돌려준다. */
 float parseBeats (const std::string& text) noexcept;
 
-/** 이름으로 적힌 키 배열을 킷에 맞춰 푼다. 모르는 키나 패드는 건너뛰고 warnings에 적는다. */
+/** 이름으로 적힌 키 배열을 킷에 맞춰 푼다. 모르는 키나 패드는 건너뛰고 warnings에 적는다.
+    경고는 화면에 그대로 보여 줄 한국어 문장(UTF-8)이다. 키는 화면의 이름(keyLabel)으로 적는다. */
 std::shared_ptr<const Mapping> resolveMapping (const MappingSpec& spec,
                                                const Kit& kit,
                                                std::vector<std::string>& warnings);

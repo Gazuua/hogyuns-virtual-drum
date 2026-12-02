@@ -1,6 +1,7 @@
 #include "KeymapLoader.h"
 
 #include "Json.h"
+#include "Text.h"
 
 namespace
 {
@@ -18,9 +19,10 @@ KeymapLoadResult loadKeymap (const juce::File& keymapFile)
 {
     KeymapLoadResult result;
 
+    // 오류는 화면에 그대로 나온다. 전체 경로 대신 파일 이름만 적는다.
     if (! keymapFile.existsAsFile())
     {
-        result.error = "keymap file not found: " + keymapFile.getFullPathName();
+        result.error = ko ("키 배열 파일이 없음: ") + keymapFile.getFileName();
         return result;
     }
 
@@ -29,7 +31,7 @@ KeymapLoadResult loadKeymap (const juce::File& keymapFile)
 
     if (parsed.failed())
     {
-        result.error = keymapFile.getFileName() + ": " + parsed.getErrorMessage();
+        result.error = keymapFile.getFileName() + ko (" 형식 오류: ") + parsed.getErrorMessage();
         return result;
     }
 
@@ -37,7 +39,7 @@ KeymapLoadResult loadKeymap (const juce::File& keymapFile)
 
     if (bindings == nullptr)
     {
-        result.error = keymapFile.getFileName() + " has no \"bindings\" list";
+        result.error = keymapFile.getFileName() + ko ("에 bindings 목록이 없음");
         return result;
     }
 
@@ -56,7 +58,7 @@ KeymapLoadResult loadKeymap (const juce::File& keymapFile)
 
         if (binding.key.empty())
         {
-            result.warnings.add ("a binding without \"key\" was skipped");
+            result.warnings.add (ko ("key가 없는 줄을 뺌"));
             continue;
         }
 

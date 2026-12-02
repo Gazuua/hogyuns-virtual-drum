@@ -626,7 +626,7 @@ bool Session::saveKit (bool reload)
     if (! kitDocument.save())
     {
         kitMessages.addIfNotAlreadyThere (kitDocument.hasReadError() ? ko ("킷 파일을 읽지 못해 바꾼 것을 저장하지 않았습니다")
-                                                                     : ko ("킷 파일을 저장하지 못했습니다: ") + getKitFile().getFullPathName());
+                                                                     : ko ("킷 파일을 저장하지 못했습니다: ") + kitFolder.getFileName());
         updateMessages();
         sendChangeMessage();
         return false;
@@ -835,7 +835,7 @@ bool Session::saveKeymap()
     if (! ok)
     {
         keymapMessages.add (keymapDocument.hasReadError() ? ko ("키 배열 파일을 읽지 못해 바꾼 것을 저장하지 않았습니다")
-                                                          : ko ("키 배열 파일을 저장하지 못했습니다: ") + keymapFile.getFullPathName());
+                                                          : ko ("키 배열 파일을 저장하지 못했습니다: ") + keymapFile.getFileNameWithoutExtension());
         updateMessages();
     }
 

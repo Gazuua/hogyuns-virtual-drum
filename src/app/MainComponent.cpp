@@ -110,6 +110,46 @@ void keepKeyboardFocus (juce::Component& main)
 
 } // namespace
 
+void useKoreanDeviceSettingsText()
+{
+    // JUCE는 이 문구들을 TRANS()로 찾는다. 장치 고르기를 만들기 전에 둔다.
+    static const char* const pairs[][2] = {
+        { "Audio device type:", "장치 종류" },
+        { "Output:", "출력" },
+        { "Device:", "장치" },
+        { "Input:", "입력" },
+        { "Sample rate:", "샘플레이트" },
+        { "Audio buffer size:", "버퍼 크기" },
+        { "Active output channels:", "출력 채널" },
+        { "Active input channels:", "입력 채널" },
+        { "(no audio output channels found)", "(출력 채널 없음)" },
+        { "(no audio input channels found)", "(입력 채널 없음)" },
+        { "Active MIDI inputs:", "MIDI 입력" },
+        { "No MIDI inputs available", "MIDI 입력 장치 없음" },
+        { "MIDI Output:", "MIDI 출력" },
+        { "none", "없음" },
+        { "Test", "시험음" },
+        { "Plays a test tone", "시험음 내기" },
+        { "Control Panel", "제어판" },
+        { "Opens the device's own control panel", "장치의 제어판 열기" },
+        { "Reset Device", "장치 다시 열기" },
+        { "Resets the audio interface - sometimes needed after changing a device's properties in its custom control panel",
+          "장치 제어판에서 설정을 바꾼 뒤에 필요할 수 있음" },
+        { "Show advanced settings...", "고급 설정" },
+        { "Bluetooth MIDI", "블루투스 MIDI" },
+        { "Scan for bluetooth MIDI devices", "블루투스 MIDI 장치 찾기" },
+        { "Error when trying to open audio device!", "오디오 장치를 열지 못했습니다" },
+        { "OK", "확인" },
+    };
+
+    juce::String text ("language: Korean");
+
+    for (const auto& pair : pairs)
+        text << juce::newLine << "\"" << pair[0] << "\" = \"" << ko (pair[1]) << "\"";
+
+    juce::LocalisedStrings::setCurrentMappings (new juce::LocalisedStrings (text, false));
+}
+
 //==============================================================================
 NoticeBand::NoticeBand()
 {
@@ -124,6 +164,7 @@ bool NoticeBand::setLines (const juce::StringArray& newLines)
         return false;
 
     lines = newLines;
+    setTooltip (lines.joinIntoString (juce::newLine));    // 띠가 좁아 끝이 잘린 줄도 전부 읽을 수 있게
 
     if (lines.isEmpty())
         expanded = false;
@@ -207,6 +248,7 @@ void NoticeBand::mouseUp (const juce::MouseEvent& event)
 MainComponent::MainComponent (const Options& options)
     : session (options)
 {
+    useKoreanDeviceSettingsText();
     pages[0] = std::make_unique<PlayPage> (session);
     pages[1] = std::make_unique<KitPage> (session);
     pages[2] = std::make_unique<KeysPage> (session);

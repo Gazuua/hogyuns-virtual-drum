@@ -179,6 +179,9 @@ void testKeyCodes()
     CHECK (hvd::keyFromName ("F24") == hvd::KeyCode { 0x76 });
     CHECK (hvd::keyFromName ("Scan_64") == hvd::KeyCode { 0x64 } && hvd::keyFromName ("Scan_67") == hvd::KeyCode { 0x67 });
 
+    // 화면 이름은 한국어 자판에 맞춘다
+    CHECK (hvd::keyLabel (0x72) == "한/영" && hvd::keyLabel (0x71) == "한자");
+
     // 모든 키 번호가 이름으로 갔다가 같은 번호로 돌아오는지
     for (unsigned code = 1; code < hvd::numKeyCodes; ++code)
     {
@@ -193,7 +196,7 @@ void testKeyCodes()
     CHECK (hvd::keyFromName ("Pedal1") == hvd::pedalKey (0));
     CHECK (hvd::keyFromName ("pedal3") == hvd::pedalKey (2));
     CHECK (hvd::keyName (hvd::pedalKey (1)) == "Pedal2");
-    CHECK (hvd::keyLabel (hvd::pedalKey (hvd::maxPedalKeys - 1)) == "Pedal " + std::to_string (hvd::maxPedalKeys));
+    CHECK (hvd::keyLabel (hvd::pedalKey (hvd::maxPedalKeys - 1)) == "페달 " + std::to_string (hvd::maxPedalKeys));
     CHECK (hvd::isPedalKey (hvd::pedalKey (0)) && hvd::isPedalKey (hvd::pedalKey (hvd::maxPedalKeys - 1)));
     CHECK (! hvd::isPedalKey (hvd::pedalKey (hvd::maxPedalKeys)) && ! hvd::isPedalKey (0x39));
     CHECK ((hvd::firstPedalKey & 0x7f) != hvd::firstPedalKey);    // 스캔코드는 0x7f까지만 쓴다
@@ -313,6 +316,12 @@ void testMapping()
 
     CHECK (mapping != nullptr);
     CHECK (warnings.size() == 3);
+
+    // 경고는 화면의 키 이름(Q)으로 알린다. 파일 속 이름(KeyQ)은 쓰지 않는다
+    CHECK (warnings.size() == 3 && warnings[0].find ("Q 키") != std::string::npos && warnings[0].find ("KeyQ") == std::string::npos
+           && warnings[0].find ("nothing") != std::string::npos);
+    CHECK (warnings.size() == 3 && warnings[1].find ("Bogus") != std::string::npos);
+    CHECK (warnings.size() == 3 && warnings[2].find ("Z 키") != std::string::npos && warnings[2].find ("explode") != std::string::npos);
 
     const auto& onF = mapping->onPress[0x21];
     CHECK (onF.size() == 1 && onF[0].pad == 1 && onF[0].type == hvd::KeyAction::Type::hit);

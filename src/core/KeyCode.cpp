@@ -117,8 +117,8 @@ constexpr std::array keyTable {
     KeyEntry { 0x6d, "F22", "F22" },
     KeyEntry { 0x6e, "F23", "F23" },
     KeyEntry { 0x76, "F24", "F24" },
-    KeyEntry { 0x71, "Lang2", "Hanja" },
-    KeyEntry { 0x72, "Lang1", "Han/Eng" },
+    KeyEntry { 0x71, "Lang2", "한자" },
+    KeyEntry { 0x72, "Lang1", "한/영" },
     KeyEntry { ext (0x1c), "NumpadEnter", "Num Enter" },
     KeyEntry { ext (0x1d), "ControlRight", "R-Ctrl" },
     KeyEntry { ext (0x35), "NumpadDivide", "Num /" },
@@ -138,10 +138,10 @@ constexpr std::array keyTable {
     KeyEntry { ext (0x5d), "ContextMenu", "Menu" },
 
     // 풋스위치의 스위치 (왼쪽부터)
-    KeyEntry { pedalKey (0), "Pedal1", "Pedal 1" },
-    KeyEntry { pedalKey (1), "Pedal2", "Pedal 2" },
-    KeyEntry { pedalKey (2), "Pedal3", "Pedal 3" },
-    KeyEntry { pedalKey (3), "Pedal4", "Pedal 4" },
+    KeyEntry { pedalKey (0), "Pedal1", "페달 1" },
+    KeyEntry { pedalKey (1), "Pedal2", "페달 2" },
+    KeyEntry { pedalKey (2), "Pedal3", "페달 3" },
+    KeyEntry { pedalKey (3), "Pedal4", "페달 4" },
 
     // 마우스 옆 단추
     KeyEntry { mouseKey (0), "MouseBack", "M4 뒤" },
