@@ -67,6 +67,9 @@ private:
     void layoutEditor();
     void commit();
 
+    /** 패턴 칸에 적은 것을 그 칸을 채운 줄에 넣는다 (바뀌었을 때만). */
+    void commitSteps();
+
     int currentBindingIndex() const;
     juce::String padName (const juce::String& padId) const;
 
@@ -108,6 +111,8 @@ private:
     hvd::KeyCode selectedKey = hvd::invalidKey;
     int selectedSlot = 0;
     bool updating = false;
+    int stepsLine = -1;                 // 패턴 칸을 채운 키 배열 줄. 패턴이 안 보이면 -1
+    juce::String stepsKeyName;          // 그 줄의 키 이름 (그 사이 줄 번호가 바뀌었는지 알아보려고)
     std::uint32_t seenKeyPressCount = 0;
     int tickCount = 0;
 

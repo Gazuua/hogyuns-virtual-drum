@@ -268,27 +268,11 @@ KeysPage::KeysPage (Session& sessionToUse)
     bindSlider (softSlider, "softVelocity", false);
     bindSlider (gapSlider, "gapMs", false);
 
-    const auto stepsChanged = [this]
-    {
-        const auto index = currentBindingIndex();
-
-        if (updating || index < 0)
-            return;
-
-        auto& keymap = session.getKeymapDocument();
-        const auto steps = stepsEditor.getText().retainCharacters ("Xxo.");
-
-        if (steps.isNotEmpty() && steps != keymap.getBinding (index)["steps"].toString())
-        {
-            keymap.setBindingProperty (index, "steps", steps);
-            commit();
-        }
-    };
-
     // 다 적고 엔터나 Esc를 누르면 커서를 칸 밖으로 내보낸다. 커서가 입력 칸에 있는 동안에는 연주가 멈추기 때문이다.
-    stepsEditor.onReturnKey = [this, stepsChanged] { stepsChanged(); stepsEditor.giveAwayKeyboardFocus(); };
+    // 엔터 없이 다른 키나 다른 동작 탭을 골라도 적던 것은 그 줄에 들어간다 (selectKey, 탭 버튼).
+    stepsEditor.onReturnKey = [this] { commitSteps(); stepsEditor.giveAwayKeyboardFocus(); };
     stepsEditor.onEscapeKey = [this] { stepsEditor.giveAwayKeyboardFocus(); };
-    stepsEditor.onFocusLost = stepsChanged;
+    stepsEditor.onFocusLost = [this] { commitSteps(); };
     stepsEditor.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 15.0f, juce::Font::plain));
     addAndMakeVisible (stepsEditor);
 
@@ -310,7 +294,7 @@ KeysPage::KeysPage (Session& sessionToUse)
         { RowId::accent, "악센트 주기", "몇 번째마다 세게 칠지. 0은 첫 타만", &accentSlider },
         { RowId::soft, "나머지 세기", "악센트가 아닌 타의 세기 (악센트 대비)", &softSlider },
         { RowId::gap, "두 타 사이 간격", nullptr, &gapSlider },
-        { RowId::steps, "패턴", "X 세게, x 보통, o 약하게, . 쉼", &stepsEditor },
+        { RowId::steps, "패턴", "X 세게, x 보통, o 약하게, . 쉼, | 마디선", &stepsEditor },
         { RowId::division, "한 박을 나누는 수", nullptr, &divisionCombo },
         { RowId::pressPad, "누를 때 칠 패드", nullptr, &pressPadCombo },
         { RowId::releasePad, "뗄 때 칠 패드", nullptr, &releasePadCombo },
@@ -690,6 +674,7 @@ void KeysPage::selectKey (hvd::KeyCode key)
     if (! KeyboardView::hasKey (key))
         return;
 
+    commitSteps();    // 적던 패턴은 키를 바꾸기 전에 그 줄에 넣는다
     selectedKey = key;
     selectedSlot = 0;
     keyboard.setSelected (key);
@@ -714,6 +699,7 @@ void KeysPage::showBinding()
         auto* slot = slotButtons.add (new juce::TextButton());
         ui::setupButton (*this, *slot, ko ("동작 ") + juce::String (index + 1), [this, index]
         {
+            commitSteps();
             selectedSlot = index;
             showBinding();
         });
@@ -741,6 +727,7 @@ void KeysPage::showBinding()
     for (auto& row : rows)
         row.shown = false;
 
+    const auto previousStepsLine = std::exchange (stepsLine, -1);
     const auto& keymap = session.getKeymapDocument();
 
     if (const auto line = currentBindingIndex(); keymap.getBinding (line).isObject())
@@ -787,7 +774,12 @@ void KeysPage::showBinding()
             }
             else if (stroke == "pattern")
             {
-                stepsEditor.setText (binding["steps"].toString(), false);
+                // 적는 중이면(커서가 칸에 있으면) 같은 줄의 글을 덮지 않는다.
+                if (! (stepsEditor.hasKeyboardFocus (false) && line == previousStepsLine))
+                    stepsEditor.setText (binding["steps"].toString(), false);
+
+                stepsLine = line;
+                stepsKeyName = binding["key"].toString();
                 divisionCombo.setSelectedId (juce::roundToInt (json::numberOr (binding["division"], 4.0)), juce::dontSendNotification);
                 row (RowId::steps).shown = row (RowId::division).shown = true;
             }
@@ -838,6 +830,25 @@ void KeysPage::showBinding()
 
     layoutEditor();
     repaint();
+}
+
+void KeysPage::commitSteps()
+{
+    // 칸을 채운 줄에 적는다. 그 사이 고른 키가 바뀌었어도(포커스를 잃었다는 알림은 늦게 온다) 그 줄이다.
+    auto& keymap = session.getKeymapDocument();
+    const auto line = keymap.getBinding (stepsLine);
+
+    if (updating || ! line.isObject() || line["key"].toString() != stepsKeyName)
+        return;
+
+    // 쉼(. -), 마디선(|), 빈칸은 그대로 둔다. 코어가 읽지 않는 글자만 뺀다.
+    const auto steps = stepsEditor.getText().retainCharacters ("Xxo.-| ").trim();
+
+    if (steps.containsAnyOf ("Xxo.-") && steps != line["steps"].toString())
+    {
+        keymap.setBindingProperty (stepsLine, "steps", steps);
+        commit();
+    }
 }
 
 void KeysPage::commit()

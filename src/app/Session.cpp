@@ -997,9 +997,6 @@ void Session::handleKey (hvd::KeyCode key, bool down)
 
     if (down)
     {
-        lastKey.store (key, std::memory_order_relaxed);
-        keyPressCount.fetch_add (1, std::memory_order_relaxed);
-
         // 키 지정을 기다리는 중이면 이 키는 연주하지 않고 화면 쪽에 넘긴다.
         if (captureArmed.exchange (false, std::memory_order_relaxed))
         {
@@ -1009,6 +1006,11 @@ void Session::handleKey (hvd::KeyCode key, bool down)
 
         if (playingSuspended.load (std::memory_order_relaxed))
             return;
+
+        // 키 화면의 "누른 키 따라가기"는 연주한 키만 센다. 글자 칸에 적는 키나 키 지정으로 잡힌 키까지 세면
+        // 적던 칸이 다른 키로 넘어가 버린다.
+        lastKey.store (key, std::memory_order_relaxed);
+        keyPressCount.fetch_add (1, std::memory_order_relaxed);
 
         forwarded[key] = true;
         sessionLog.noteKey (key, true);

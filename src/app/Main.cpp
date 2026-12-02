@@ -22,6 +22,9 @@
 
 #include "../../tests/CoreTests.h"
 
+// 킷·키 배열·믹서 화면을 작은 킷으로 열어 보는 검사 (EditPagesCheck.cpp)
+bool checkEditPages (const juce::File& temp, juce::String& report);
+
 namespace
 {
 
@@ -2897,6 +2900,7 @@ private:
 
         // 16. 읽지 못하는 킷과 키 배열, 큰 변경 앞의 백업. 세션을 따로 열므로 화면 세션을 닫은 뒤에 한다 (오디오 장치를 겹쳐 열지 않게).
         test->ok = checkSmallKitFiles (test->temp, test->report) && test->ok;
+        test->ok = checkEditPages (test->temp, test->report) && test->ok;
 
         test->report << "\nresult: " << (test->ok ? "ALL OK" : "FAILED") << "\n";
         writeReport (test->reportPath, test->report);

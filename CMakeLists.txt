@@ -127,6 +127,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/ChartTools.cpp
     src/app/DocumentBar.cpp
     src/app/Documents.cpp
+    src/app/EditPagesCheck.cpp
     src/app/DrumSeparator.cpp
     src/app/GameHighway.cpp
     src/app/GamePage.cpp

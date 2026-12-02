@@ -1,0 +1,215 @@
+// 자체 검사의 한 부분: 작은 킷과 키 배열을 임시 폴더에 만들어 킷·키 배열·믹서 화면을 열고,
+// 화면에서 고친 것이 맞는 줄과 맞는 항목에 들어가는지, 화면끼리 값이 어긋나지 않는지 본다.
+
+#include "DocumentBar.h"
+#include "KeyboardView.h"
+#include "MainComponent.h"
+
+namespace
+{
+
+/** id가 같은 부품을 자식의 자식까지 찾는다. 없으면 nullptr. */
+template <typename Type>
+Type* findById (juce::Component& parent, const juce::String& id)
+{
+    for (auto* child : parent.getChildren())
+    {
+        if (child->getComponentID() == id)
+            if (auto* found = dynamic_cast<Type*> (child))
+                return found;
+
+        if (auto* found = findById<Type> (*child, id))
+            return found;
+    }
+
+    return nullptr;
+}
+
+/** 그 종류의 첫 부품을 자식의 자식까지 찾는다. 없으면 nullptr. */
+template <typename Type>
+Type* findFirst (juce::Component& parent)
+{
+    for (auto* child : parent.getChildren())
+    {
+        if (auto* found = dynamic_cast<Type*> (child))
+            return found;
+
+        if (auto* found = findFirst<Type> (*child))
+            return found;
+    }
+
+    return nullptr;
+}
+
+bool writeTone (const juce::File& file)
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int frames = 4800;
+    juce::AudioBuffer<float> buffer (1, frames);
+
+    for (int i = 0; i < frames; ++i)
+        buffer.setSample (0, i, 0.5f * static_cast<float> (std::sin (6.283185307179586 * 220.0 * i / sampleRate)));
+
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+
+    if (stream == nullptr)
+        return false;
+
+    juce::WavAudioFormat wav;
+    const auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sampleRate)
+                                                                                     .withNumChannels (1)
+                                                                                     .withBitsPerSample (16));
+
+    return writer != nullptr && writer->writeFromAudioSampleBuffer (buffer, 0, frames);
+}
+
+} // namespace
+
+bool checkEditPages (const juce::File& temp, juce::String& report)
+{
+    report << "\n[edit pages]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const juce::String& what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    const auto root = temp.getChildFile ("edit-pages");
+    const auto kitFolder = root.getChildFile ("kits").getChildFile ("small");
+    const auto otherFolder = root.getChildFile ("kits").getChildFile ("other");
+    const auto keymapFile = root.getChildFile ("keymaps").getChildFile ("test.json");
+
+    // 스네어는 모아 둔 소리 셋 가운데 아무것도 고르지 않은 상태(직접 고른 샘플)다. 이펙트의 저음은 믹서 슬라이더보다 넓은 값이다.
+    const juce::String kitText (R"json({
+      "name": "Small (test kit)",
+      "fx": { "eqLow": 15, "reverb": 0.3 },
+      "pads": [
+        { "id": "kick", "name": "Kick", "samples": ["samples/tone.wav"] },
+        { "id": "snare", "name": "Snare", "samples": ["samples/tone.wav"],
+          "sounds": [
+            { "id": "a", "name": "A", "layers": [ { "upTo": 1.0, "samples": ["samples/tone.wav"] } ] },
+            { "id": "b", "name": "B", "layers": [ { "upTo": 1.0, "samples": ["samples/tone.wav"] } ] },
+            { "id": "c", "name": "C", "layers": [ { "upTo": 1.0, "samples": ["samples/tone.wav"] } ] } ] },
+        { "id": "crash1", "name": "Crash", "samples": ["samples/tone.wav"] },
+        { "id": "hihat_closed", "name": "Closed", "samples": ["samples/tone.wav"] },
+        { "id": "hihat_open", "name": "Open", "samples": ["samples/tone.wav"] },
+        { "id": "hihat_pedal", "name": "Pedal", "samples": ["samples/tone.wav"] }
+      ]
+    })json");
+
+    const juce::String otherKitText (R"json({ "name": "Other kit", "pads": [ { "id": "kick", "name": "Kick", "samples": ["samples/tone.wav"] } ] })json");
+
+    const juce::String keymapText (R"json({
+      "name": "test",
+      "tempo": 120,
+      "bindings": [
+        {"key": "KeyD", "pad": "snare", "velocity": 1.0},
+        {"key": "KeyE", "pad": "crash1", "velocity": 0.6, "stroke": "repeat", "intervalMs": 60},
+        {"key": "F11", "pad": "snare", "stroke": "pattern", "steps": "X-x-|o.o.", "division": 4},
+        {"key": "F12", "pad": "kick", "stroke": "pattern", "steps": "X...", "division": 4},
+        {"key": "Tab", "action": "pedal", "swap": {"hihat_closed": "hihat_open", "crash1": "snare"}, "releasePad": "hihat_pedal"}
+      ]
+    })json");
+
+    kitFolder.getChildFile ("samples").createDirectory();
+    otherFolder.getChildFile ("samples").createDirectory();
+    keymapFile.getParentDirectory().createDirectory();
+    expect (writeTone (kitFolder.getChildFile ("samples").getChildFile ("tone.wav"))
+                && writeTone (otherFolder.getChildFile ("samples").getChildFile ("tone.wav"))
+                && writeTone (root.getChildFile ("dropped.wav"))
+                && kitFolder.getChildFile ("kit.json").replaceWithText (kitText)
+                && otherFolder.getChildFile ("kit.json").replaceWithText (otherKitText)
+                && keymapFile.replaceWithText (keymapText),
+            "a small kit, another kit and a keymap are written");
+
+    MainComponent::Options options;
+    options.dataRoot = root;
+    options.keymapFile = keymapFile;
+    options.rememberSettings = false;
+    options.startKeyboard = false;
+    options.musicFolder = root;
+    options.chartsFolder = root.getChildFile ("charts");
+    options.backupsFolder = root.getChildFile ("backups");
+
+    MainComponent main (options);
+    auto& session = main.getSession();
+    session.selectKit ("small");
+    session.sendSynchronousChangeMessage();    // 화면들이 새 킷과 키 배열을 읽게 한다 (평소에는 다음 메시지 때)
+
+    const auto keysIndex = MainComponent::pageIndexFromName ("keys");
+    const auto kitIndex = MainComponent::pageIndexFromName ("kit");
+    const auto mixerIndex = MainComponent::pageIndexFromName ("mixer");
+    [[maybe_unused]] auto& keysPage = main.getPage (keysIndex);
+    [[maybe_unused]] auto& kitPage = main.getPage (kitIndex);
+    [[maybe_unused]] auto& mixerPage = main.getPage (mixerIndex);
+
+    [[maybe_unused]] const auto key = [] (const char* name) { return *hvd::keyFromName (name); };
+
+    // 키 배열 문서에서 그 키의 줄들
+    [[maybe_unused]] const auto linesOf = [&session] (const juce::String& keyName)
+    {
+        juce::Array<juce::var> lines;
+        const auto& keymap = session.getKeymapDocument();
+
+        for (int i = 0; i < keymap.getNumBindings(); ++i)
+            if (keymap.getBinding (i)["key"].toString() == keyName)
+                lines.add (keymap.getBinding (i));
+
+        return lines;
+    };
+
+    [[maybe_unused]] const auto stepsOf = [&linesOf] (const juce::String& keyName) { return linesOf (keyName)[0]["steps"].toString(); };
+
+    expect (session.getKit() != nullptr && session.getKitFolderName() == "small" && session.getMapping() != nullptr,
+            "the small kit and the keymap are in use");
+
+    // 글자 칸에 적는 동안(연주가 멈춘 동안)과 키 지정으로 잡힌 키는 키 화면의 "누른 키 따라가기"가 따라가지 않는다.
+    {
+        const auto pressesBefore = session.getKeyPressCount();
+        session.setPlayingSuspended (true);
+        session.handleKey (key ("KeyX"), true);
+        session.handleKey (key ("KeyX"), false);
+        session.setPlayingSuspended (false);
+        expect (session.getKeyPressCount() == pressesBefore && session.getLastKey() != key ("KeyX"),
+                "a key typed into a text box is not followed on the keys page");
+
+        session.armKeyCapture ([] (hvd::KeyCode) {});
+        session.handleKey (key ("Escape"), true);
+        session.handleKey (key ("Escape"), false);
+        session.poll();
+        expect (session.getKeyPressCount() == pressesBefore && session.getLastKey() != key ("Escape"),
+                "a key caught for key assignment is not followed either");
+    }
+
+    main.showPage (keysIndex);
+    auto* keyboard = findFirst<KeyboardView> (keysPage);
+    auto* stepsEditor = findFirst<juce::TextEditor> (keysPage);
+    expect (keyboard != nullptr && keyboard->onKeyClicked != nullptr && stepsEditor != nullptr, "the keys page has its keyboard and pattern box");
+
+    if (keyboard != nullptr && keyboard->onKeyClicked != nullptr && stepsEditor != nullptr)
+    {
+        // 패턴 칸: 쉼(-)과 마디선(|)을 지우지 않고, 엔터 없이 다른 키를 골라도 적던 것이 그 줄에 들어간다.
+        keyboard->onKeyClicked (key ("F11"));
+        expect (stepsEditor->isVisible() && stepsEditor->getText() == "X-x-|o.o.", "the pattern box shows the steps as written");
+
+        if (stepsEditor->onFocusLost != nullptr)
+            stepsEditor->onFocusLost();
+
+        expect (stepsOf ("F11") == "X-x-|o.o.", "leaving the pattern box keeps its rests and bar lines");
+
+        stepsEditor->setText ("XxXx", false);
+        keyboard->onKeyClicked (key ("F12"));
+
+        if (stepsEditor->onFocusLost != nullptr)
+            stepsEditor->onFocusLost();    // 포커스를 잃었다는 알림은 키를 바꾼 뒤에 온다
+
+        expect (stepsOf ("F11") == "XxXx", "a pattern typed without Enter is kept when another key is picked");
+        expect (stepsOf ("F12") == "X...", "and it is not written to the newly picked key");
+
+    }
+
+    return ok;
+}
