@@ -2464,14 +2464,26 @@ public:
         // gameplay는 리듬 게임의 연습 패턴을 시범 연주로 돌리는 모습이다. --after로 찍을 때까지 기다릴 시간을 정한다.
         // --press는 찍기 전에 누를 키 이름이다(예: Pedal1). 주지 않으면 Space, J, D를 누른다.
         // --footswitch는 풋스위치가 꽂혀 있는 것으로 친다. --track <음악>은 그 곡을 반주로 열어 3분의 1쯤에 둔다.
+        // --size <가로x세로>는 창 크기(기본 1120x760, 가장 작은 창은 1000x680).
+        // --state <상태,상태>는 찍기 전에 만들 화면 상태다: tiles(연주 화면 타일 보기), edit(배치 편집), notice(문제 띠 한 줄).
         if (const auto index = args.indexOf ("--screenshot"); index >= 0)
         {
             const auto pageIndex = args.indexOf ("--page");
             const auto afterIndex = args.indexOf ("--after");
             const auto pressIndex = args.indexOf ("--press");
             const auto trackIndex = args.indexOf ("--track");
+            const auto sizeIndex = args.indexOf ("--size");
+            const auto stateIndex = args.indexOf ("--state");
             const auto pageName = pageIndex >= 0 ? args[pageIndex + 1] : juce::String ("play");
             const auto demo = pageName == "gameplay";
+
+            screenshotSize = {};
+            screenshotStates = stateIndex >= 0 ? juce::StringArray::fromTokens (args[stateIndex + 1], ",", {}) : juce::StringArray();
+            screenshotStates.trim();
+            screenshotStates.removeEmptyStrings();
+
+            if (const auto size = juce::StringArray::fromTokens (sizeIndex >= 0 ? args[sizeIndex + 1] : juce::String(), "x", {}); size.size() == 2)
+                screenshotSize = { size[0].getIntValue(), size[1].getIntValue() };
 
             std::vector<hvd::KeyCode> pressKeys;
 
@@ -4056,6 +4068,10 @@ private:
         if (page == MainComponent::pageIndexFromName ("game"))
             headless->getSession().getCharts().rescan();
 
+
+        if (screenshotSize.x > 0 && screenshotSize.y > 0)
+            headless->setSize (juce::jlimit (400, 4000, screenshotSize.x), juce::jlimit (300, 3000, screenshotSize.y));
+
         headless->showPage (page);
 
         if (footswitch)
@@ -4064,10 +4080,12 @@ private:
         if (trackFile.existsAsFile())
             headless->getSession().loadTrack (trackFile);
 
-        juce::Timer::callAfterDelay (250, [this, gameDemo, pressKeys = std::move (pressKeys)]
+        juce::Timer::callAfterDelay (250, [this, page, gameDemo, pressKeys = std::move (pressKeys)]
         {
             if (headless == nullptr)
                 return;
+
+            applyScreenshotStates (page);
 
             if (gameDemo)
             {
@@ -4103,10 +4121,52 @@ private:
                 }
             }
 
-            setApplicationReturnValue (file.existsAsFile() ? 0 : 1);
+            setApplicationReturnValue (file.existsAsFile() && screenshotStatesApplied ? 0 : 1);
             headless = nullptr;
             quit();
         });
+    }
+
+    /** --screenshot --state의 상태를 만든다. 화면의 단추를 누른 것과 같은 길이다. 못 만든 것이 있으면 종료 코드가 1이다. */
+    void applyScreenshotStates (int pageIndex)
+    {
+        auto& page = headless->getPage (pageIndex);
+
+        for (const auto& state : screenshotStates)
+        {
+            auto done = false;
+
+            if (state == "tiles")
+                done = pressButton (page, ko ("타일"));
+            else if (state == "edit")
+                done = pressButton (page, ko ("배치 편집"));
+            else if (state == "notice")
+                done = (headless->getSession().giveUpMouseTakeover(), true);    // 마우스 맡기기를 그만두면 문제 띠에 한 줄이 뜬다
+
+            if (! done)
+            {
+                std::fprintf (stderr, "screenshot state not made: %s\n", state.toRawUTF8());
+                screenshotStatesApplied = false;
+            }
+        }
+    }
+
+    /** parent 아래에서 글이 text인 단추를 찾아 누른다 (onClick). 못 찾으면 false. */
+    static bool pressButton (juce::Component& parent, const juce::String& text)
+    {
+        for (auto* child : parent.getChildren())
+        {
+            if (auto* button = dynamic_cast<juce::Button*> (child); button != nullptr && button->getButtonText() == text && button->onClick != nullptr)
+            {
+                button->onClick();
+                return true;
+            }
+
+            if (pressButton (*child, text))
+                return true;
+        }
+
+        return false;
     }
 
     /** --analyse: 곡을 하나씩 받아 적는다. 곡마다 그 곡이 든 폴더를 음악 폴더로 삼아 목록에서 찾는다. */
@@ -4320,6 +4380,9 @@ private:
     std::unique_ptr<MainComponent> headless;
     std::unique_ptr<juce::DocumentWindow> checkWindow;    // --mousecheck
     std::unique_ptr<juce::Component> checkProbe;
+    juce::Point<int> screenshotSize;                      // --screenshot --size. 0이면 기본 크기
+    juce::StringArray screenshotStates;                   // --screenshot --state
+    bool screenshotStatesApplied = true;
 };
 
 START_JUCE_APPLICATION (DrumApplication)
