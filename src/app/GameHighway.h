@@ -66,10 +66,14 @@ private:
         float age = 1.0f;    // 0에서 시작해 1이 되면 사라진다
     };
 
+    /** 그리는 자리. 그림(paint)과 마우스 자리(getClickAreas), 결과 버튼 자리(getResultButtonArea)가 함께 쓴다. */
     struct Layout
     {
         juce::Rectangle<float> field, lanes, hud;
         float laneWidth = 0.0f, hitY = 0.0f, top = 0.0f;
+        float headerTop = 0.0f, headerHeight = 0.0f;    // 판정선 아래 레인 이름 칸
+        juce::Rectangle<float> kickBar;                 // 그 아래 킥 막대
+        juce::Rectangle<float> resultPanel;             // 결과 카드
     };
 
     Layout getLayout() const;

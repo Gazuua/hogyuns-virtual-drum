@@ -126,38 +126,46 @@ GameHighway::Layout GameHighway::getLayout() const
 
     const auto numColumns = juce::jmax (1, static_cast<int> (lanes.size()));
     const auto width = juce::jmin (area.getWidth() - 36.0f, 104.0f * static_cast<float> (numColumns));
-    constexpr float headerHeight = 62.0f;
+
+    // 판정선 아래: 10px 띄고 레인 이름 칸 40px, 4px 띄고 킥 막대 18px, 아래 여백 6px
+    constexpr float headerGap = 10.0f, headerHeight = 40.0f, kickGap = 4.0f, kickHeight = 18.0f, bottomGap = 6.0f;
 
     layout.top = area.getY() + 10.0f;
-    layout.hitY = area.getBottom() - headerHeight - 16.0f;
+    layout.hitY = area.getBottom() - bottomGap - kickHeight - kickGap - headerHeight - headerGap;
     layout.lanes = juce::Rectangle<float> (area.getCentreX() - width * 0.5f, layout.top, width, area.getBottom() - layout.top - 8.0f);
     layout.laneWidth = width / static_cast<float> (numColumns);
+    layout.headerTop = layout.hitY + headerGap;
+    layout.headerHeight = headerHeight;
+    layout.kickBar = juce::Rectangle<float> (layout.lanes.getX() + 3.0f, layout.headerTop + headerHeight + kickGap, width - 6.0f, kickHeight);
+    layout.resultPanel = juce::Rectangle<float> (460.0f, 390.0f).withCentre (layout.field.getCentre());
     return layout;
 }
 
 juce::Rectangle<int> GameHighway::getResultButtonArea() const
 {
-    const auto layout = getLayout();
-    return juce::Rectangle<float> (420.0f, 34.0f).withCentre ({ layout.field.getCentreX(), layout.field.getCentreY() + 150.0f }).toNearestInt();
+    // 결과 카드 아래쪽 안: 양옆 20px, 아래 28px 띄고 34px 높이
+    auto panel = getLayout().resultPanel.reduced (20.0f, 0.0f);
+    panel.removeFromBottom (28.0f);
+    return panel.removeFromBottom (34.0f).toNearestInt();
 }
 
 std::vector<GameHighway::ClickArea> GameHighway::getClickAreas() const
 {
-    // 그리는 자리(paintField)와 같은 계산: 레인 이름 칸은 판정선 10px 아래에 40px, 킥 막대는 그 아래 44px에 18px.
+    // 그린 칸보다 조금 넓게 잡는다. 킥은 레인 폭 전체에 위아래 2px, 레인은 판정선 위부터 킥 자리 바로 위까지.
     const auto layout = getLayout();
-    const auto headerTop = layout.hitY + 10.0f;
     constexpr float aboveHitLine = 90.0f;    // 판정선 위로 이만큼도 누를 수 있다 (노트를 보며 그 자리를 누른다)
+    const auto kick = layout.kickBar.expanded (3.0f, 2.0f);
 
     std::vector<ClickArea> areas;
 
     for (std::size_t column = 0; column < lanes.size(); ++column)
     {
         const auto x = layout.lanes.getX() + layout.laneWidth * static_cast<float> (column);
-        areas.push_back ({ juce::Rectangle<float>::leftTopRightBottom (x, layout.hitY - aboveHitLine, x + layout.laneWidth, headerTop + 41.0f),
+        areas.push_back ({ juce::Rectangle<float>::leftTopRightBottom (x, layout.hitY - aboveHitLine, x + layout.laneWidth, kick.getY() - 1.0f),
                            lanes[column].lane });
     }
 
-    areas.push_back ({ juce::Rectangle<float> (layout.lanes.getX(), headerTop + 42.0f, layout.lanes.getWidth(), 22.0f), hvd::Lane::kick });
+    areas.push_back ({ kick, hvd::Lane::kick });
     return areas;
 }
 
@@ -356,14 +364,12 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
     }
 
     // 레인 이름과 키
-    const auto headerTop = hitY + 10.0f;
-
     for (int column = 0; column < numColumns; ++column)
     {
         const auto& lane = lanes[static_cast<std::size_t> (column)];
         const auto flash = flashes[static_cast<std::size_t> (lane.lane)];
-        auto box = juce::Rectangle<float> (lanesArea.getX() + layout.laneWidth * static_cast<float> (column) + 3.0f, headerTop,
-                                           layout.laneWidth - 6.0f, 40.0f);
+        auto box = juce::Rectangle<float> (lanesArea.getX() + layout.laneWidth * static_cast<float> (column) + 3.0f, layout.headerTop,
+                                           layout.laneWidth - 6.0f, layout.headerHeight);
 
         g.setColour (lane.colour.withAlpha (0.16f + 0.5f * flash));
         g.fillRoundedRectangle (box, 6.0f);
@@ -372,7 +378,7 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
 
         g.setColour (fieldText);
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawFittedText (lane.name, box.removeFromTop (20.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
+        g.drawFittedText (lane.name, box.removeFromTop (box.getHeight() * 0.5f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
 
         g.setColour (t.dark ? t.accent : t.accent.brighter (0.6f));
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
@@ -381,7 +387,7 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
 
     // 킥은 레인 아래에 한 줄로 적는다.
     {
-        const auto box = juce::Rectangle<float> (lanesArea.getX() + 3.0f, headerTop + 44.0f, lanesArea.getWidth() - 6.0f, 18.0f);
+        const auto box = layout.kickBar;
         const auto flash = flashes[static_cast<std::size_t> (hvd::Lane::kick)];
 
         g.setColour (kickLane.colour.withAlpha (0.16f + 0.5f * flash));
@@ -568,7 +574,7 @@ void GameHighway::paintResult (juce::Graphics& g, const Layout& layout)
     g.setColour (juce::Colours::black.withAlpha (0.6f));
     g.fillRoundedRectangle (layout.field, ui::theme().panelRadius);
 
-    const auto panel = juce::Rectangle<float> (460.0f, 390.0f).withCentre (layout.field.getCentre());
+    const auto panel = layout.resultPanel;
     g.setColour (ui::theme().surface);
     g.fillRoundedRectangle (panel, ui::theme().panelRadius + 2.0f);
     g.setColour (ui::theme().border);
@@ -591,11 +597,10 @@ void GameHighway::paintResult (juce::Graphics& g, const Layout& layout)
     g.setFont (juce::FontOptions (30.0f, juce::Font::bold));
     g.drawText (ui::withCommas (game.getScore()), area.removeFromTop (38), juce::Justification::centred);
 
-    const auto total = juce::jmax (1, static_cast<int> (game.getNotes().size()));
-    const auto accuracy = (game.getCount (hvd::Judgement::perfect) + 0.7 * game.getCount (hvd::Judgement::great) + 0.4 * game.getCount (hvd::Judgement::good)) / total;
-
+    // 끝난 판은 남은 노트까지 모두 판정했으므로 옆 칸의 정확도(판정한 노트 기준)와 같은 값이다.
     juce::String line;
-    line << ko ("정확도 ") << juce::String (accuracy * 100.0, 1) << "%" << ui::separator() << ko ("최고 콤보 ") << game.getMaxCombo() << " / " << total;
+    line << ko ("정확도 ") << juce::String (game.getAccuracy() * 100.0, 1) << "%" << ui::separator() << ko ("최고 콤보 ") << game.getMaxCombo()
+         << " / " << static_cast<int> (game.getNotes().size());
     g.setFont (juce::FontOptions (15.0f));
     g.drawText (line, area.removeFromTop (26), juce::Justification::centred);
 
