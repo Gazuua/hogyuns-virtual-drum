@@ -11,10 +11,12 @@
 #include "Session.h"
 #include "Ui.h"
 
-/** 문제 목록 띠. 화면 내용 위에 겹쳐 뜨고, 누르면 펼치고 접는다. 화면 높이를 바꾸지 않는다. */
+/** 문제 목록 띠. 화면 내용 아래에 한 줄(headerHeight)로 뜨고, 누르면 펼쳐 내용 위로 자라고 다시 누르면 접는다. */
 class NoticeBand final : public juce::Component
 {
 public:
+    static constexpr int headerHeight = 28;    // 접었을 때의 높이
+
     NoticeBand();
 
     /** 보일 줄들. 비어 있으면 숨긴다. 바뀌었으면 true. */
@@ -33,7 +35,6 @@ private:
     juce::StringArray lines;
     bool expanded = false;
 
-    static constexpr int headerHeight = 28;
     static constexpr int lineHeight = 18;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NoticeBand)

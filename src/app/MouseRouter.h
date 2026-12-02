@@ -20,7 +20,8 @@ public:
     ~MouseRouter();
 
     /** 자리 목록을 시작한다. shown이 화면에 보이고 다른 창에 가리지 않았으면 그 보이는 부분을 테두리로 한 빈 목록을,
-        아니면(최소화, 우리 팝업·대화 상자, 입력 스레드에 맡기기를 그만둔 뒤) nullptr을 준다. 창 밖으로 나간 부분은 자른다. */
+        아니면(최소화, 우리 팝업·대화 상자, 입력 스레드에 맡기기를 그만둔 뒤) nullptr을 준다. 창 밖으로 나간 부분과
+        위에 겹친 부품이 가린 부분은 자른다 (visibleScreenArea). */
     std::shared_ptr<hvd::MouseTargets> begin (const juce::Component& shown) const;
 
     /** 부품 안의 자리 하나. 좌표는 입력 스레드가 쓰는 모니터의 실제 화소로 바꾼다. */
@@ -44,8 +45,12 @@ public:
         툴팁처럼 클릭을 받지 않는 창은 셈하지 않는다. */
     static bool isCoveredByOtherWindow (const juce::Component& owner, juce::Rectangle<int> area);
 
-    /** 부품에서 화면에 보이는 부분(화면 좌표). 부모와 창의 클라이언트 영역 밖으로 나간 부분은 뺀다. */
+    /** 부품에서 화면에 보이는 부분(화면 좌표). 부모와 창의 클라이언트 영역 밖으로 나간 부분, 같은 창에서 위에 겹친
+        부품(펼친 문제 띠 등)이 가린 부분은 뺀다. 겹친 부품이 가운데를 가리면 빈 사각형이다. */
     static juce::Rectangle<int> visibleScreenArea (const juce::Component& component);
+
+    /** area에서 cover가 가린 부분을 뺀다. 가장자리를 통째로 덮었으면 그만큼 잘라 내고, 그 밖의 겹침은 빈 사각형이다. */
+    static juce::Rectangle<int> withoutCover (juce::Rectangle<int> area, juce::Rectangle<int> cover);
 
 private:
     void collectRawClicks();

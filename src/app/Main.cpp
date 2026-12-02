@@ -2206,6 +2206,9 @@ private:
 
     void finishSelfTest (const std::shared_ptr<SelfTest>& test)
     {
+        if (headless != nullptr)
+            checkNoticeBand (*test);
+
         test->report << "\nresult: " << (test->ok ? "ALL OK" : "FAILED") << "\n";
         writeReport (test->reportPath, test->report);
         test->earlyLog = nullptr;    // 세션을 읽으므로 세션보다 먼저
@@ -2214,6 +2217,51 @@ private:
 
         setApplicationReturnValue (test->ok ? 0 : 1);
         quit();
+    }
+
+    /** 문제 띠는 화면 아래에 따로 자리를 차지해 아래 줄(반주 줄, 게임의 멈춤 단추, 킷의 추가·삭제)을 가리지 않는다.
+        마우스 맡기기를 그만두게 해 문제 한 줄을 만든다. 검사 끝에 부르므로 다른 검사에 닿지 않는다. */
+    void checkNoticeBand (SelfTest& test)
+    {
+        headless->getSession().giveUpMouseTakeover();
+        headless->refreshStatus();
+
+        const NoticeBand* band = nullptr;
+
+        for (const auto* child : headless->getChildren())
+            if (const auto* found = dynamic_cast<const NoticeBand*> (child))
+                band = found;
+
+        auto covers = band == nullptr || ! band->isVisible();
+
+        for (int page = 0; page < MainComponent::numPages; ++page)
+            covers = covers || band->getBounds().intersects (headless->getPage (page).getBounds());
+
+        test.report << "\n[notice band]\n";
+        test.expect (! covers, "the notice band does not cover the pages");
+
+        // 펼친 띠처럼 같은 창에서 위에 겹친 부품이 가린 자리는 입력 스레드에 넘기지 않는다 (클릭은 그 부품이 받는다).
+        juce::Component window, drums, cover, below;
+        window.setBounds (0, 0, 400, 300);
+        window.addAndMakeVisible (drums);
+        window.addAndMakeVisible (cover);
+        window.addChildComponent (below, 0);    // 그림 아래에 깔린 것은 셈하지 않는다
+        drums.setBounds (0, 40, 400, 200);
+        below.setBounds (drums.getBounds());
+        below.setVisible (true);
+
+        const auto areaWith = [&] (juce::Rectangle<int> bounds)
+        {
+            cover.setBounds (bounds);
+            return MouseRouter::visibleScreenArea (drums);
+        };
+
+        test.expect (areaWith ({ 0, 260, 400, 40 }) == drums.getScreenBounds(), "a part beside the drums does not cut them");
+        test.expect (areaWith ({ 0, 180, 400, 120 }) == drums.getScreenBounds().withBottom (180), "a band over the bottom of the drums cuts it off");
+        test.expect (areaWith ({ 100, 100, 50, 50 }).isEmpty(), "a part over the middle of the drums stops the input side");
+
+        cover.setInterceptsMouseClicks (false, false);
+        test.expect (areaWith ({ 0, 180, 400, 120 }) == drums.getScreenBounds(), "a part that ignores clicks does not cut the drums");
     }
 
     void runMouseCheck (const juce::String& path)

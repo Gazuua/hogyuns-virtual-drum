@@ -250,7 +250,7 @@ MainComponent::MainComponent (const Options& options)
     latencyLabel.setColour (juce::Label::textColourId, ui::theme().textFaint);
     latencyLabel.setJustificationType (juce::Justification::centredRight);
 
-    // 문제 목록은 화면 내용 위에 겹쳐 띄운다 (생기거나 없어져도 화면이 밀리지 않게).
+    // 문제 목록: 화면 내용 아래에 한 줄, 펼치면 내용 위로 겹친다.
     notices.onToggle = [this] { layoutNotices(); };
     addChildComponent (notices);
 
@@ -468,22 +468,27 @@ void MainComponent::resized()
     area.removeFromBottom (ui::space::small);
 
     contentArea = area;
-
-    for (auto& page : pages)
-        if (page != nullptr)
-            page->setBounds (area);
-
     layoutNotices();
 }
 
 void MainComponent::layoutNotices()
 {
-    // 화면 내용의 아래쪽에 겹쳐, 펼치면 위로 자란다.
+    // 문제가 있으면 화면 내용을 접은 띠만큼 줄여, 띠가 아래 줄(반주 줄, 게임의 멈춤 단추 등)을 가리지 않게 한다.
+    // 펼치면 띠만 위로 자라 내용 위에 겹친다. 그동안 띠가 덮은 자리는 입력 스레드가 치지 않는다 (MouseRouter::visibleScreenArea).
     const auto height = notices.getWantedHeight();
     notices.setVisible (height > 0);
 
+    auto pageArea = contentArea;
+
     if (height > 0)
+    {
         notices.setBounds (contentArea.withTop (contentArea.getBottom() - height));
+        pageArea.removeFromBottom (NoticeBand::headerHeight + ui::space::small);
+    }
+
+    for (auto& page : pages)
+        if (page != nullptr)
+            page->setBounds (pageArea);
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)

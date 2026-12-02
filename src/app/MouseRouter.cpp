@@ -151,8 +151,53 @@ juce::Rectangle<int> MouseRouter::visibleScreenArea (const juce::Component& comp
 {
     auto area = component.getScreenBounds();
 
-    for (const auto* parent = component.getParentComponent(); parent != nullptr; parent = parent->getParentComponent())
+    for (const auto* child = &component; const auto* parent = child->getParentComponent(); child = parent)
+    {
         area = area.getIntersection (parent->getScreenBounds());
 
+        // 같은 창에서 위에 겹친 부품(펼친 문제 띠 등)이 가린 부분. 클릭은 그 부품이 받는다.
+        for (int i = parent->getIndexOfChildComponent (child) + 1; i < parent->getNumChildComponents(); ++i)
+        {
+            const auto* cover = parent->getChildComponent (i);
+            auto clicksSelf = false, clicksChildren = false;
+            cover->getInterceptsMouseClicks (clicksSelf, clicksChildren);
+
+            // 툴팁은 마우스가 다가가면 숨는다.
+            if (! cover->isVisible() || ! (clicksSelf || clicksChildren) || dynamic_cast<const juce::TooltipWindow*> (cover) != nullptr)
+                continue;
+
+            area = withoutCover (area, cover->getScreenBounds());
+        }
+    }
+
     return area;
+}
+
+juce::Rectangle<int> MouseRouter::withoutCover (juce::Rectangle<int> area, juce::Rectangle<int> cover)
+{
+    // 자리 목록의 테두리는 사각형 하나라 구멍을 낼 수 없다. 가장자리를 통째로 덮은 것만 잘라 내고, 가운데를 덮으면 빈 사각형을 준다.
+    const auto overlap = area.getIntersection (cover);
+
+    if (overlap.isEmpty())
+        return area;
+
+    if (overlap.getX() == area.getX() && overlap.getRight() == area.getRight())
+    {
+        if (overlap.getY() == area.getY())
+            return area.withTop (overlap.getBottom());
+
+        if (overlap.getBottom() == area.getBottom())
+            return area.withBottom (overlap.getY());
+    }
+
+    if (overlap.getY() == area.getY() && overlap.getBottom() == area.getBottom())
+    {
+        if (overlap.getX() == area.getX())
+            return area.withLeft (overlap.getRight());
+
+        if (overlap.getRight() == area.getRight())
+            return area.withRight (overlap.getX());
+    }
+
+    return {};
 }
