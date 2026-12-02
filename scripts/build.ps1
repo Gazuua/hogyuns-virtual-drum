@@ -6,12 +6,15 @@
 #   pwsh scripts/build.ps1 -Clean           # 빌드 폴더를 지우고 다시 빌드
 #   pwsh scripts/build.ps1 -ProductName HogyunsVirtualDrumDev
 #                                           # 프로그램이 켜져 있을 때: 다른 이름의 실행 파일로 빌드
+#   pwsh scripts/build.ps1 -Target hvd_core_tests
+#                                           # 한 대상만 빌드 (scripts/test.ps1이 쓴다)
 #
 # JUCE의 보조 도구(juceaide)는 쓰지 않는다. CMakeLists.txt가 JUCE 모듈을 직접 컴파일한다.
 param(
     [ValidateSet('Release', 'Debug', 'RelWithDebInfo')]
     [string]$Config = 'Release',
     [string]$ProductName = 'HogyunsVirtualDrum',
+    [string]$Target,
     [switch]$Run,
     [switch]$Clean
 )
@@ -52,6 +55,13 @@ if ($Clean -and (Test-Path $buildDir)) {
 
 cmake -S $root -B $buildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DHVD_PRODUCT_NAME=$ProductName"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+if ($Target) {
+    cmake --build $buildDir --target $Target
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    "Built: $Target"
+    exit 0
+}
 
 cmake --build $buildDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

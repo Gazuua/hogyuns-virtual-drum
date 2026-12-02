@@ -1,6 +1,7 @@
 // 코어(엔진, 매핑, 키 코드, 큐) 자동 테스트.
 //
-// 외부 테스트 프레임워크를 쓰지 않는다. 본 프로그램에 함께 넣고 `--coretests <보고서>` 옵션으로 돌린다.
+// 외부 테스트 프레임워크를 쓰지 않는다. 코어만 담은 콘솔 프로그램 hvd_core_tests(scripts/test.ps1)로 돌리고,
+// 본 프로그램에도 함께 넣어 `--coretests <보고서>`와 자체 검사로 돌린다.
 
 #include "CoreTests.h"
 
@@ -43,7 +44,16 @@ int numChecks = 0;
 int numFailures = 0;
 std::string* testLog = nullptr;
 
-void check (bool ok, const char* expression, int line)
+/** CHECK 안의 isNear가 마지막으로 어긋난 값. 실패 줄에 실제 값을 함께 적는다. */
+struct NearMiss
+{
+    bool set = false;
+    float actual = 0.0f, expected = 0.0f, tolerance = 0.0f;
+};
+
+NearMiss lastNearMiss;
+
+void check (bool ok, const char* expression, int line, std::string_view function)
 {
     ++numChecks;
 
@@ -52,15 +62,35 @@ void check (bool ok, const char* expression, int line)
         ++numFailures;
 
         if (testLog != nullptr)
-            *testLog += "FAIL line " + std::to_string (line) + ": " + expression + "\n";
+        {
+            // 람다 안의 검사는 함수 이름이 operator()라 줄 번호만 적는다.
+            *testLog += "FAIL ";
+
+            if (function.find ("operator") == std::string_view::npos)
+                *testLog += std::string (function) + " ";
+
+            *testLog += "line " + std::to_string (line) + ": " + expression;
+
+            if (lastNearMiss.set)
+                *testLog += "  (got " + std::to_string (lastNearMiss.actual) + ", expected " + std::to_string (lastNearMiss.expected)
+                          + " +- " + std::to_string (lastNearMiss.tolerance) + ")";
+
+            *testLog += "\n";
+        }
     }
 }
 
-#define CHECK(expression) check ((expression), #expression, __LINE__)
+// 식을 셈하기 전에 지난 isNear 값을 지워, 실패 줄에는 그 식 안에서 어긋난 값만 붙는다.
+#define CHECK(expression) (lastNearMiss.set = false, check ((expression), #expression, __LINE__, __func__))
 
 bool isNear (float a, float b, float tolerance = 1.0e-5f)
 {
-    return std::fabs (a - b) <= tolerance;
+    const auto near = std::fabs (a - b) <= tolerance;
+
+    if (! near)
+        lastNearMiss = { true, a, b, tolerance };
+
+    return near;
 }
 
 std::shared_ptr<const hvd::Sample> makeConstantSample (float value, std::size_t frames, double sampleRate = 48000.0)

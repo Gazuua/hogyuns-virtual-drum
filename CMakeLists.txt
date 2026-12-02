@@ -170,7 +170,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/WindowIcon.cpp
     # 실행 파일의 아이콘 (assets/icon.ico, `python -I tools/make_icon.py`로 만든다)
     assets/app.rc
-    # 코어 자동 테스트. `--coretests <보고서>` 옵션으로 돌린다.
+    # 코어 자동 테스트. `--coretests <보고서>` 옵션으로 돌린다 (자체 검사도 부른다).
     tests/CoreTests.cpp)
 
 set_target_properties(HogyunsVirtualDrum PROPERTIES
@@ -187,3 +187,12 @@ target_compile_definitions(HogyunsVirtualDrum
 target_compile_options(HogyunsVirtualDrum PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/bigobj>")
 
 target_link_libraries(HogyunsVirtualDrum PRIVATE hvd_core hvd_juce)
+
+# 코어 자동 테스트만 담은 콘솔 프로그램. JUCE 없이 빌드되고 앱 전체를 링크하지 않아 빠르다 (scripts/test.ps1).
+# 평소 빌드에는 넣지 않는다: cmake --build <폴더> --target hvd_core_tests
+add_executable(hvd_core_tests EXCLUDE_FROM_ALL
+    tests/CoreTestsMain.cpp
+    tests/CoreTests.cpp)
+
+target_compile_options(hvd_core_tests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4>")
+target_link_libraries(hvd_core_tests PRIVATE hvd_core)
