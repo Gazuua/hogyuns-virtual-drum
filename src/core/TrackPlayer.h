@@ -88,6 +88,10 @@ public:
     double getLoopEnd() const noexcept            { return loopEnd.load (std::memory_order_relaxed); }
     bool isLoopEnabled() const noexcept           { return loopEnabled.load (std::memory_order_relaxed); }
 
+    /** 진행 중인 곡이 expected(그대로 흘렀으면 있었을 자리)가 아니라 position에 있을 때, 구간 반복이 끝에서 시작으로
+        돌아간 것인지. loopEnd는 곡 길이로 자른 값. 연주 로그가 사람이 옮긴 것과 가르는 데 쓴다. */
+    static bool isLoopReturn (double expected, double position, double loopStart, double loopEnd) noexcept;
+
     /** 마지막 render()가 내보낸 소리의 끝이 곡의 어디였는지(초). 화면에 보이는 위치라 0 ~ 곡 길이로 자른다. */
     double getPosition() const noexcept           { return position.load (std::memory_order_relaxed); }
 

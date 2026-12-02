@@ -1,5 +1,6 @@
 #include "SessionLog.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "Session.h"
@@ -11,7 +12,8 @@
 //   down/up 키를 누르고 뗀 것: key
 //   beat    메트로놈의 박: n
 //   choke   울리던 패드를 멈춘 것(멈춤 키, 오른쪽 단추로 잡은 심벌): pad
-//   play / pause / seek / speed    반주의 진행: song, speed
+//   play / pause / seek / speed    반주의 진행: song, speed. seek에는 from(그대로 갔으면 있었을 자리)과
+//           loop(구간 반복이 돌아간 것인지, 2026-12-02부터)
 //   start, audio, kit, keymap, tempo, track, game, end    그때의 상황
 // song은 그 타격의 소리가 곡의 어느 자리에 놓였는지다 (녹음하면 그 자리에 들린다).
 // start의 version 2부터: 파일이 생기기 전에 연 곡과 그 진행도 처음 칠 때 그때의 시각으로 적는다. t가 start보다 앞설 수 있다.
@@ -284,11 +286,17 @@ void SessionLog::logTransport()
         if (std::abs (sync.speed - loggedSync.speed) > 1.0e-4f)
             writeTransport (PlayLog::Line (at, "speed").number ("song", sync.position, 4).number ("speed", sync.speed, 3), at, sync);
         else if (std::abs (sync.position - expected) > 0.03)
-            writeTransport (PlayLog::Line (at, "seek").number ("song", sync.position, 4).number ("from", expected, 4), at, sync);
+        {
+            // 구간 반복이 돌아간 것인지 함께 적는다. 연습 기록은 사람이 되감은 것만 새 연주로 나눈다.
+            const auto looped = track.isLoopEnabled()
+                             && hvd::TrackPlayer::isLoopReturn (expected, sync.position, track.getLoopStart(),
+                                                                std::min (track.getLoopEnd(), track.getLength()));
+            writeTransport (PlayLog::Line (at, "seek").number ("song", sync.position, 4).number ("from", expected, 4).flag ("loop", looped), at, sync);
+        }
     }
     else if (loaded && ! trackChanged && std::abs (sync.position - loggedSync.position) > 0.03)
     {
-        writeTransport (PlayLog::Line (at, "seek").number ("song", sync.position, 4).number ("from", loggedSync.position, 4), at, sync);
+        writeTransport (PlayLog::Line (at, "seek").number ("song", sync.position, 4).number ("from", loggedSync.position, 4).flag ("loop", false), at, sync);
     }
 
     if (trackChanged && ! loaded)

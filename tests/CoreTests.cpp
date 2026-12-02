@@ -3070,6 +3070,77 @@ void testTrackLoopAndSeek()
     CHECK (player.getPosition() == paused);
 }
 
+void testTrackLoopReturn()
+{
+    // 연주 로그는 화면 스레드에서 곡 위치를 살펴 예상보다 0.03초 넘게 벗어나면 이동으로 적고, 구간 반복이 돌아간 것인지
+    // 표시한다 (연습 기록은 사람이 되감은 것만 새 연주로 나눈다). 실제 재생기의 위치로 그 판단을 본다.
+    const auto track = makeSineTrack (330.0, 4.0, 48000.0);
+
+    for (const auto speed : { 0.5f, 1.0f, 1.5f })
+    {
+        for (const auto pollFrames : { 800, 48000 * 3 })    // 1/60초마다, 화면이 3초 멈췄다가
+        {
+            hvd::TrackPlayer player;
+            player.prepare (48000.0);
+            player.setGain (1.0f);
+            player.setTrack (&track);
+            player.setSpeed (speed);
+            player.setLoop (1.0, 2.0, true);
+            player.seek (0.5);
+            player.setPlaying (true);
+            renderTrack (player, 256);
+
+            auto last = player.getRenderStartPosition();
+            auto jumps = 0, returns = 0;
+            auto seeked = false, seekPending = false;
+
+            for (int done = 0; done < 48000 * 12; done += pollFrames)
+            {
+                renderTrack (player, pollFrames);
+                const auto now = player.getRenderStartPosition();
+                const auto expected = last + static_cast<double> (pollFrames) / 48000.0 * static_cast<double> (speed);
+                last = now;
+
+                // 크게 뒤로 뛴 것만 본다. 조각을 이어 붙이며 생기는 몇십 ms의 흔들림은 되감기로 치지 않을 만큼 작다.
+                if (expected - now < 0.3)
+                    continue;
+
+                const auto looped = hvd::TrackPlayer::isLoopReturn (expected, now, 1.0, 2.0);
+
+                if (seekPending)
+                {
+                    CHECK (! looped);    // 사람이 구간 안에서 되감은 것
+                    seekPending = false;
+                    continue;
+                }
+
+                ++jumps;
+                returns += looped ? 1 : 0;
+
+                // 반복이 한 번 돈 뒤 구간 가운데쯤에서 구간 시작 가까이로 되감는다.
+                if (! seeked && pollFrames == 800)
+                {
+                    for (int i = 0; i < 200 && (player.getRenderStartPosition() < 1.4 || player.getRenderStartPosition() > 1.7); ++i)
+                        renderTrack (player, pollFrames);
+
+                    last = player.getRenderStartPosition();
+                    player.seek (1.02);
+                    seeked = seekPending = true;
+                }
+            }
+
+            CHECK (jumps >= 3 && returns == jumps);
+            CHECK (seeked == (pollFrames == 800) && ! seekPending);
+        }
+    }
+
+    // 사람이 옮긴 것: 구간 밖 [처음으로], 앞으로 옮김, 구간이 없음. 곡 길이로 자른 끝도 본다.
+    CHECK (! hvd::TrackPlayer::isLoopReturn (1.95, 0.0, 1.0, 2.0));
+    CHECK (! hvd::TrackPlayer::isLoopReturn (1.5, 1.9, 1.0, 2.0));
+    CHECK (! hvd::TrackPlayer::isLoopReturn (2.5, 1.2, 1.0, 1.0));
+    CHECK (hvd::TrackPlayer::isLoopReturn (4.02, 3.1, 3.0, std::min (10.0, 4.0)));
+}
+
 void testTrackResample()
 {
     // 44.1 kHz 곡을 48 kHz 장치에서 재생해도 빠르기와 음높이가 같다
@@ -4651,6 +4722,7 @@ int hvd::runCoreTests (std::string& log)
         testTrackPlayback,
         testTrackSpeed,
         testTrackLoopAndSeek,
+        testTrackLoopReturn,
         testTrackResample,
         testReplay,
         testTrackLeadIn,

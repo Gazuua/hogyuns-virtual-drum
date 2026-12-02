@@ -1491,6 +1491,94 @@ bool checkProblemText (const juce::File& temp, juce::String& report)
     return ok;
 }
 
+/** 연습 기록: 곡을 옮긴 줄(seek)로 연주를 나누는지 본다. 구간 반복이 돌아간 것은 같은 연주이고, 사람이 5초 넘게
+    되감은 것은 새 연주다. "loop"가 없는 옛 로그는 전처럼 멈췄다 다시 틀 때만 나뉜다. 로그는 folder에 둔다. */
+bool checkPracticeSeeks (const juce::File& folder, juce::String& report)
+{
+    report << "\n[practice log seeks]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const juce::String& what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    // marked가 false이면 2026-12-02 전의 로그처럼 이동 줄에 "loop"를 적지 않는다.
+    const auto writeLog = [&folder] (bool marked)
+    {
+        PlayLog log;
+        log.start (folder.getChildFile (marked ? "marked" : "old"));
+
+        if (! log.begin())
+            return juce::File();
+
+        auto clock = 100.0;
+        const auto hits = [&log, &clock] (double fromSong, int count)
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                clock += 1.0;
+                log.write (PlayLog::Line (clock, "hit").text ("pad", "snare").number ("v", 0.9, 3).text ("src", "key")
+                                                       .text ("key", "KeyD").number ("song", fromSong + i, 4));
+            }
+        };
+        const auto seek = [&log, &clock, marked] (double from, double to, bool looped)
+        {
+            PlayLog::Line line (clock + 0.5, "seek");
+            line.number ("song", to, 4).number ("from", from, 4);
+
+            if (marked)
+                line.flag ("loop", looped);
+
+            log.write (line);
+        };
+
+        log.write (PlayLog::Line (clock, "start").integer ("version", 2).text ("time", "2026-12-02T21:00:00.000+09:00"));
+        log.write (PlayLog::Line (clock, "track").text ("file", folder.getChildFile ("song.wav").getFullPathName()).number ("length", 240.0, 3));
+        log.write (PlayLog::Line (clock, "play").number ("song", 0.0, 4).number ("speed", 1.0, 3));
+        hits (10.0, 25);                   // 10 ~ 34초
+        seek (35.0, 20.0, true);           // 반복 구간이 돌아감: 같은 연주
+        hits (20.0, 25);                   // 20 ~ 44초
+        seek (45.0, 0.0, false);           // [처음으로]: 새 연주
+        hits (0.0, 25);                    // 0 ~ 24초
+        seek (25.0, 21.0, false);          // 4초만 되감음: 같은 연주
+        hits (21.0, 5);
+        seek (26.0, 60.0, false);          // 앞으로 옮김: 같은 연주
+        hits (60.0, 20);                   // 60 ~ 79초
+        seek (80.0, 10.0, false);          // 끌어서 뒤로 갔다가 2초 앞으로 돌아옴: 같은 연주
+        seek (10.0, 78.0, false);
+        hits (78.0, 5);
+        log.write (PlayLog::Line (clock + 0.5, "pause").number ("song", 83.0, 4).number ("speed", 1.0, 3));
+        log.write (PlayLog::Line (clock + 1.0, "play").number ("song", 0.0, 4).number ("speed", 1.0, 3));
+        hits (0.0, 20);                    // 멈췄다 처음부터 다시 틈: 새 연주
+        log.stop();
+        return log.getFile();
+    };
+
+    const auto counts = [] (const std::vector<PracticeTake>& takes)
+    {
+        juce::StringArray played;
+
+        for (const auto& take : takes)
+            played.add (juce::String (take.numPlayed));
+
+        return played.joinIntoString (", ");
+    };
+
+    const auto now = readPracticeTakes (writeLog (true));
+    report << "takes in the marked log: " << counts (now) << "\n";
+    expect (now.size() == 3 && now[0].numPlayed == 50 && now[1].numPlayed == 55 && now[2].numPlayed == 20,
+            "a rewind while playing starts a new take, a loop return or a short or forward move does not");
+    expect (now.size() == 3 && now[1].logStartSeconds > now[0].logEndSeconds && now[1].firstSeconds == 0.0,
+            "the take after the rewind starts where it was rewound");
+
+    const auto before = readPracticeTakes (writeLog (false));
+    report << "takes in the old log: " << counts (before) << "\n";
+    expect (before.size() == 2 && before[0].numPlayed == 105 && before[1].numPlayed == 20, "an old log without loop marks reads as before");
+    return ok;
+}
+
 /** 자체 검사가 남긴 연주 로그를 읽어, 친 것과 그때의 상황이 제대로 적혔는지 본다.
     takeHits는 키로 친 타격의 수(단타 8번 + 반복 키), songNotes는 마지막에 시범 연주한 곡의 채보다. */
 bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd::ChartNote>& songNotes, juce::String& report)
@@ -2745,6 +2833,7 @@ private:
                 test->ok = checkPracticeLog (test->temp.getChildFile ("logs"), session.getCharts().getSong (test->songIndex).file, songChart, test->report) && test->ok;
                 test->ok = checkPracticeLogGenerated (test->temp.getChildFile ("logs-v3"), session.getCharts().getSong (test->songIndex).file, songChart, test->report) && test->ok;
                 test->ok = checkProblemText (test->temp, test->report) && test->ok;
+                test->ok = checkPracticeSeeks (test->temp.getChildFile ("seek logs"), test->report) && test->ok;
                 headless->showPage (MainComponent::pageIndexFromName ("practice"));
                 test->expect (practice.getNumTakes() == 2, "practice page lists the takes found in the log folder");
                 test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws a take");

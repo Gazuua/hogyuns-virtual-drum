@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <map>
+#include <optional>
 
 namespace
 {
@@ -53,6 +54,7 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
     auto lastSong = -1.0e9;
     auto open = false;               // takes의 마지막 것이 지금 이어지고 있는지
     auto version = 1;                // start 줄의 version. 3부터 이어서 낸 타격에 gen이 적혀 있다
+    std::optional<double> movedTo;   // 사람이 곡을 옮긴 자리. 그 뒤로 아직 치지 않았을 때만 있다
 
     struct LastHit
     {
@@ -79,6 +81,12 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
 
             if (source != "key" && source != "mouse" && source != "midi")
                 continue;    // 프로그램이 대신 친 것, 다시 재생한 것, 편집 화면에서 들어 본 것
+
+            // 곡을 옮긴 뒤 처음 친 것. 5초 넘게 되감았으면 새 연주다.
+            if (movedTo.has_value() && *movedTo < lastSong - restartSeconds)
+                open = false;
+
+            movedTo.reset();
 
             if (! open)
             {
@@ -150,6 +158,15 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
             // 같은 곡을 앞으로 되감아 다시 틀었으면 새 연주다.
             if (event == "play" && numberIn (line, "\"song\":", song) && song < lastSong - restartSeconds)
                 open = false;
+        }
+        else if (event == "seek")
+        {
+            // 곡을 옮긴 것([처음으로], 위치 끌기). 구간 반복이 돌아간 것("loop":true)은 같은 연주가 이어진다.
+            // "loop"가 없는 옛 줄은 반복과 가를 수 없어 보지 않는다. 그런 로그는 멈췄다 다시 틀 때만 나뉜다.
+            auto song = 0.0;
+
+            if (line.contains ("\"loop\":false") && numberIn (line, "\"song\":", song))
+                movedTo = song;
         }
         else if (event == "track" || event == "game" || event == "start")
         {

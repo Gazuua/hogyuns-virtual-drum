@@ -100,6 +100,19 @@ void TrackPlayer::takeIncomingTracks() noexcept
     }
 }
 
+bool TrackPlayer::isLoopReturn (double expected, double position, double loopStartSeconds, double loopEndSeconds) noexcept
+{
+    // 끝을 지나서 구간 안으로 되돌아왔다. 끝을 넘는 조각 하나(최대 0.05초)와 위치를 어림하는 오차만큼 넉넉히 본다.
+    // 오래 못 살펴 그 사이에 여러 번 돌았어도 구간 안 어딘가에 있다.
+    constexpr double slack = 0.1;
+
+    return loopEndSeconds > loopStartSeconds
+        && position < expected
+        && expected >= loopEndSeconds - slack
+        && position >= loopStartSeconds - slack
+        && position <= loopEndSeconds + slack;
+}
+
 void TrackPlayer::applyTrack (const TrackData* newTrack) noexcept
 {
     if (track != nullptr && track != newTrack)
