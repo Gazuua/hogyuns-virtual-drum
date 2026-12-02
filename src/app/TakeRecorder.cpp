@@ -36,14 +36,14 @@ bool TakeRecorder::stop()
         return false;
 
     recording = false;
-    length = static_cast<double> (engine.getClock() - startClock) / engine.getSampleRate();
+    length = engine.secondsAt (engine.getClock()) - engine.secondsAt (startClock);
     return true;
 }
 
 void TakeRecorder::add (const hvd::HitEvent& event, const hvd::Kit& kit)
 {
     if (recording && ! replay.isActive() && event.time >= startClock && event.pad < kit.pads.size())
-        take.push_back ({ static_cast<double> (event.time - startClock) / engine.getSampleRate(),
+        take.push_back ({ engine.secondsAt (event.time) - engine.secondsAt (startClock),
                           juce::String (kit.pads[event.pad].id),
                           event.velocity });
 }

@@ -222,7 +222,7 @@ void GameRunner::setPaused (bool shouldPause)
             trackRequest = session.getTrack().getRequestSerial();
         }
         else
-            pausedSeconds += static_cast<double> (session.getEngine().getClock() - pauseClock) / session.getEngine().getSampleRate();
+            pausedSeconds += session.getEngine().secondsAt (session.getEngine().getClock()) - session.getEngine().secondsAt (pauseClock);
 
         // 멈춘 동안 지나간 시범 노트는 다시 걸지 않는다.
         while (nextAutoNote < setup.notes.size() && setup.notes[nextAutoNote].seconds < songSeconds)
@@ -272,7 +272,8 @@ bool GameRunner::renderedSecondsAt (std::uint64_t clock, double& seconds) const 
         return true;
     }
 
-    const auto elapsed = static_cast<double> (static_cast<std::int64_t> (clock - startClock)) / sampleRate - pausedSeconds;
+    const auto& engine = session.getEngine();
+    const auto elapsed = engine.secondsAt (clock) - engine.secondsAt (startClock) - pausedSeconds;
     seconds = (elapsed - leadInSeconds) * setup.speed;
     return true;
 }

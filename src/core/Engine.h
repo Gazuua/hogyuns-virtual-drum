@@ -145,6 +145,10 @@ public:
     /** 엔진이 시작한 뒤로 흐른 샘플 수. HitEvent::time과 같은 시계다. */
     std::uint64_t getClock() const noexcept               { return clockForOthers.load (std::memory_order_relaxed); }
 
+    /** 엔진 시계 clock을 초로 바꾼다. 장치를 다시 열어 샘플레이트가 바뀌어도 이어 센다 (바뀌기 전의 시계는
+        그때의 샘플레이트로). 시계를 지금 샘플레이트로 나누면 바뀐 뒤에 튀므로, 떨어진 두 시각의 간격은 이것으로 잰다. */
+    double secondsAt (std::uint64_t clockValue) const noexcept;
+
     /** 엔진이 낸 타격을 순서대로 하나 꺼낸다. 없으면 false. 한 스레드에서만 부른다. */
     bool popHitEvent (HitEvent& event) noexcept;
 
@@ -301,6 +305,13 @@ private:
     std::atomic<bool> fxCustom { false };
     std::atomic<double> sampleRateForOthers { 48000.0 };
     std::atomic<std::uint64_t> clockForOthers { 0 };
+
+    // 시계를 초로 바꾸는 기준: timeBaseClock에서 timeBaseSeconds, 그 뒤는 sampleRateForOthers, 그 앞은 previousRate로 센다.
+    // prepare()가 바꾸고, 바꾸는 동안에는 timeBaseSequence가 홀수다.
+    std::atomic<std::uint32_t> timeBaseSequence { 0 };
+    std::atomic<std::uint64_t> timeBaseClock { 0 };
+    std::atomic<double> timeBaseSeconds { 0.0 };
+    std::atomic<double> previousRate { 0.0 };
 };
 
 } // namespace hvd

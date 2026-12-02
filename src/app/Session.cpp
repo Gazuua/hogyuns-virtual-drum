@@ -290,7 +290,7 @@ void Session::drainHitEvents()
             onHit (event);
 
         if (training && sync.active)
-            loopTrainer.addHit (event, *shownKit, sync.positionAt (event.time, sampleRate), static_cast<double> (event.time) / sampleRate, sync.lapAt (event.time));
+            loopTrainer.addHit (event, *shownKit, sync.positionAt (event.time, sampleRate), engine.secondsAt (event.time), sync.lapAt (event.time));
 
         takes.add (event, *shownKit);
 

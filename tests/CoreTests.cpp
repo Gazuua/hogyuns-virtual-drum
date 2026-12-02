@@ -2201,6 +2201,22 @@ void testHitOrigin()
     }
 }
 
+void testEngineSecondsAcrossRates()
+{
+    // 장치를 다시 열어 샘플레이트가 바뀌어도 엔진 시계를 초로 바꾼 값이 이어진다 (곡 없는 게임, 연주 기록, 속도 올리기).
+    hvd::Engine engine;
+    engine.prepare (48000.0);
+    render (engine, 48000);
+    const auto oneSecond = engine.getClock();
+    CHECK (std::abs (engine.secondsAt (oneSecond) - 1.0) < 1.0e-9);
+
+    engine.prepare (44100.0);
+    render (engine, 22050);
+    CHECK (std::abs (engine.secondsAt (engine.getClock()) - 1.5) < 1.0e-9);
+    CHECK (std::abs (engine.secondsAt (oneSecond) - 1.0) < 1.0e-9);
+    CHECK (std::abs (engine.secondsAt (oneSecond / 2) - 0.5) < 1.0e-9);    // 바뀌기 전의 시각은 그때의 샘플레이트로
+}
+
 void testEffects()
 {
     // 저음 셸프 +6dB: 변하지 않는 신호(0 Hz)가 약 2배가 된다
@@ -4155,6 +4171,7 @@ int hvd::runCoreTests (std::string& log)
         testHitEventsAndPeaks,
         testHitAtAndAux,
         testHitOrigin,
+        testEngineSecondsAcrossRates,
         testEffects,
         testPeakLimiter,
         testTrackPlayback,

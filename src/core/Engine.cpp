@@ -22,7 +22,17 @@ constexpr double accentClickFrequency = 1760.0;
 void Engine::prepare (double newSampleRate) noexcept
 {
     sampleRate = newSampleRate > 0.0 ? newSampleRate : 48000.0;
+
+    // 시계는 이어 간다. 지금까지 흐른 시간을 기준으로 잡고, 그 뒤부터 새 샘플레이트로 센다.
+    const auto baseSeconds = secondsAt (clock);
+    const auto sequence = timeBaseSequence.load (std::memory_order_relaxed);
+    timeBaseSequence.store (sequence + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence (std::memory_order_release);
+    previousRate.store (sampleRateForOthers.load (std::memory_order_relaxed), std::memory_order_relaxed);
+    timeBaseClock.store (clock, std::memory_order_relaxed);
+    timeBaseSeconds.store (baseSeconds, std::memory_order_relaxed);
     sampleRateForOthers.store (sampleRate, std::memory_order_relaxed);
+    timeBaseSequence.store (sequence + 2, std::memory_order_release);
 
     stopAllVoices();
     stopAllRunners();
@@ -33,6 +43,30 @@ void Engine::prepare (double newSampleRate) noexcept
     clickRemaining = 0;
 
     fx.prepare (sampleRate);
+}
+
+double Engine::secondsAt (std::uint64_t clockValue) const noexcept
+{
+    std::uint64_t baseClock = 0;
+    auto baseSeconds = 0.0, rate = 48000.0, earlierRate = 0.0;
+
+    // prepare()가 바꾸는 도중이면(홀수이거나 그새 바뀜) 다시 읽는다.
+    for (int attempt = 0; attempt < 64; ++attempt)
+    {
+        const auto before = timeBaseSequence.load (std::memory_order_acquire);
+        baseClock = timeBaseClock.load (std::memory_order_relaxed);
+        baseSeconds = timeBaseSeconds.load (std::memory_order_relaxed);
+        rate = sampleRateForOthers.load (std::memory_order_relaxed);
+        earlierRate = previousRate.load (std::memory_order_relaxed);
+        std::atomic_thread_fence (std::memory_order_acquire);
+
+        if ((before & 1u) == 0 && timeBaseSequence.load (std::memory_order_relaxed) == before)
+            break;
+    }
+
+    const auto samples = static_cast<double> (static_cast<std::int64_t> (clockValue - baseClock));
+    const auto rateToUse = samples < 0.0 && earlierRate > 0.0 ? earlierRate : rate;
+    return baseSeconds + samples / (rateToUse > 0.0 ? rateToUse : 48000.0);
 }
 
 void Engine::setFxSettings (const FxSettings& settings) noexcept
