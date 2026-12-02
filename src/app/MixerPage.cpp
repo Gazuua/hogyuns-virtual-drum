@@ -309,13 +309,23 @@ MixerPage::MixerPage (Session& sessionToUse)
     for (std::size_t i = 0; i < captions.size(); ++i)
         ui::setupLabel (*this, captions[i], ko (captionTexts[i]), ui::Text::caption);
 
-    ui::setupSlider (*this, eqLow, -12.0, 12.0, 0.1, 0.0, "dB", 1);
-    ui::setupSlider (*this, eqMid, -12.0, 12.0, 0.1, 0.0, "dB", 1);
-    ui::setupSlider (*this, eqHigh, -12.0, 12.0, 0.1, 0.0, "dB", 1);
-    ui::setupSlider (*this, comp, 0.0, 1.0, 0.01, 0.0);
-    ui::setupSlider (*this, reverbLevel, 0.0, 1.0, 0.01, 0.0);
-    ui::setupSlider (*this, reverbSize, 0.0, 1.0, 0.01, 0.5);
-    ui::setupSlider (*this, reverbDamp, 0.0, 1.0, 0.01, 0.5);
+    // 범위와 기본값은 킷 파일이 받는 값(hvd::fxFields)을 따른다. 슬라이더가 더 좁으면 손으로 적은 값이 깎여 저장된다.
+    const auto setupFx = [this] (juce::Slider& slider, float hvd::FxSettings::* member, const char* id, double step, const juce::String& suffix, int decimals)
+    {
+        for (const auto& field : hvd::fxFields)
+            if (field.member == member)
+                ui::setupSlider (*this, slider, field.minimum, field.maximum, step, field.fallback, suffix, decimals);
+
+        slider.setComponentID (id);
+    };
+
+    setupFx (eqLow, &hvd::FxSettings::eqLowDb, "eqLow", 0.1, "dB", 1);
+    setupFx (eqMid, &hvd::FxSettings::eqMidDb, "eqMid", 0.1, "dB", 1);
+    setupFx (eqHigh, &hvd::FxSettings::eqHighDb, "eqHigh", 0.1, "dB", 1);
+    setupFx (comp, &hvd::FxSettings::compAmount, "comp", 0.01, {}, 2);
+    setupFx (reverbLevel, &hvd::FxSettings::reverbLevel, "reverbLevel", 0.01, {}, 2);
+    setupFx (reverbSize, &hvd::FxSettings::reverbSize, "reverbSize", 0.01, {}, 2);
+    setupFx (reverbDamp, &hvd::FxSettings::reverbDamp, "reverbDamp", 0.01, {}, 2);
 
     for (auto* slider : { &eqLow, &eqMid, &eqHigh, &comp, &reverbLevel, &reverbSize, &reverbDamp })
         slider->onValueChange = [this] { fxChanged(); };

@@ -293,5 +293,18 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
         expect (volume != nullptr && std::abs (volume->getValue() - 0.5) < 1.0e-6, "the kit page shows a volume changed in the mixer");
     }
 
+    // 믹서의 EQ 슬라이더는 킷 파일이 받는 범위를 다 보이고, 다른 이펙트를 움직여도 손으로 적은 값을 깎지 않는다.
+    {
+        main.showPage (mixerIndex);
+        auto* eqLow = findById<juce::Slider> (mixerPage, "eqLow");
+        auto* reverb = findById<juce::Slider> (mixerPage, "reverbLevel");
+        expect (eqLow != nullptr && std::abs (eqLow->getValue() - 15.0) < 1.0e-6, "the mixer shows an EQ value of 15dB as written");
+
+        if (reverb != nullptr)
+            reverb->setValue (0.4, juce::sendNotificationSync);
+
+        expect (std::abs (session.getKitDocument().getFx().eqLowDb - 15.0f) < 1.0e-4f, "moving the reverb keeps the EQ value");
+    }
+
     return ok;
 }
