@@ -10,7 +10,6 @@ namespace
 {
 
 constexpr double leadInSeconds = 3.0;         // 첫 노트가 내려올 시간을 주려고 곡 앞에 두는 준비 시간
-constexpr double inputDelaySeconds = 0.004;   // 키를 누른 뒤 엔진이 타격을 내기까지 걸리는 평균 시간
 constexpr double tailSeconds = 3.0;           // 마지막 노트 뒤에 더 틀어 두는 시간
 constexpr double fadeSeconds = 1.5;
 constexpr double autoplayLookAhead = 0.3;
@@ -343,7 +342,7 @@ bool GameRunner::renderedSecondsAt (std::uint64_t clock, double& seconds) const 
 
 double GameRunner::humanCompensation() const noexcept
 {
-    return (latency + inputDelaySeconds + setup.offsetMs / 1000.0) * setup.speed;
+    return setup.offsetMs / 1000.0 * setup.speed;
 }
 
 std::size_t GameRunner::firstNoteFrom (double seconds) const noexcept
@@ -367,8 +366,9 @@ void GameRunner::handleHit (const hvd::HitEvent& event)
     const auto lane = static_cast<hvd::Lane> (laneIndex);
     hvd::RhythmGame::HitResult result;
 
-    // 치는 사람은 "들리는" 곡에 맞춰 친다. 들리는 소리는 출력 지연만큼 전에 만든 것이므로 그만큼을 뺀다.
-    // 시범 연주가 친 것은 엔진이 정확한 시각에 냈으므로 보정하지 않는다 (오토 모드인지가 아니라 누가 쳤는지로 정한다).
+    // 박자는 연습 기록과 같은 기준으로 잰다: 이 타격의 드럼 소리가 곡의 어느 자리에 놓였는지(연주 로그의 song).
+    // 녹음과 영상에서 들리는 어긋남이 이것이다. 출력 지연은 빼지 않고, 사용자가 정한 판정 보정만 뺀다.
+    // 시범 연주가 친 것은 판정 보정도 빼지 않는다 (오토 모드인지가 아니라 누가 쳤는지로 정한다).
     // 반주가 아직 시작·계속을 받지 않았으면 그 전(판을 시작하기 전, 멈춘 동안)의 타격이라 판정하지 않는다.
     if (auto seconds = 0.0; renderedSecondsAt (event.time, seconds))
     {

@@ -3314,7 +3314,7 @@ private:
 
         // 곡의 seconds가 장치로 나가는 엔진 시계 (준비 시간 3초 뒤가 곡의 0초). 판이 시작한 시계와 오디오 한 조각쯤 다를 수 있다.
         const auto clockAt = [&] (double seconds) { return startClock + static_cast<std::uint64_t> (std::llround ((seconds + 3.0) * rate)); };
-        const auto shift = runner.getLatencySeconds() + 0.004 + 0.1;    // 사람의 타격에서 빼는 값 (판정 보정 100ms)
+        const auto shift = 0.1;    // 사람의 타격에서 빼는 값: 판정 보정 100ms뿐 (출력 지연은 빼지 않는다)
 
         const auto hit = [&] (double seconds, hvd::HitSource source)
         {
