@@ -18,7 +18,7 @@ public:
 
     struct Setup
     {
-        std::vector<hvd::ChartNote> notes;    // 칠 노트 (고른 단계의 것)
+        std::vector<hvd::ChartNote> notes;    // 칠 노트 (고른 단계의 것). start()가 판정 쪽으로 옮기고, 시간순 사본은 getGame().getNotes()
         std::vector<double> beats;            // 박의 시각 (화면의 박 줄)
         int firstDownbeat = 0;
         double duration = 0.0;                // 곡 길이(초)

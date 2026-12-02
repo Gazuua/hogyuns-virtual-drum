@@ -1,5 +1,7 @@
 #include "ChartFile.h"
 
+#include <algorithm>
+
 juce::String chartToJson (const hvd::Chart& chart, const juce::var& header)
 {
     // 노트가 수천 개라서, 한 줄에 하나씩 짧게 직접 적는다.
@@ -70,6 +72,10 @@ bool chartFromJson (const juce::String& text, hvd::Chart& chart, juce::var* head
             note.flags = fields->size() > 4 ? static_cast<std::uint8_t> (static_cast<int> (fields->getReference (4))) : std::uint8_t { 0 };
             chart.notes.push_back (note);
         }
+
+        // 단계 덜어 내기, 별점, 게임이 모두 시간순을 가정한다. 손으로 고친 파일도 그렇게 읽는다.
+        std::stable_sort (chart.notes.begin(), chart.notes.end(),
+                          [] (const hvd::ChartNote& a, const hvd::ChartNote& b) { return a.seconds < b.seconds; });
     }
 
     if (header != nullptr)

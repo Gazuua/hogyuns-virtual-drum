@@ -2188,7 +2188,7 @@ private:
     }
 
     /** 리듬 게임의 판정 시각. 곡 없는 판을 엔진 시계를 정해 돌린다. 판정 보정을 늦게 두어도 늦은 쪽 판정 구간이
-        줄지 않는다. 검사 끝에 부르므로 다른 검사에 닿지 않는다. */
+        줄지 않고, 노트 순서가 섞여 있어도 마지막 노트 뒤에 끝난다. 검사 끝에 부르므로 다른 검사에 닿지 않는다. */
     void checkGameTiming (SelfTest& test)
     {
         auto& session = headless->getSession();
@@ -2196,13 +2196,19 @@ private:
         const auto rate = engine.getSampleRate();
         test.report << "\n[game timing]\n";
 
+        // 채보 파일의 노트는 시간순으로 읽는다.
+        hvd::Chart chart;
+        test.expect (chartFromJson (R"({"notes": [[2.0, "snare", 0.8], [1.0, "kick", 0.8]]})", chart) && chart.notes.size() == 2
+                         && chart.notes[0].seconds == 1.0,
+                     "chart notes are read in time order");
+
         GameRunner runner (session);
         const auto pad = runner.getPreferredPad (hvd::Lane::snare);
 
         GameRunner::Setup setup;
         setup.offsetMs = 100.0;
 
-        for (const auto seconds : { 1.0, 2.0, 3.0, 9.0 })
+        for (const auto seconds : { 1.0, 9.0, 3.0, 2.0 })    // 시간순이 아니다
         {
             hvd::ChartNote note;
             note.seconds = seconds;
@@ -2239,6 +2245,10 @@ private:
         test.expect (late.judgement == hvd::Judgement::good && std::abs (late.offsetMs - 130.0f) < 15.0f
                          && runner.getGame().getCount (hvd::Judgement::miss) == 0,
                      "a late hit inside the window is not missed when the offset is set late");
+
+        // 마지막 노트는 9초다. 노트 순서가 섞여 있어도 그 전에 끝나지 않는다.
+        runner.tickAt (clockAt (6.0));
+        test.expect (runner.getState() == GameRunner::State::playing, "a game with notes out of order does not end before its last note");
 
         runner.stop();
     }

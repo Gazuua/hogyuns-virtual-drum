@@ -108,10 +108,14 @@ juce::String GameRunner::start (const juce::File& audio, Setup newSetup)
     const auto status = session.getAudio().getStatus();
     latency = status.sampleRate > 0.0 ? static_cast<double> (status.outputLatency) / status.sampleRate : 0.0;
 
-    const auto lastNote = setup.notes.empty() ? 0.0 : setup.notes.back().seconds;
+    // 노트는 판정 쪽이 시간순으로 정렬해 한 벌만 갖는다. 끝 시각과 시범 연주도 그것을 본다.
+    game.start (std::move (setup.notes), setup.windows, setup.speed, setup.relaxedLanes);
+    setup.notes = {};
+
+    const auto& notes = game.getNotes();
+    const auto lastNote = notes.empty() ? 0.0 : notes.back().seconds;
     endSeconds = setup.duration > 0.0 ? std::min (setup.duration, lastNote + tailSeconds) : lastNote + tailSeconds;
 
-    game.start (setup.notes, setup.windows, setup.speed, setup.relaxedLanes);
     feedback.clear();
     assisted = setup.autoplay;
     nextAutoNote = 0;
@@ -129,7 +133,7 @@ juce::String GameRunner::start (const juce::File& audio, Setup newSetup)
                                                        .integer ("level", setup.level)
                                                        .number ("speed", setup.speed, 3)
                                                        .flag ("auto", setup.autoplay)
-                                                       .integer ("notes", static_cast<juce::int64> (setup.notes.size()))
+                                                       .integer ("notes", static_cast<juce::int64> (notes.size()))
                                                        .number ("offsetMs", setup.offsetMs, 1)
                                                        .number ("leadIn", leadInSeconds, 2));
     return {};
@@ -222,7 +226,9 @@ void GameRunner::setPaused (bool shouldPause)
             pausedSeconds += session.getEngine().secondsAt (session.getEngine().getClock()) - session.getEngine().secondsAt (pauseClock);
 
         // 멈춘 동안 지나간 시범 노트는 다시 걸지 않는다.
-        while (nextAutoNote < setup.notes.size() && setup.notes[nextAutoNote].seconds < songSeconds)
+        const auto& notes = game.getNotes();
+
+        while (nextAutoNote < notes.size() && notes[nextAutoNote].seconds < songSeconds)
             ++nextAutoNote;
     }
 }
@@ -243,9 +249,10 @@ void GameRunner::setAutoplay (bool shouldAutoplay)
         // 지금 위치 다음의 노트부터 대신 친다. 반주가 아직 요청을 받지 않았으면 마지막으로 본 위치에서.
         auto now = songSeconds + latency * setup.speed;
         renderedSecondsAt (session.getEngine().getClock(), now);
+        const auto& notes = game.getNotes();
         nextAutoNote = 0;
 
-        while (nextAutoNote < setup.notes.size() && setup.notes[nextAutoNote].seconds < now + 0.02)
+        while (nextAutoNote < notes.size() && notes[nextAutoNote].seconds < now + 0.02)
             ++nextAutoNote;
     }
 
@@ -320,9 +327,11 @@ void GameRunner::pumpAutoplay()
     if (! renderedSecondsAt (clock, now))
         return;
 
-    while (nextAutoNote < setup.notes.size())
+    const auto& notes = game.getNotes();
+
+    while (nextAutoNote < notes.size())
     {
-        const auto& note = setup.notes[nextAutoNote];
+        const auto& note = notes[nextAutoNote];
 
         if (note.seconds > now + autoplayLookAhead * setup.speed)
             break;
