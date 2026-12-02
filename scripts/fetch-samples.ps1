@@ -2,7 +2,7 @@
 # 드럼 샘플 라이브러리를 external/sample-libraries 에 내려받는다.
 # CC0 1.0(퍼블릭 도메인)이 다섯, CC BY 4.0이 셋, CC BY-SA(3.0, 4.0)가 셋이다. 출처는 README와 kits/default/CREDITS.txt.
 #
-#   pwsh scripts/fetch-samples.ps1                 # 아직 없는 것을 모두 받는다 (약 9GB)
+#   pwsh scripts/fetch-samples.ps1                 # 아직 없는 것을 모두 받는다 (풀어 놓으면 약 7.5GB)
 #   pwsh scripts/fetch-samples.ps1 -Only frankensnare,naked-drums
 #   pwsh scripts/fetch-samples.ps1 -List           # 무엇이 있고 없는지만 본다
 #

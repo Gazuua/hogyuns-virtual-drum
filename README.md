@@ -6,7 +6,7 @@ PC 키보드(와 마우스, 풋스위치, MIDI 패드)로 연주하는 Windows�
 
 ## 할 수 있는 것
 
-- **연주**: 키나 드럼 그림의 패드를 누르면 울립니다. Raw Input으로 키를 받고, 내장 사운드에서 2.7ms 버퍼(WASAPI 저지연 공유 모드)로 돕니다.
+- **연주**: 키나 드럼 그림의 패드를 누르면 울립니다. Raw Input으로 키를 받고, 내장 사운드를 WASAPI로 드라이버가 허락하는 가장 작은 버퍼로 엽니다.
 - **키 배열**: 키마다 패드와 세기를 정합니다. 누르고 있는 동안의 연타, 버즈 롤, 심벌 스웰(점점 커지는 연타), 더블, 플램, 패턴 반복, 세기 보조 키가 있습니다. 마우스 옆 단추도 키처럼 적을 수 있습니다.
 - **풋스위치**: 키보드로 잡히는 USB 풋스위치를 페달로 등록해 키보드와 따로 씁니다. 하이햇 페달을 떼면 반열림, 밟았다 바로 떼면 풋 스플래시가 납니다.
 - **실제 드럼처럼**: 킥이나 탐을 치면 스네어 줄이 함께 작게 떨고, 심벌을 오른쪽 단추로 누르면 손으로 잡은 것처럼 멈춥니다.
@@ -32,14 +32,14 @@ PC 키보드(와 마우스, 풋스위치, MIDI 패드)로 연주하는 Windows�
 |---|---|
 | 언어 | C++20 (MSVC) |
 | 프레임워크 | JUCE 9.0.6 (화면, 오디오 장치, 파일 형식). 코어 로직은 JUCE 없는 순수 C++ |
-| 오디오 출력 | WASAPI 저지연 공유 모드, 128샘플(48kHz에서 2.7ms). ASIO 없이 내장 사운드로 |
+| 오디오 출력 | WASAPI 저지연 공유 모드 또는 독점 모드. 버퍼는 드라이버가 허락하는 가장 작은 것(드라이버에 따라 2.7~10ms). ASIO 없이 내장 사운드로 |
 | 입력 | Win32 Raw Input (키보드, 풋스위치), MIDI |
 | 빌드 | CMake + Ninja. JUCE의 CMake 함수 없이 모듈 소스를 직접 컴파일 |
 | 드럼 분리 | Demucs 4.1 (htdemucs) + PyTorch 2.8 (CUDA) |
 | 도구 | Python 3.12, ffmpeg, PowerShell 7 |
 | 데이터 | JSON (킷, 키 배열, 채보), JSON Lines (연주 로그) |
 
-C++ 약 27,000줄(코어 6,800, 앱 17,500, 테스트 2,800).
+C++ 약 4만 줄(코어 8천, 앱 2만 9천, 테스트 4천).
 
 ## 구조
 
@@ -53,7 +53,7 @@ flowchart LR
     M["MIDI 장치 스레드"]
     U["화면 스레드"]
     A["오디오 스레드<br/>엔진 · 반주 재생기 · 이펙트"]
-    D["WASAPI 장치<br/>128샘플 = 2.7ms"]
+    D["WASAPI 장치<br/>가장 작은 버퍼"]
 
     K -- "SPSC 큐" --> A
     M -- "SPSC 큐" --> A
@@ -79,7 +79,7 @@ flowchart LR
 ### 코어와 앱의 분리, 그리고 검증
 
 - `src/core/`는 JUCE를 쓰지 않는 순수 C++입니다(엔진, 이펙트, 키 배열 해석, 반주 재생기, 채보, 판정, 받아 적기). 화면이나 장치 없이 테스트합니다.
-- **자동 테스트**: 외부 프레임워크 없이 본 프로그램에 들어 있습니다(`--coretests`). 검사 1,420개가 엔진이 낸 소리의 샘플 위치와 크기를 직접 확인합니다.
+- **자동 테스트**: 외부 프레임워크 없이 코어만 담은 콘솔 프로그램(`scripts/test.ps1`)과 본 프로그램(`--coretests`)에 들어 있습니다. 1,400개 넘는 검사가 엔진이 낸 소리의 샘플 위치와 크기를 직접 확인합니다.
 - **자체 검사**(`--selftest`): 창 없이 30초쯤 프로그램 전체를 돌립니다. 실제 오디오 장치를 무음으로 열어 키 입력부터 출력까지, WAV 녹음, 반주, MIDI, 리듬 게임 판정, 연주 로그, 백업을 확인합니다.
 - **화면**: `--screenshot`으로 PNG를 그려 확인합니다. 드럼 세트 그림은 이미지 없이 코드로 그리고, 움직이지 않는 부분은 미리 그려 두어 친 자리만 다시 그립니다. 색과 모양은 테마 하나(graphite, midnight, light)에서 나오고 버튼·슬라이더는 직접 그립니다(`ui::LookAndFeel`).
 
@@ -109,13 +109,13 @@ flowchart LR
 ```powershell
 pwsh scripts/fetch-juce.ps1     # JUCE 9.0.6 받고 scripts/juce-patches의 수정 붙이기 (처음 한 번)
 pwsh scripts/build.ps1 -Run     # 빌드하고 실행
-pwsh scripts/test.ps1           # 빌드하고 자동 테스트
+pwsh scripts/test.ps1           # 코어 자동 테스트 (JUCE와 앱은 빌드하지 않음)
 ```
 
 실행 파일은 `build/release/HogyunsVirtualDrum_artefacts/Release/HogyunsVirtualDrum.exe`입니다. 저장소의 `kits/`와 `keymaps/`를 읽으므로 그 자리에서 실행합니다.
 
-- `--selftest <보고서.txt>`: 창 없이 주요 기능 검사(약 30초, 소리 없음).
-- `--screenshot <파일.png> --page play|kit|keys|mixer|track|game|practice|gameplay [--track <음악>]`: 화면을 PNG로 저장.
+- `--selftest <보고서.txt>`: 창 없이 주요 기능 검사(약 30초, 소리 없음). 오디오 장치를 못 열면 장치가 있어야 하는 검사를 건너뛰고 종료 코드 3으로 끝납니다.
+- `--screenshot <파일.png> --page play|kit|keys|mixer|track|game|practice|gameplay [--track <음악>] [--size <가로x세로>] [--state tiles,edit,notice]`: 화면을 PNG로 저장.
 - `--loudness <보고서.txt> [--kit <킷>] [--match <킷> | --targets] [--pads <id,id>] [--apply] [--layers]`: 패드마다 실제로 치는 세기로 쳐서 크기를 재고 음량을 맞춥니다.
 - `--video <보고서.txt> --out <파일.mp4> [--log <연주 로그>] [--take <번호> [--song-from <초> --song-to <초>] | --from <초> --to <초>] [--size <가로x세로>] [--fps <30|60>]`: 연주 로그의 한 구간을 영상으로 만듭니다. 세로가 더 긴 크기를 주면 세로 영상의 배치로 그립니다.
 
@@ -133,7 +133,7 @@ pwsh scripts/test.ps1           # 빌드하고 자동 테스트
 |---|---|
 | `src/core/` | 엔진, 키 배열 해석, 채보와 판정. JUCE 없는 순수 C++ |
 | `src/app/` | 화면, 오디오 장치, 키보드 입력 (JUCE) |
-| `tests/` | 코어 자동 테스트 (`--coretests`) |
+| `tests/` | 코어 자동 테스트 (`scripts/test.ps1`, `--coretests`) |
 | `kits/` | 드럼 킷. `kits/default/`가 기본 킷 |
 | `keymaps/` | 키 배열 |
 | `scripts/`, `tools/` | 빌드, 샘플·채보 만드는 도구 |
@@ -161,12 +161,12 @@ pwsh scripts/test.ps1           # 빌드하고 자동 테스트
 
 CC BY-SA 라이브러리에서 만든 소리는 원본과 같은 라이선스로 공개합니다.
 
-다시 만들려면 `pwsh scripts/fetch-samples.ps1`로 라이브러리를 받고 `python -I tools/build_sounds.py`를 돌립니다(ffmpeg 필요).
+다시 만들려면 `pwsh scripts/fetch-samples.ps1`로 라이브러리를 받고 `python -I tools/build_sounds.py`를 돌립니다(ffmpeg 필요). 패드마다 처음 고른 원래 소리(Big Rusty)는 `python -I tools/build_default_kit.py --repo <작업 폴더> --out kits/default`가 필요한 파일만 받아 만듭니다(git, ffmpeg 필요).
 
 ## 라이선스
 
 프로그램은 [GNU AGPLv3](LICENSE)로 공개합니다.
 
-- [JUCE](https://juce.com)를 씁니다. JUCE는 AGPLv3/상용 이중 라이선스이고, 저장소에는 없습니다(빌드할 때 받습니다).
+- [JUCE](https://juce.com)를 씁니다. JUCE는 AGPLv3/상용 이중 라이선스이고, 저장소에는 없습니다(`scripts/fetch-juce.ps1`로 받습니다).
 - 샘플은 위 표의 라이선스를 따릅니다(출처: [`kits/default/CREDITS.txt`](kits/default/CREDITS.txt)).
 - 음악 파일과 거기서 만든 채보는 들어 있지 않습니다.
