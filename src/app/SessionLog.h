@@ -76,7 +76,9 @@ private:
     void logWholeSituation();
     void logAudio (const AudioHost::Status& status);
     void logTempo();
-    void logTrackFile (double at);
+    void logTransport();
+    void logTrackFile (const juce::File& file, double at);
+    void writeTransport (const PlayLog::Line& line, double at, const AudioHost::TrackSync& state);
 
     const Session& session;
     const hvd::Engine& engine;
@@ -100,6 +102,17 @@ private:
     std::uint32_t loggedBeatCount = 0;
     std::vector<std::uint32_t> loggedChokeCounts;    // 패드마다 지금까지 본 멈춤 횟수
     int logPollCount = 0;
+
+    // 파일이 생기기 전의 반주 줄. 맨 앞은 곡을 연 줄이다. 처음 칠 때 상황 줄 다음에 그때 시각으로 적는다.
+    struct KeptTransport
+    {
+        PlayLog::Line line;
+        double at = 0.0;
+        AudioHost::TrackSync state;    // 이 줄 뒤의 반주 상태
+    };
+
+    static constexpr std::size_t maxKeptTransport = 64;
+    std::vector<KeptTransport> keptTransport;
 
     JUCE_DECLARE_NON_COPYABLE (SessionLog)
 };

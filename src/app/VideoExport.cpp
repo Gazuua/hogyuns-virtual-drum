@@ -291,9 +291,10 @@ juce::String VideoExport::prepare (Prepared& p)
     // 반주 줄의 시각을 파일 순서로 보고 바로잡는다.
     // - 2026-12-02 전의 로그는 곡을 연 줄(track)을 같은 때 적은 진행 줄(play 등)보다 몇 ms 늦은 시각으로 적었다.
     //   그대로 줄 세우면 곡을 연 것이 재생 뒤로 가 반주가 통째로 빠진다. 바로 다음 반주 줄의 시각으로 당긴다.
-    // - 처음 쳐서 파일을 만들 때 적는 상황 줄의 play는 그 전부터 틀어 둔 곡이다. 언제 틀었는지는 없으니, 구간이 더
-    //   앞에서 시작하면 그 사이에도 곡이 흘렀다고 보고 거슬러 놓는다(곡의 0초 앞으로는 가지 않는다).
+    // - version 1의 로그에서 처음 쳐서 파일을 만들 때 적은 상황 줄의 play는 그 전부터 틀어 둔 곡이다. 언제 틀었는지는
+    //   없으니, 구간이 더 앞에서 시작하면 그 사이에도 곡이 흘렀다고 보고 거슬러 놓는다(곡의 0초 앞으로는 가지 않는다).
     //   리듬 게임을 시작하며 만든 파일이면 그 판의 진행이 아니라서 두지 않는다.
+    //   version 2부터는 파일이 생기기 전의 반주 줄도 그때 시각으로 적혀 있어 짐작하지 않는다.
     {
         const auto isTransport = [] (const juce::String& event)
         {
@@ -319,7 +320,7 @@ juce::String VideoExport::prepare (Prepared& p)
 
             if (part == beforeStart && event == "start")
             {
-                part = inSituation;
+                part = static_cast<int> (line.value["version"]) >= 2 ? done : inSituation;
                 continue;
             }
 

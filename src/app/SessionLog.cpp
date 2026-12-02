@@ -13,6 +13,18 @@
 //   play / pause / seek / speed    반주의 진행: song, speed
 //   start, audio, kit, keymap, tempo, track, game, end    그때의 상황
 // song은 그 타격의 소리가 곡의 어느 자리에 놓였는지다 (녹음하면 그 자리에 들린다).
+// start의 version 2부터: 파일이 생기기 전에 연 곡과 그 진행도 처음 칠 때 그때의 시각으로 적는다. t가 start보다 앞설 수 있다.
+
+namespace
+{
+
+/** 반주가 진행 중이면 play, 아니면 pause 줄. 그때의 곡 위치와 속도를 담는다. */
+PlayLog::Line stateLine (double at, const AudioHost::TrackSync& state)
+{
+    return PlayLog::Line (at, state.active ? "play" : "pause").number ("song", state.position, 4).number ("speed", state.speed, 3);
+}
+
+} // namespace
 
 SessionLog::SessionLog (const Session& sessionToRead, const hvd::Engine& engineToRead,
                         const hvd::TrackPlayer& trackToRead, const AudioHost& audioToRead)
@@ -66,24 +78,23 @@ void SessionLog::flushIfDue()
 
 void SessionLog::logWholeSituation()
 {
-    playLog.write (beginLine ("start").integer ("version", 1)
+    playLog.write (beginLine ("start").integer ("version", 2)
                                       .text ("time", juce::Time::getCurrentTime().toISO8601 (true)));
     logAudio (audio.getStatus());
     logKit();
     logKeymap();
     logTempo();
-
-    // 반주에 건 요청을 오디오 스레드가 아직 받지 않았으면 그 전의 값이다. 진행은 다음 poll에 적는다.
-    loggedSync = audio.getTrackSync();
-    loggedSync.active = loggedSync.active && session.getTrackFile() != juce::File() && loggedSync.reflects (track.getRequestSerial());
     loggedBeatCount = engine.getBeatCount();
 
-    // 곡과 그 진행은 같은 시각으로 적는다. 곡 줄이 늦으면 t로 줄 세웠을 때 재생 뒤로 가서 반주가 빠진다.
-    const auto at = logSecondsAt (loggedSync.clock);
-    logTrackFile (at);
+    // 곡과 그 진행: 파일이 생기기 전에 logTransport()가 간직해 둔 줄. 곡이 없으면 빈 곡 줄.
+    // 그 뒤에 바뀐 것은 다음 poll에 적는다.
+    if (keptTransport.empty())
+        logTrackFile (juce::File(), logSecondsAt (engine.getClock()));
 
-    if (loggedSync.active)
-        playLog.write (PlayLog::Line (at, "play").number ("song", loggedSync.position, 4).number ("speed", loggedSync.speed, 3));
+    for (const auto& kept : keptTransport)
+        playLog.write (kept.line);
+
+    keptTransport.clear();
 }
 
 void SessionLog::logAudio (const AudioHost::Status& status)
@@ -124,13 +135,43 @@ void SessionLog::logTempo()
                                       .flag ("metronome", loggedMetronome));
 }
 
-void SessionLog::logTrackFile (double at)
+void SessionLog::logTrackFile (const juce::File& file, double at)
 {
-    const auto trackFile = session.getTrackFile();
-    loggedTrackFile = trackFile;
+    loggedTrackFile = file;
+    const auto line = PlayLog::Line (at, "track").text ("file", file.getFullPathName())
+                                                 .number ("length", file != juce::File() ? track.getLength() : 0.0, 3);
 
-    playLog.write (PlayLog::Line (at, "track").text ("file", trackFile.getFullPathName())
-                                              .number ("length", trackFile != juce::File() ? track.getLength() : 0.0, 3));
+    if (playLog.hasFile())
+    {
+        playLog.write (line);
+        return;
+    }
+
+    // 파일이 생기기 전: 앞 곡의 줄은 이제 필요 없다.
+    keptTransport.clear();
+
+    if (file != juce::File())
+        keptTransport.push_back ({ line, at, {} });
+}
+
+void SessionLog::writeTransport (const PlayLog::Line& line, double at, const AudioHost::TrackSync& state)
+{
+    if (playLog.hasFile())
+    {
+        playLog.write (line);
+        return;
+    }
+
+    keptTransport.push_back ({ line, at, state });
+
+    // 곡을 틀어 둔 채 오래 치지 않으면(반복 구간이 돌 때마다 이동 줄) 곡을 연 줄 다음의 가장 오래된 것부터 버린다.
+    // 새로 맨 앞이 된 줄은 그때의 상태를 담은 재생·멈춤 줄로 바꾼다. 이동·속도 줄만으로는 재생 중인지 모른다.
+    if (keptTransport.size() > maxKeptTransport)
+    {
+        keptTransport.erase (keptTransport.begin() + 1);
+        auto& oldest = keptTransport[1];
+        oldest.line = stateLine (oldest.at, oldest.state);
+    }
 }
 
 void SessionLog::logSituation()
@@ -168,7 +209,10 @@ void SessionLog::logSituation()
     }
 
     if (! playLog.hasFile())
-        return;    // 아직 친 것이 없다. 처음 칠 때 그때의 상황을 통째로 적는다
+    {
+        logTransport();    // 반주의 진행은 간직해 둔다
+        return;            // 아직 친 것이 없다. 처음 칠 때 그때의 상황을 통째로 적는다
+    }
 
     // 장치와 템포는 0.5초에 한 번만 살핀다 (템포 슬라이더를 끄는 동안 줄이 쏟아지지 않게).
     if (logPollCount % 30 == 0)
@@ -205,6 +249,11 @@ void SessionLog::logSituation()
             playLog.write (PlayLog::Line (logSecondsAt (time), "beat").integer ("n", count));
     }
 
+    logTransport();
+}
+
+void SessionLog::logTransport()
+{
     // 반주. 곡을 연 것은 그 곡의 진행보다 먼저, 닫은 것은 멈춘 것 다음에 같은 시각으로 적는다.
     // 곡 바꾸기·재생·멈춤·이동을 오디오 스레드가 아직 받지 않았으면 sync는 그 전의 값이다. 다음 poll에 적는다.
     auto sync = audio.getTrackSync();
@@ -220,29 +269,28 @@ void SessionLog::logSituation()
     const auto at = logSecondsAt (sync.clock);
 
     if (trackChanged && loaded)
-        logTrackFile (at);
+        logTrackFile (trackFile, at);
 
     if (sync.active != loggedSync.active || (trackChanged && sync.active))
     {
-        playLog.write (PlayLog::Line (at, sync.active ? "play" : "pause").number ("song", sync.position, 4)
-                                                                         .number ("speed", sync.speed, 3));
+        writeTransport (stateLine (at, sync), at, sync);
     }
     else if (sync.active)
     {
         const auto expected = loggedSync.positionAt (sync.clock, engine.getSampleRate());
 
         if (std::abs (sync.speed - loggedSync.speed) > 1.0e-4f)
-            playLog.write (PlayLog::Line (at, "speed").number ("song", sync.position, 4).number ("speed", sync.speed, 3));
+            writeTransport (PlayLog::Line (at, "speed").number ("song", sync.position, 4).number ("speed", sync.speed, 3), at, sync);
         else if (std::abs (sync.position - expected) > 0.03)
-            playLog.write (PlayLog::Line (at, "seek").number ("song", sync.position, 4).number ("from", expected, 4));
+            writeTransport (PlayLog::Line (at, "seek").number ("song", sync.position, 4).number ("from", expected, 4), at, sync);
     }
     else if (loaded && ! trackChanged && std::abs (sync.position - loggedSync.position) > 0.03)
     {
-        playLog.write (PlayLog::Line (at, "seek").number ("song", sync.position, 4).number ("from", loggedSync.position, 4));
+        writeTransport (PlayLog::Line (at, "seek").number ("song", sync.position, 4).number ("from", loggedSync.position, 4), at, sync);
     }
 
     if (trackChanged && ! loaded)
-        logTrackFile (at);
+        logTrackFile (juce::File(), at);
 
     loggedSync = sync;
 }

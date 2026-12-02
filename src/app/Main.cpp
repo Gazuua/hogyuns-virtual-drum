@@ -1539,6 +1539,7 @@ private:
         int waited = 0;
         double videoStart = 0.0;               // 영상으로 만들어 보는 구간의 시작 (로그의 시각)
         juce::var portraitBefore;              // 세로 영상 설정의 원래 값
+        std::unique_ptr<SessionLog> earlyLog;  // 파일이 생기기 전에 튼 반주를 보는 따로 된 로그
 
         void expect (bool condition, const juce::String& what)
         {
@@ -1770,6 +1771,18 @@ private:
             audio.resetCounters();
             s.getTrack().setSpeed (0.5f);
             s.getTrack().setPlaying (true);
+
+            // 로그 파일이 생기기 전에 튼 반주는 처음 칠 때 튼 때의 시각으로 적혀야 한다. 검사의 로그는 이미 파일이 있어
+            // 로그를 하나 따로 돌린다. 재생 요청을 오디오 스레드가 받은 뒤에 한 번 더 살핀다.
+            test->earlyLog = std::make_unique<SessionLog> (s, s.getEngine(), s.getTrack(), s.getAudio());
+            test->earlyLog->start (test->temp.getChildFile ("early log"));
+            test->earlyLog->logSituation();
+
+            juce::Timer::callAfterDelay (150, [test]
+            {
+                if (test->earlyLog != nullptr)
+                    test->earlyLog->logSituation();
+            });
         });
 
         schedule (test, 600, [test] (Session& s)
@@ -1780,6 +1793,48 @@ private:
                          << juce::String (juce::Decibels::gainToDecibels (peak), 1) << " dB\n";
             test->expect (position > 0.15 && position < 0.50, "track advanced at half speed");
             test->expect (peak > 0.05f, "track reached the output stage");
+
+            // 0.6초째에 처음 친다. 재생 줄에서 이어 간 곡 위치가 지금의 위치와 맞아야 한다
+            // (로그는 0.03초 넘게 어긋나야 이동으로 적는다).
+            if (auto& early = test->earlyLog; early != nullptr)
+            {
+                early->logSituation();
+                const auto sync = s.getAudio().getTrackSync();
+                const auto now = sync.positionAt (s.getEngine().getClock(), s.getEngine().getSampleRate());
+                early->writePlay (early->beginLine ("hit").text ("pad", "kick").number ("v", 1.0, 3).text ("src", "key"));
+                early->stop();
+                early = nullptr;
+
+                juce::StringArray lines;
+                const auto files = test->temp.getChildFile ("early log").findChildFiles (juce::File::findFiles, false, "*.jsonl");
+
+                if (files.size() == 1)
+                    lines.addLines (files[0].loadFileAsString());
+
+                juce::var start, opened, played;
+
+                for (const auto& line : lines)
+                {
+                    const auto parsed = juce::JSON::parse (line);
+                    const auto event = parsed["e"].toString();
+
+                    if (event == "start" && start.isVoid())
+                        start = parsed;
+                    else if (event == "track" && opened.isVoid())
+                        opened = parsed;
+                    else if (event == "play" && played.isVoid() && ! opened.isVoid())
+                        played = parsed;
+                }
+
+                const auto startT = static_cast<double> (start["t"]);
+                const auto playT = static_cast<double> (played["t"]);
+                const auto song = static_cast<double> (played["song"]) + static_cast<double> (played["speed"]) * (startT - playT);
+                test->report << "first hit after the track played: play line " << juce::String (startT - playT, 3) << " s earlier, song "
+                             << juce::String (song, 3) << " s at the first hit (track " << juce::String (now, 3) << " s)\n";
+                test->expect (static_cast<int> (start["version"]) == 2 && ! played.isVoid() && static_cast<double> (opened["t"]) <= playT
+                                  && startT - playT > 0.3 && std::abs (song - now) < 0.03 && sync.active,
+                              "a track played before the log file is written at the time it played");
+            }
 
             // 반주 화면과 연주 화면의 반주 줄이 함께 쓰는 동작. 반복 구간은 재생기의 값 하나만 본다.
             test->expect (transport::hasTrack (s) && transport::playText (s) == ko ("정지"), "the track strip sees a playing track");
@@ -2055,7 +2110,7 @@ private:
     }
 
     /** 영상이 다 만들어지면 파일을 확인하고, 다음 영상을 만들거나 검사를 맺는다.
-        stage 0: 첫 연주, 1: 같은 구간을 세로로, 2: 곡을 틀어 둔 채 처음 친 옛 로그 */
+        stage 0: 첫 연주, 1: 같은 구간을 세로로, 2와 3: 곡을 틀어 둔 채 처음 친 옛 로그와 새 로그 */
     void waitForVideo (const std::shared_ptr<SelfTest>& test, const juce::File& videoFile, int stage)
     {
         juce::Timer::callAfterDelay (50, [this, test, videoFile, stage]
@@ -2076,10 +2131,11 @@ private:
             if (juce::FileInputStream stream (videoFile); stream.openedOk())
                 stream.read (head, 8);
 
-            const char* const names[] = { "video export finished", "portrait video export finished", "video of an old log finished" };
+            const char* const names[] = { "video export finished", "portrait video export finished", "video of an old log finished",
+                                          "video of a new log finished" };
             test->report << "video: " << (session.didVideoFail() ? session.getVideoMessage() : juce::String ("made")) << ", "
                          << videoFile.getSize() / 1024 << " KB\n";
-            test->expect (! session.didVideoFail() && session.getVideoMessage().isNotEmpty(), names[juce::jlimit (0, 2, stage)]);
+            test->expect (! session.didVideoFail() && session.getVideoMessage().isNotEmpty(), names[juce::jlimit (0, 3, stage)]);
             test->expect (videoFile.getSize() > 20 * 1024 && juce::String (head + 4, 4) == "ftyp", "the video is an MP4 file");
 
             if (stage == 0)
@@ -2095,41 +2151,55 @@ private:
             }
 
             if (stage == 1)
-            {
                 session.setSetting ("videoPortrait", test->portraitBefore);    // 검사가 바꾼 설정을 되돌린다
 
-                // 2026-12-02 전의 로그: 곡을 틀어 둔 채 처음 치면 곡을 연 줄이 재생 줄보다 몇 ms 늦게 적혔다.
-                // 첫 타격 1.5초 앞부터 만들어도 반주가 처음부터 깔려야 한다 (그 전에도 곡이 흐르고 있었다).
-                const auto folder = test->temp.getChildFile ("old log");
-                const auto song = folder.getChildFile ("old log song.wav");
-                const auto log = folder.getChildFile ("play-old.jsonl");
+            if (stage >= 2)
+            {
+                // 보고서의 "track sync within 0.01 ms", "backing played 2.11 s"를 읽는다.
+                const auto videoReport = session.getVideoReport();
+                const auto backing = videoReport.fromFirstOccurrenceOf ("backing played ", false, false).getDoubleValue();
+                const auto syncMs = videoReport.fromFirstOccurrenceOf ("track sync within ", false, false).getDoubleValue();
+                const auto expected = stage == 2 ? 2.11 : 1.10;
+                test->report << (stage == 2 ? "old" : "new") << " log: backing played " << juce::String (backing, 2) << " s of "
+                             << juce::String (expected, 2) << " s, track sync within " << juce::String (syncMs, 2) << " ms\n";
+
+                if (stage == 2)
+                    test->expect (backing > 2.0 && syncMs < 5.0, "the backing of an old log plays from the start of the clip");
+                else
+                    test->expect (std::abs (backing - expected) < 0.05 && syncMs < 5.0, "the backing of a new log starts when the track was played");
+            }
+
+            if (stage == 1 || stage == 2)
+            {
+                // 곡을 틀어 둔 채 처음 친 로그. 첫 타격(199.99초) 1.5초 앞부터 만든다.
+                // stage 1: 2026-12-02 전의 로그(version 1). 곡을 연 줄이 재생 줄보다 몇 ms 늦고, 재생 줄은 첫 타격 때의 것이다.
+                //          언제 틀었는지 몰라 그 전에도 곡이 흘렀다고 보고 구간 처음부터 깐다.
+                // stage 2: version 2. 재생 줄이 튼 때(199.5초)의 것이라 거기서부터 깐다.
+                const auto old = stage == 1;
+                const auto folder = test->temp.getChildFile (old ? "old log" : "new log");
+                const auto song = folder.getChildFile ("log song.wav");
+                const auto log = folder.getChildFile ("play.jsonl");
                 folder.createDirectory();
 
                 juce::StringArray lines;
-                lines.add (PlayLog::Line (200.0, "start").integer ("version", 1).text ("time", "2026-12-01T21:00:00.000+09:00").toString());
+                lines.add (PlayLog::Line (200.0, "start").integer ("version", old ? 1 : 2).text ("time", "2026-12-01T21:00:00.000+09:00").toString());
                 lines.add (PlayLog::Line (200.0, "kit").text ("folder", "default").toString());
                 lines.add (PlayLog::Line (200.0, "tempo").number ("bpm", 120.0, 2).integer ("beatsPerBar", 4).flag ("metronome", false).toString());
-                lines.add (PlayLog::Line (200.003, "track").text ("file", song.getFullPathName()).number ("length", 12.0, 3).toString());
-                lines.add (PlayLog::Line (199.997, "play").number ("song", 5.0, 4).number ("speed", 1.0, 3).toString());
+                lines.add (PlayLog::Line (old ? 200.003 : 199.5, "track").text ("file", song.getFullPathName()).number ("length", 12.0, 3).toString());
+                lines.add (PlayLog::Line (old ? 199.997 : 199.5, "play").number ("song", old ? 5.0 : 4.5, 4).number ("speed", 1.0, 3).toString());
 
                 for (int i = 0; i < 4; ++i)
                     lines.add (PlayLog::Line (199.99 + 0.5 * i, "hit").text ("pad", i % 2 == 0 ? "snare" : "kick").number ("v", 0.9, 3)
                                                                        .text ("src", "key").number ("song", 4.993 + 0.5 * i, 4).toString());
 
-                const auto clip = test->temp.getChildFile ("old-log.mp4");
+                const auto clip = test->temp.getChildFile (old ? "old-log.mp4" : "new-log.mp4");
                 test->expect (writeSineWav (song, 12.0, 44100.0) && log.replaceWithText (lines.joinIntoString ("\n") + "\n")
                                   && session.startVideo (log, 199.99 - VideoExport::leadSeconds, 200.6, "selftest", clip).isEmpty(),
-                              "video of an old log started");
-                waitForVideo (test, clip, 2);
+                              old ? "video of an old log started" : "video of a new log started");
+                waitForVideo (test, clip, stage + 1);
                 return;
             }
 
-            // 보고서의 "track sync within 0.01 ms", "backing played 2.11 s"를 읽는다.
-            const auto videoReport = session.getVideoReport();
-            const auto backing = videoReport.fromFirstOccurrenceOf ("backing played ", false, false).getDoubleValue();
-            const auto syncMs = videoReport.fromFirstOccurrenceOf ("track sync within ", false, false).getDoubleValue();
-            test->report << "old log: backing played " << juce::String (backing, 2) << " s of 2.11 s, track sync within " << juce::String (syncMs, 2) << " ms\n";
-            test->expect (backing > 2.0 && syncMs < 5.0, "the backing of an old log plays from the start of the clip");
             finishSelfTest (test);
         });
     }
@@ -2138,6 +2208,7 @@ private:
     {
         test->report << "\nresult: " << (test->ok ? "ALL OK" : "FAILED") << "\n";
         writeReport (test->reportPath, test->report);
+        test->earlyLog = nullptr;    // 세션을 읽으므로 세션보다 먼저
         headless = nullptr;
         test->temp.deleteRecursively();
 
