@@ -172,6 +172,12 @@ void testKeyCodes()
     CHECK (! hvd::keyFromName ("Scan_00").has_value());
     CHECK (! hvd::keyFromName ("Scan_ZZ").has_value());
 
+    // F13~F24 (풋스위치를 F13 등으로 바꿔 쓴다). 예전에 "Scan_64"로 저장한 설정도 그대로 읽힌다
+    CHECK (hvd::keyName (0x64) == "F13" && hvd::keyLabel (0x64) == "F13");
+    CHECK (hvd::keyName (0x6e) == "F23" && hvd::keyName (0x76) == "F24");
+    CHECK (hvd::keyFromName ("F24") == hvd::KeyCode { 0x76 });
+    CHECK (hvd::keyFromName ("Scan_64") == hvd::KeyCode { 0x64 } && hvd::keyFromName ("Scan_67") == hvd::KeyCode { 0x67 });
+
     // 모든 키 번호가 이름으로 갔다가 같은 번호로 돌아오는지
     for (unsigned code = 1; code < hvd::numKeyCodes; ++code)
     {
