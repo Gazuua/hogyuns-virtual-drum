@@ -46,7 +46,9 @@ constexpr hvd::Instrument laneInstruments[hvd::numLanes] = { hvd::Instrument::cr
 // 옆 칸의 항목 이름 폭
 constexpr int sideCaptionWidth = 70;
 
-/** 글자 키의 자판 위 자리: 왼쪽에서 몇 번째인지와 줄의 우선순위(가운데 줄이 먼저). 그 밖의 키는 false. */
+/** 글자 키의 자판 위 자리: 왼쪽에서 몇 번째인지와 줄의 우선순위(가운데 줄이 먼저). 그 밖의 키는 false.
+    줄마다 어긋난 실제 가로 자리(KeyboardView)는 일부러 쓰지 않는다. Q·A·Z처럼 같은 손가락이 치는 키가 같은 열이 되어야
+    레인이 손 위치 순서로 놓인다. 줄의 범위는 표준 스캔 코드(세트 1)라 바뀌지 않는다. */
 bool keyGridPosition (hvd::KeyCode key, float& column, int& rowRank)
 {
     struct Row
