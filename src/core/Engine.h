@@ -258,7 +258,7 @@ private:
     void retire (const Kit* oldKit, const Kit* newKit) noexcept;
     Voice& allocateVoice (std::uint16_t padIndex, int offset) noexcept;
     void releaseStolenVoice (Voice& voice, int offset) noexcept;
-    void mixVoice (Voice& voice, int numFrames) noexcept;
+    void mixVoice (Voice& voice, int numFrames, bool withSend) noexcept;    // withSend: 리버브 센드에도 더한다
     void renderMetronome (float* left, float* right, int numFrames) noexcept;
     double samplesPerBeat() const noexcept;
     float nextRandom() noexcept;           // -1 ~ 1

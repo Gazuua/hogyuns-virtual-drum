@@ -2707,6 +2707,13 @@ void testEffects()
         CHECK (peak (0, 16) > 0.0f);
         CHECK (peak (1000, 2400) == 0.0f);
         CHECK (tailEnergy() == 0.0);
+
+        // 꺼져 있는 동안은 센드를 모으지 않는다. 다시 켜도 그동안의 소리나 오래된 센드가 잔향으로 나오지 않는다
+        hit (engine, 0);
+        render (engine, 4800);
+        settings.reverbLevel = 1.0f;
+        engine.setFxSettings (settings);
+        CHECK (tailEnergy() == 0.0);
     }
 }
 

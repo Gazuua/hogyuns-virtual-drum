@@ -287,11 +287,20 @@ void Engine::renderBlock (float* left, float* right, float* click, int numFrames
     runRunners (numFrames);
     fireScheduled (numFrames);
 
+    // 이펙트 설정은 블록마다 한 번 읽어 센드와 이펙트에 같은 값을 쓴다 (따로 읽으면 그 사이에 리버브가 켜졌을 때
+    // 채우지 않은 센드를 읽는다). 리버브가 꺼져 있으면 보이스마다 센드에 더하는 일을 하지 않는다.
+    const auto fxSettings = getFxSettings();
+    const auto withSend = fxSettings.reverbLevel > 0.0f;
+
     const auto count = static_cast<std::size_t> (numFrames);
     std::fill_n (buses->left.begin(), count, 0.0f);
     std::fill_n (buses->right.begin(), count, 0.0f);
-    std::fill_n (buses->sendLeft.begin(), count, 0.0f);
-    std::fill_n (buses->sendRight.begin(), count, 0.0f);
+
+    if (withSend)
+    {
+        std::fill_n (buses->sendLeft.begin(), count, 0.0f);
+        std::fill_n (buses->sendRight.begin(), count, 0.0f);
+    }
 
     // 보이스의 최근 크기는 50ms에 걸쳐 1/e로 놓는다 (낮은 소리의 한 주기보다 길게 잡는다).
     levelDecay = static_cast<float> (std::exp (-static_cast<double> (numFrames) / (0.05 * sampleRate)));
@@ -307,7 +316,7 @@ void Engine::renderBlock (float* left, float* right, float* click, int numFrames
         if (voice.sample == nullptr)
             continue;
 
-        mixVoice (voice, numFrames);
+        mixVoice (voice, numFrames, withSend);
 
         if (voice.sample != nullptr)
         {
@@ -324,7 +333,7 @@ void Engine::renderBlock (float* left, float* right, float* click, int numFrames
         if (voice.sample == nullptr)
             continue;
 
-        mixVoice (voice, numFrames);
+        mixVoice (voice, numFrames, withSend);
 
         if (voice.sample != nullptr)
         {
@@ -340,8 +349,8 @@ void Engine::renderBlock (float* left, float* right, float* click, int numFrames
         retire (std::exchange (retiringKit, nullptr), kit);
 
     // 이펙트는 드럼 소리에만 건다. 메트로놈은 그 뒤에 더한다.
-    fx.process (buses->left.data(), buses->right.data(), buses->sendLeft.data(), buses->sendRight.data(),
-                numFrames, getFxSettings());
+    fx.process (buses->left.data(), buses->right.data(), withSend ? buses->sendLeft.data() : nullptr,
+                withSend ? buses->sendRight.data() : nullptr, numFrames, fxSettings);
     gainReduction.store (fx.getGainReductionDb(), std::memory_order_relaxed);
 
     if (left != nullptr && right != nullptr)
@@ -983,7 +992,7 @@ bool Engine::playPad (std::uint16_t padIndex, float velocity, int offset, float 
     return true;
 }
 
-void Engine::mixVoice (Voice& voice, int numFrames) noexcept
+void Engine::mixVoice (Voice& voice, int numFrames, bool withSend) noexcept
 {
     auto* const left = buses->left.data();
     auto* const right = buses->right.data();
@@ -1089,8 +1098,12 @@ void Engine::mixVoice (Voice& voice, int numFrames) noexcept
 
         left[i] += outLeft;
         right[i] += outRight;
-        sendLeft[i] += outLeft * voice.send;
-        sendRight[i] += outRight * voice.send;
+
+        if (withSend)
+        {
+            sendLeft[i] += outLeft * voice.send;
+            sendRight[i] += outRight * voice.send;
+        }
 
         peak = std::max ({ peak, std::abs (outLeft), std::abs (outRight) });
         voice.position += voice.step;
