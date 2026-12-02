@@ -19,9 +19,20 @@ endif()
 # JUCE는 고정 버전(9.0.6)을 external/JUCE 에 내려받아 쓴다.
 # 폴더가 없으면 scripts/fetch-juce.ps1 을 먼저 실행한다.
 set(JUCE_MODULES_DIR "${CMAKE_SOURCE_DIR}/external/JUCE/modules")
+set(HVD_JUCE_VERSION "9.0.6")
 
 if(NOT EXISTS "${JUCE_MODULES_DIR}/juce_core/juce_core.h")
     message(FATAL_ERROR "external/JUCE not found. Run scripts/fetch-juce.ps1 first.")
+endif()
+
+file(STRINGS "${JUCE_MODULES_DIR}/juce_core/system/juce_StandardHeader.h" HVD_JUCE_VERSION_LINES
+     REGEX "#define JUCE_(MAJOR_VERSION|MINOR_VERSION|BUILDNUMBER) ")
+string(REGEX REPLACE ".*JUCE_MAJOR_VERSION +([0-9]+).*JUCE_MINOR_VERSION +([0-9]+).*JUCE_BUILDNUMBER +([0-9]+).*" "\\1.\\2.\\3"
+       HVD_JUCE_FOUND_VERSION "${HVD_JUCE_VERSION_LINES}")
+
+if(NOT HVD_JUCE_FOUND_VERSION VERSION_EQUAL HVD_JUCE_VERSION)
+    message(WARNING "external/JUCE is ${HVD_JUCE_FOUND_VERSION}, but this program is made for JUCE ${HVD_JUCE_VERSION}. "
+                    "Run scripts/fetch-juce.ps1 after removing external/JUCE.")
 endif()
 
 # 코어: 사운드 엔진, 매핑, 키 코드, 이펙트, 반주 재생. JUCE를 쓰지 않아서 따로 자동 테스트한다.
@@ -106,6 +117,12 @@ target_compile_definitions(hvd_juce
         JUCE_WINMM_MIDI_WAKE_SERVICE_IN_BACKGROUND=1)
 
 # 위 두 값을 읽는 수정이 JUCE에 붙어 있는지 본다. scripts/build.ps1과 fetch-juce.ps1이 붙인다.
+# 두 파일이 바뀌면(수정을 되돌리면) 다음 빌드가 다시 구성하며 이 확인을 다시 한다.
+set(HVD_JUCE_PATCHED_FILES
+    "${JUCE_MODULES_DIR}/juce_audio_devices/native/juce_WASAPI_windows.cpp"
+    "${JUCE_MODULES_DIR}/juce_audio_devices/native/juce_Midi_windows.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HVD_JUCE_PATCHED_FILES})
+
 file(STRINGS "${JUCE_MODULES_DIR}/juce_audio_devices/native/juce_WASAPI_windows.cpp" HVD_JUCE_PATCHED_AUDIO
      REGEX "JUCE_WASAPI_MAX_CHANNELS_TO_QUERY" LIMIT_COUNT 1)
 file(STRINGS "${JUCE_MODULES_DIR}/juce_audio_devices/native/juce_Midi_windows.cpp" HVD_JUCE_PATCHED_MIDI

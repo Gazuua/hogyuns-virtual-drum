@@ -10,6 +10,12 @@ $target = Join-Path $root 'external\JUCE'
 
 if (Test-Path (Join-Path $target 'CMakeLists.txt')) {
     "JUCE already present: $target"
+
+    # 받아 둔 것이 다른 버전이면 알린다. 바꾸려면 external/JUCE를 지우고 다시 실행한다.
+    $present = git -C $target describe --tags 2>$null
+    if ($present -and $present -ne $Tag) {
+        Write-Warning "external/JUCE is $present, not $Tag. Remove external/JUCE and run this again to change it."
+    }
 }
 else {
     New-Item -ItemType Directory -Force (Join-Path $root 'external') | Out-Null
