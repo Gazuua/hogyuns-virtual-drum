@@ -732,7 +732,7 @@ void MainComponent::showAudioSettings()
 
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned (new SettingsPanel (session));
-    options.dialogTitle = ko ("오디오 · MIDI 설정");
+    options.dialogTitle = ko ("설정");    // 오디오 · MIDI 장치와 화면 테마. 윗줄 버튼 이름과 같게
     options.dialogBackgroundColour = ui::theme().background;
     options.componentToCentreAround = this;
     options.escapeKeyTriggersCloseButton = true;

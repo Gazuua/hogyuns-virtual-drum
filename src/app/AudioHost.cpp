@@ -179,8 +179,8 @@ juce::String AudioHost::describe() const
 
     juce::String text;
     text << status.typeName << " · " << status.deviceName << " · "
-         << juce::String (status.sampleRate, 0) << " Hz · "
-         << ko ("버퍼 ") << status.bufferSize << ko ("샘플 (") << juce::String (bufferMs, 2) << " ms)";
+         << juce::String (status.sampleRate, 0) << "Hz · "
+         << ko ("버퍼 ") << status.bufferSize << ko ("샘플 (") << juce::String (bufferMs, 2) << "ms)";
     return text;
 }
 

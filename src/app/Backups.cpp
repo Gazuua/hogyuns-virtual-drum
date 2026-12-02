@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <set>
 
-#include "Text.h"
+#include "Format.h"
 
 namespace
 {
@@ -27,27 +27,19 @@ juce::String nameFromTime (juce::Time time)
     return time.formatted ("%Y%m%d-%H%M%S");
 }
 
-/** "오늘 22:15 · 3분 전", "어제 21:02", "11월 23일 14:20" */
+/** "오늘 22:15 · 3분 전", "어제 21:02", "11/23 14:20". 날짜 꼴은 다른 화면과 같은 ui::formatWhen이고, 오늘 것만 얼마 전인지 덧붙인다. */
 juce::String describeTime (juce::Time time, juce::Time now)
 {
-    const auto clock = time.formatted ("%H:%M");
-    const auto sameDay = [] (juce::Time a, juce::Time b)
-    {
-        return a.getYear() == b.getYear() && a.getDayOfYear() == b.getDayOfYear();
-    };
+    auto text = ui::formatWhen (time, now);
 
-    if (sameDay (time, now))
+    if (time.getYear() == now.getYear() && time.getDayOfYear() == now.getDayOfYear())
     {
         const auto minutes = static_cast<int> ((now - time).inMinutes());
-        const auto ago = minutes < 1 ? ko ("방금") : minutes < 60 ? juce::String (minutes) + ko ("분 전")
-                                                                  : juce::String (minutes / 60) + ko ("시간 전");
-        return ko ("오늘 ") + clock + "  ·  " + ago;
+        text << "  ·  " << (minutes < 1 ? ko ("방금") : minutes < 60 ? juce::String (minutes) + ko ("분 전")
+                                                                     : juce::String (minutes / 60) + ko ("시간 전"));
     }
 
-    if (sameDay (time, now - juce::RelativeTime::days (1.0)))
-        return ko ("어제 ") + clock;
-
-    return juce::String (time.getMonth() + 1) + ko ("월 ") + juce::String (time.getDayOfMonth()) + ko ("일 ") + clock;
+    return text;
 }
 
 } // namespace

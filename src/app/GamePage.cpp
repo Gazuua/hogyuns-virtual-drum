@@ -209,13 +209,14 @@ GamePage::GamePage (Session& sessionToUse)
     useSeparator = library.isSeparatorInstalled() && static_cast<bool> (session.getSetting ("gameSeparator", true));
     library.setUseSeparator (useSeparator);
 
-    // 연주 중: 아래 줄 [오토] ... [그만하기]   [멈춤 (Esc)]
+    // 연주 중: 아래 줄 [오토] ... [그만하기]   [멈춤]
     // [그만하기]는 멈춘 동안에만 보인다. 레인을 마우스로 치다가 잘못 눌러 판이 끝나지 않게.
     ui::setupButton (*this, pauseButton, {}, [this]
     {
         runner.setPaused (runner.getState() == GameRunner::State::playing);
         updatePlayButtons();
     });
+    pauseButton.setTooltip (ko ("Esc"));
 
     ui::setupButton (*this, stopButton, ko ("그만하기"), [this] { endPlay(); });
     stopButton.setTooltip (ko ("이 판을 끝내고 곡 고르기로"));
@@ -246,6 +247,7 @@ GamePage::GamePage (Session& sessionToUse)
         applyOffsetButton.setEnabled (false);
         applyOffsetButton.setButtonText (ko ("보정함"));
     });
+    applyOffsetButton.setTooltip (ko ("이 판에서 친 평균 치우침만큼 입력 보정을 옮긴다"));
 
     ui::setButtonKind (stopButton, ui::ButtonKind::danger);
 
@@ -737,7 +739,7 @@ void GamePage::analyseMissing()
     // 많은 곡은 오래 걸리므로 한 번 물어본다.
     if (wanted.size() > 20)
         ui::confirm (this, ko ("채보 모두 만들기"),
-                     ui::withCommas (static_cast<int> (wanted.size())) + ko ("곡의 채보를 만듭니다. 곡당 30초~1분, 중간에 멈출 수 있습니다."),
+                     ui::withCommas (static_cast<int> (wanted.size())) + ko ("곡의 채보를 만듭니다. 곡당 6초쯤 걸리고, 중간에 멈출 수 있습니다."),
                      ko ("만들기"), queue);
     else
         queue();
@@ -1045,7 +1047,7 @@ void GamePage::finished()
     const auto useful = ! runner.wasAssisted() && std::abs (mean) >= 8.0 && game.getJudgedCount() - game.getCount (hvd::Judgement::miss) >= 20;
 
     applyOffsetButton.setEnabled (useful);
-    applyOffsetButton.setButtonText (useful ? ko ("보정에 반영 (") + ui::formatSignedMs (static_cast<float> (mean)) + ")"
+    applyOffsetButton.setButtonText (useful ? ui::formatSignedMs (static_cast<float> (mean)) + ko (" 보정")
                                             : ko ("보정할 것 없음"));
 
     setPlayView (true);
@@ -1054,7 +1056,7 @@ void GamePage::finished()
 void GamePage::updatePlayButtons()
 {
     const auto paused = runner.getState() == GameRunner::State::paused;
-    pauseButton.setButtonText (paused ? ko ("계속 (Esc)") : ko ("멈춤 (Esc)"));
+    pauseButton.setButtonText (paused ? ko ("계속") : ko ("멈춤"));
     stopButton.setVisible (playView && paused);
 
     // 멈춤 덮개를 그리거나 걷는다. 판이 진행 중이 아니면 tick이 다시 그리지 않는다.
@@ -1245,7 +1247,7 @@ void GamePage::resized()
 
     if (playView)
     {
-        // 아래 줄: [오토] ......... ([그만하기])   [멈춤 (Esc)]. [그만하기]는 멈춘 동안에만 나오고, 멈춤 버튼은 자리를 지킨다.
+        // 아래 줄: [오토] ......... ([그만하기])   [멈춤]. [그만하기]는 멈춘 동안에만 나오고, 멈춤 버튼은 자리를 지킨다.
         auto bottom = area.removeFromBottom (30);
         pauseButton.setBounds (bottom.removeFromRight (110));
         bottom.removeFromRight (ui::space::large);
