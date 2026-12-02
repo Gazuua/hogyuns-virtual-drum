@@ -25,6 +25,8 @@
 // 킷·키 배열·믹서 화면을 작은 킷으로 열어 보는 검사 (EditPagesCheck.cpp)
 bool checkEditPages (const juce::File& temp, juce::String& report);
 
+#include <deque>
+
 namespace
 {
 
@@ -2597,7 +2599,6 @@ private:
         juce::String reportPath;
         juce::File temp;
         bool ok = true;
-        int time = 0;                // 다음 단계를 실행할 시각 (ms)
         int takeHits = 0;
         int hitsBeforeReplay = 0;
         int songIndex = -1;
@@ -2608,6 +2609,16 @@ private:
         juce::var portraitBefore;              // 세로 영상 설정의 원래 값
         std::unique_ptr<SessionLog> earlyLog;  // 파일이 생기기 전에 튼 반주를 보는 따로 된 로그
         std::vector<std::pair<juce::File, juce::String>> untouched;    // 검사가 바꾸면 안 되는 사용자 파일과 처음 내용
+        double trackStartMs = 0.0;             // 반주를 튼 때 (반 속도 검사가 실제로 흐른 시간으로 잰다)
+
+        struct Step
+        {
+            int delayMs;
+            std::function<void (Session&)> action;
+        };
+
+        std::deque<Step> steps;                // 아직 돌지 않은 단계
+        bool stepsRunning = false;
 
         void expect (bool condition, const juce::String& what)
         {
@@ -2616,15 +2627,36 @@ private:
         }
     };
 
-    /** delayMs 뒤에(앞 단계 기준) action을 실행하도록 걸어 둔다. */
+    /** 앞 단계가 끝나고 delayMs 뒤에 action을 실행하도록 줄 세운다. 앞 단계가 늦어져도 단계 사이의 간격은 그대로다. */
     void schedule (const std::shared_ptr<SelfTest>& test, int delayMs, std::function<void (Session&)> action)
     {
-        test->time += delayMs;
+        test->steps.push_back ({ delayMs, std::move (action) });
 
-        juce::Timer::callAfterDelay (test->time, [this, action = std::move (action)]
+        if (! std::exchange (test->stepsRunning, true))
+            runNextStep (test);
+    }
+
+    void runNextStep (const std::shared_ptr<SelfTest>& test)
+    {
+        if (test->steps.empty())
         {
-            if (headless != nullptr)
-                action (headless->getSession());
+            test->stepsRunning = false;
+            return;
+        }
+
+        auto step = std::move (test->steps.front());
+        test->steps.pop_front();
+
+        juce::Timer::callAfterDelay (step.delayMs, [this, test, action = std::move (step.action)]
+        {
+            if (headless == nullptr)
+                return;
+
+            action (headless->getSession());
+
+            // 단계마다 그때까지의 보고서를 써 둔다. 검사가 멈추거나 죽어도 어디까지 했는지 남는다.
+            writeReport (test->reportPath, test->report + "\n(still running)\n");
+            runNextStep (test);
         });
     }
 
@@ -2880,6 +2912,7 @@ private:
             audio.resetCounters();
             s.getTrack().setSpeed (0.5f);
             s.getTrack().setPlaying (true);
+            test->trackStartMs = juce::Time::getMillisecondCounterHiRes();
 
             // 로그 파일이 생기기 전에 튼 반주는 처음 칠 때 튼 때의 시각으로 적혀야 한다. 검사의 로그는 이미 파일이 있어
             // 로그를 하나 따로 돌린다. 재생 요청을 오디오 스레드가 받은 뒤에 한 번 더 살핀다.
@@ -2898,9 +2931,10 @@ private:
         {
             const auto position = s.getTrack().getPosition();
             const auto peak = s.getAudio().getMaxPeak();
-            test->report << "after 0.6 s at half speed: position " << juce::String (position, 2) << " s, peak "
+            const auto elapsed = (juce::Time::getMillisecondCounterHiRes() - test->trackStartMs) / 1000.0;
+            test->report << "after " << juce::String (elapsed, 2) << " s at half speed: position " << juce::String (position, 2) << " s, peak "
                          << juce::String (juce::Decibels::gainToDecibels (peak), 1) << " dB\n";
-            test->expect (position > 0.15 && position < 0.50, "track advanced at half speed");
+            test->expect (position > 0.5 * elapsed - 0.1 && position < 0.5 * elapsed + 0.05, "track advanced at half speed");
             test->expect (peak > 0.05f, "track reached the output stage");
 
             // 0.6초째에 처음 친다. 재생 줄에서 이어 간 곡 위치가 지금의 위치와 맞아야 한다
