@@ -28,15 +28,22 @@ bool checkEditPages (const juce::File& temp, juce::String& report);
 namespace
 {
 
-/** kits/default/kit.json 이 들어 있는 폴더를 실행 파일 위치에서 위로 올라가며 찾는다. */
-juce::File findDataRoot()
+/** kits/default/kit.json 이 들어 있는 폴더(데이터 폴더)를 실행 파일 위치에서 위로 올라가며 찾는다.
+    못 찾으면 실행 파일의 폴더를 돌려주고 found를 false로 한다. 현재 폴더는 켜는 방법마다 달라 쓰지 않는다. */
+juce::File findDataRoot (bool* found = nullptr)
 {
-    auto folder = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    const auto exeFolder = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    auto folder = exeFolder;
 
     for (int depth = 0; depth < 8; ++depth)
     {
         if (folder.getChildFile ("kits").getChildFile ("default").getChildFile ("kit.json").existsAsFile())
+        {
+            if (found != nullptr)
+                *found = true;
+
             return folder;
+        }
 
         const auto parent = folder.getParentDirectory();
 
@@ -46,7 +53,10 @@ juce::File findDataRoot()
         folder = parent;
     }
 
-    return juce::File::getCurrentWorkingDirectory();
+    if (found != nullptr)
+        *found = false;
+
+    return exeFolder;
 }
 
 /** 창 없이(--mousecheck는 작은 검사 창으로) 한 가지 일만 하고 끝나는 도구·검사 옵션. */
@@ -2368,17 +2378,27 @@ public:
             lookAndFeel->applyTheme();
         }
 
+        auto foundDataRoot = false;
         MainComponent::Options options;
-        options.dataRoot = findDataRoot();
+        options.dataRoot = findDataRoot (&foundDataRoot);
         options.keymapFile = keymapFile;
-        options.playLogFolder = options.dataRoot.getChildFile ("logs");    // 연주 로그. 검사와 도구 실행에서는 남기지 않는다
-        options.backupsFolder = options.dataRoot.getChildFile ("backups"); // 킷과 키 배열의 이전 내용. 마찬가지다
-        options.startupLogFile = options.playLogFolder.getChildFile ("startup.jsonl");    // 켜지는 데 걸린 시간
+
+        // 데이터 폴더를 못 찾았으면(실행 파일을 저장소 밖에 복사해 켬 등) 로그와 백업을 실행 파일 옆에 흩뜨리지 않는다.
+        if (foundDataRoot)
+        {
+            options.playLogFolder = options.dataRoot.getChildFile ("logs");    // 연주 로그. 검사와 도구 실행에서는 남기지 않는다
+            options.backupsFolder = options.dataRoot.getChildFile ("backups"); // 킷과 키 배열의 이전 내용. 마찬가지다
+            options.startupLogFile = options.playLogFolder.getChildFile ("startup.jsonl");    // 켜지는 데 걸린 시간
+        }
+
         // 킷(샘플 디코드)은 창을 만들고 오디오 장치를 여는 동안 다른 스레드에서 읽어 둔다.
         preloadKit (Session::findSavedKitFile (options.dataRoot));
 
         startuptrace::mark ("look");
         mainWindow = std::make_unique<MainWindow> (getApplicationName(), options);
+
+        if (! foundDataRoot)
+            ui::showMessage (ko ("데이터 폴더 없음"), ko ("킷 폴더(kits/default)를 찾지 못했습니다. 저장소 안의 실행 파일로 켜세요."));
     }
 
     void shutdown() override
