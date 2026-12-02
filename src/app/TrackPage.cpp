@@ -114,7 +114,7 @@ TrackPage::TrackPage (Session& sessionToUse)
     });
     ui::setupLabel (*this, loopLabel, {}, ui::Text::caption);
 
-    // 속도 올리기: 구간을 돌 때마다 박자를 재어, 박에 맞음이 기준을 넘으면 5%씩 올린다.
+    // 속도 올리기: 구간을 돌 때마다 박자를 재어, 박에 맞음이 기준을 넘으면 올림 폭만큼 올린다.
     ui::setupToggle (*this, trainToggle, ko ("속도 올리기"), [this]
     {
         auto& trainer = session.getLoopTrainer();

@@ -242,13 +242,9 @@ void GameHighway::paintField (juce::Graphics& g, const Layout& layout)
     for (int column = 0; column <= numColumns; ++column)
         g.fillRect (lanesArea.getX() + layout.laneWidth * static_cast<float> (column) - 0.5f, layout.top, 1.0f, hitY - layout.top + 8.0f);
 
+    // 하이웨이는 한 판을 시작한 뒤에만 보인다(GamePage::setPlayView). 그 전에는 판 바탕만.
     if (runner == nullptr || runner->getState() == GameRunner::State::idle)
-    {
-        g.setColour (fieldText.withAlpha (0.6f));
-        g.setFont (juce::FontOptions (16.0f));
-        g.drawText (ko ("곡을 고르고 시작을 누르세요"), layout.field.toNearestInt(), juce::Justification::centred);
         return;
-    }
 
     const auto& setup = runner->getSetup();
     const auto& game = runner->getGame();
