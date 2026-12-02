@@ -142,6 +142,11 @@ public:
         fader.setRange (0.0, static_cast<double> (hvd::maxPadVolume), 0.01);
         fader.setSkewFactorFromMidPoint (1.0);
         fader.setDoubleClickReturnValue (true, 1.0);
+
+        // 값 상자는 킷 화면과 같은 꼴(×1.00)
+        fader.textFromValueFunction = [] (double value) { return ko ("×") + juce::String (value, 2); };
+        fader.valueFromTextFunction = [] (const juce::String& text) { return text.retainCharacters ("0123456789.").getDoubleValue(); };
+        fader.updateText();
         fader.setScrollWheelEnabled (false);
         fader.setTooltip (ko ("음량"));
         fader.setComponentID ("volume:" + idToUse);

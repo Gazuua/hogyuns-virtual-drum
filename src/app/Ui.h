@@ -351,13 +351,13 @@ inline void showMessage (const juce::String& title, const juce::String& text)
     juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title, text, ko ("확인"));
 }
 
-/** 글 한 줄을 물어본다. 확인을 누르면 onOk가 불린다. */
+/** 글 한 줄을 물어본다. 버튼은 동작 이름(okText, 예: "복제")과 "취소"다. 동작 버튼을 누르면 onOk가 불린다. */
 inline void promptForText (juce::Component* parent, const juce::String& title, const juce::String& message,
-                           const juce::String& initial, std::function<void (juce::String)> onOk)
+                           const juce::String& initial, std::function<void (juce::String)> onOk, const juce::String& okText = {})
 {
     auto* window = new juce::AlertWindow (title, message, juce::MessageBoxIconType::NoIcon, parent);
     window->addTextEditor ("text", initial);
-    window->addButton (ko ("확인"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton (okText.isNotEmpty() ? okText : ko ("확인"), 1, juce::KeyPress (juce::KeyPress::returnKey));
     window->addButton (ko ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
 
     window->enterModalState (true,

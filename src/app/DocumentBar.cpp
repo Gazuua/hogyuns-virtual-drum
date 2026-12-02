@@ -166,7 +166,8 @@ void DocumentBar::duplicate()
                        {
                            if (const auto error = source.duplicate (name); error.isNotEmpty())
                                ui::showMessage (source.noun + ko ("을 복제하지 못했습니다"), error);
-                       });
+                       },
+                       ko ("복제"));
 }
 
 void DocumentBar::rename()
@@ -180,7 +181,8 @@ void DocumentBar::rename()
                        {
                            if (name.trim().isNotEmpty())
                                source.rename (name.trim());
-                       });
+                       },
+                       ko ("바꾸기"));
 }
 
 void DocumentBar::showMenu()

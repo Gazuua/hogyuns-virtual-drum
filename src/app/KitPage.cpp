@@ -113,7 +113,7 @@ KitPage::KitPage (Session& sessionToUse)
     const FieldSpec specs[] = {
         { "volume", "음량", "0 ~ 10배", 0.0, static_cast<double> (hvd::maxPadVolume), 0.01, 1.0, "", 2, 1.0 },
         { "pitch", "피치", "반음 단위", -12.0, 12.0, 0.1, 0.0, "", 1, 0.0 },
-        { "startMs", "시작", "앞부분을 건너뛴다", 0.0, 200.0, 0.5, 0.0, " ms", 1, 0.0 },
+        { "startMs", "시작", "앞부분을 건너뛴다", 0.0, 200.0, 0.5, 0.0, "ms", 1, 0.0 },
         { "velocityCurve", "세기 곡선", "클수록 약한 타가 더 작게", 0.2, 2.5, 0.05, 1.0, "", 2, 0.0 },
     };
 
@@ -452,7 +452,7 @@ void KitPage::rebuild()
     // 킷의 이름은 창 아래의 상태 줄에 나오므로 여기에는 적지 않는다.
     juce::String info;
     info << ko ("샘플 ") << stats.numSamples << ko ("개")
-         << ui::separator() << juce::roundToInt (static_cast<double> (stats.memoryBytes) / 1.0e6) << " MB";
+         << ui::separator() << juce::roundToInt (static_cast<double> (stats.memoryBytes) / 1.0e6) << "MB";
 
     if (const auto license = document.getProperty ("license").toString(); license.isNotEmpty())
         info << ui::separator() << license;
@@ -676,7 +676,8 @@ void KitPage::renamePad()
 
                            session.getKitDocument().setPadName (id, name.trim());
                            session.saveKit (true);
-                       });
+                       },
+                       ko ("바꾸기"));
 }
 
 void KitPage::addPad()
@@ -690,7 +691,8 @@ void KitPage::addPad()
 
                            selectedPad = getNumRows();    // 새 패드는 맨 뒤에 생긴다
                            session.saveKit (true);
-                       });
+                       },
+                       ko ("추가"));
 }
 
 void KitPage::removePad()

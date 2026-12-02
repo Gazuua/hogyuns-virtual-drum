@@ -11,14 +11,15 @@ struct Choice
 {
     const char* value;
     const char* label;
+    const char* tip = nullptr;    // 고른 동안 콤보의 툴팁 (괄호 설명 대신)
 };
 
 constexpr Choice actions[] = {
     { "hit", "패드 치기" },
     { "choke", "울리는 소리 멈추기" },
-    { "accent", "악센트 (누르는 동안 세게)" },
-    { "ghost", "고스트 (누르는 동안 약하게)" },
-    { "pedal", "페달 (패드 바꾸기)" },
+    { "accent", "악센트", "누르는 동안 세게" },
+    { "ghost", "고스트", "누르는 동안 약하게" },
+    { "pedal", "페달", "누르는 동안이나 뗀 동안 패드 바꾸기" },
     { "tapTempo", "탭 템포" },
     { "metronome", "메트로놈 켜고 끄기" },
 };
@@ -26,12 +27,12 @@ constexpr Choice actions[] = {
 constexpr Choice strokes[] = {
     { "single", "단타" },
     { "downUp", "누를 때와 뗄 때 한 번씩" },
-    { "double", "더블 (두 번)" },
-    { "flam", "플램 (꾸밈음 + 본음)" },
-    { "drag", "드래그 (꾸밈음 둘 + 본음)" },
-    { "repeat", "반복 (누르는 동안 연타)" },
-    { "buzz", "버즈 롤 (누르는 동안)" },
-    { "pattern", "패턴 (누르면 시작, 다시 누르면 멈춤)" },
+    { "double", "더블", "두 번" },
+    { "flam", "플램", "꾸밈음 + 본음" },
+    { "drag", "드래그", "꾸밈음 둘 + 본음" },
+    { "repeat", "반복", "누르는 동안 연타" },
+    { "buzz", "버즈 롤", "누르는 동안 촘촘히 연타" },
+    { "pattern", "패턴", "누르면 시작, 다시 누르면 멈춤" },
 };
 
 constexpr Choice rates[] = {
@@ -51,6 +52,14 @@ constexpr int writtenValueId = 100;
 
 // 버즈 롤에 간격을 적지 않았을 때 코어가 쓰는 간격 (Mapping.cpp buildStroke)
 constexpr double defaultBuzzIntervalMs = 85.0;
+
+/** 고른 항목의 설명을 콤보의 툴팁으로. */
+template <std::size_t N>
+void showChoiceTip (juce::ComboBox& combo, const Choice (&choices)[N], int index)
+{
+    const auto* tip = juce::isPositiveAndBelow (index, static_cast<int> (N)) ? choices[static_cast<std::size_t> (index)].tip : nullptr;
+    combo.setTooltip (tip != nullptr ? ko (tip) : juce::String());
+}
 
 template <std::size_t N>
 void fillChoices (juce::ComboBox& combo, const Choice (&choices)[N])
@@ -101,7 +110,7 @@ juce::String intervalText (const hvd::ReportInterval& interval)
 
     // 어느 간격에도 맞지 않으면 잴 수 있는 것보다 촘촘하거나, 컴퓨터가 바빠서 시각이 흔들린 것이다.
     if (interval.intervalMs <= 0.0)
-        return ko ("1ms 이하 (또는 불규칙)");
+        return ko ("1ms 이하 또는 불규칙");
 
     return ko ("약 ") + juce::String (juce::roundToInt (interval.intervalMs)) + "ms";
 }
@@ -278,7 +287,7 @@ KeysPage::KeysPage (Session& sessionToUse)
     ui::setupSlider (*this, velocitySlider, 0.05, 1.0, 0.01, 1.0);
     ui::setupSlider (*this, accentSlider, 0.0, 8.0, 1.0, 0.0, {}, 0);
     ui::setupSlider (*this, softSlider, 0.1, 1.0, 0.01, 0.8);
-    ui::setupSlider (*this, gapSlider, 10.0, 250.0, 1.0, 85.0, " ms", 0);
+    ui::setupSlider (*this, gapSlider, 10.0, 250.0, 1.0, 85.0, "ms", 0);
 
     const auto bindSlider = [this] (juce::Slider& slider, const char* name, bool integer)
     {
@@ -779,6 +788,7 @@ void KeysPage::showBinding()
         const auto pads = keymap.getBindingPads (line);
 
         actionCombo.setSelectedItemIndex (indexOfChoice (actions, action), juce::dontSendNotification);
+        showChoiceTip (actionCombo, actions, indexOfChoice (actions, action));
         row (RowId::action).shown = true;
 
         if (action == "hit")
@@ -793,10 +803,13 @@ void KeysPage::showBinding()
                 extra.add (padName (pads[i]));
 
             row (RowId::pads).caption.setText (ko ("함께 칠 패드"), juce::dontSendNotification);
+            row (RowId::pads).caption.setTooltip (ko ("같은 키로 겹쳐 칠 패드"));
+            padsButton.setTooltip (row (RowId::pads).caption.getTooltip());
             padsButton.setButtonText (extra.isEmpty() ? ko ("없음") : extra.joinIntoString (", "));
 
             velocitySlider.setValue (json::numberOr (binding["velocity"], 1.0), juce::dontSendNotification);
             strokeCombo.setSelectedItemIndex (indexOfChoice (strokes, stroke), juce::dontSendNotification);
+            showChoiceTip (strokeCombo, strokes, indexOfChoice (strokes, stroke));
 
             for (const auto id : { RowId::pad, RowId::pads, RowId::velocity, RowId::stroke })
                 row (id).shown = true;
@@ -844,6 +857,8 @@ void KeysPage::showBinding()
                 names.add (padName (pad));
 
             row (RowId::pads).caption.setText (ko ("멈출 패드"), juce::dontSendNotification);
+            row (RowId::pads).caption.setTooltip (ko ("이 키를 누르면 소리를 멈출 패드"));
+            padsButton.setTooltip (row (RowId::pads).caption.getTooltip());
             padsButton.setButtonText (names.isEmpty() ? ko ("없음") : names.joinIntoString (", "));
             row (RowId::pads).shown = true;
         }
@@ -1276,8 +1291,11 @@ void KeysPage::tick()
         // 키를 기다리는 동안 켜진 모양. 글이 길어지므로 제목 줄을 다시 놓는다.
         if (const auto armed = session.isKeyCaptureArmed(); armed != quickButton.getToggleState())
         {
-            quickButton.setButtonText (armed ? ko ("키를 누르세요  ·  Esc") : ko ("키 지정"));
+            // 기다리는 동안 버튼은 [취소]가 되고, 할 일은 옆 글로 알린다.
+            quickButton.setButtonText (armed ? ko ("취소") : ko ("키 지정"));
+            quickButton.setTooltip (armed ? ko ("Esc") : ko ("누르고 나서 칠 키를 누르세요"));
             quickButton.setToggleState (armed, juce::dontSendNotification);
+            quickCaption.setText (armed ? ko ("칠 키를 누르세요") : ko ("빠른 지정"), juce::dontSendNotification);
             layoutEditor();
         }
 

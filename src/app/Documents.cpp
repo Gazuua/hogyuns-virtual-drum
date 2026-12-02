@@ -3,6 +3,7 @@
 #include <map>
 
 #include "Json.h"
+#include "Text.h"
 #include "core/PadKinds.h"
 
 namespace
@@ -364,10 +365,10 @@ juce::String KitDocument::setPadSamples (const juce::String& padId, const juce::
     auto* pad = findPad (padId).getDynamicObject();
 
     if (pad == nullptr)
-        return "unknown pad: " + padId;
+        return ko ("킷에 없는 패드입니다");
 
     if (files.isEmpty())
-        return "no files";
+        return ko ("고른 파일이 없습니다");
 
     const auto kitFolder = getFolder();
     const auto sampleFolder = kitFolder.getChildFile ("samples").getChildFile (juce::File::createLegalFileName (padId));
@@ -376,7 +377,7 @@ juce::String KitDocument::setPadSamples (const juce::String& padId, const juce::
     for (const auto& source : files)
     {
         if (! source.existsAsFile())
-            return "file not found: " + source.getFullPathName();
+            return ko ("파일이 없습니다: ") + source.getFileName();
 
         auto target = source;
 
@@ -384,12 +385,12 @@ juce::String KitDocument::setPadSamples (const juce::String& padId, const juce::
         if (! source.isAChildOf (kitFolder))
         {
             if (! sampleFolder.createDirectory())
-                return "could not create folder: " + sampleFolder.getFullPathName();
+                return ko ("샘플 폴더를 만들지 못했습니다");
 
             target = sampleFolder.getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
 
             if (! source.copyFileTo (target))
-                return "could not copy: " + source.getFileName();
+                return ko ("파일을 복사하지 못했습니다: ") + source.getFileName();
         }
 
         paths.add (target.getRelativePathFrom (kitFolder).replaceCharacter ('\\', '/'));
