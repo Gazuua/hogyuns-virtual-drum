@@ -74,6 +74,12 @@ juce::String findUnknownOption (const juce::StringArray& args)
     return {};
 }
 
+/** 도구에 준 템포가 쓸 만한지 (윗줄 템포 칸과 같은 30 ~ 300). 빠뜨리면 0이 되어 패턴의 시각이 무한대가 된다. */
+bool isToolTempo (double tempo)
+{
+    return tempo >= 30.0 && tempo <= 300.0;
+}
+
 /** 명령줄의 경로를 현재 폴더 기준으로 푼다. 빈 경로는 빈 File()이다 (현재 폴더가 되지 않게). */
 juce::File resolvePath (const juce::String& path)
 {
@@ -2050,6 +2056,15 @@ public:
         startuptrace::mark ("main");    // 여기까지: 실행 파일과 DLL 읽기, JUCE 준비
         const auto args = getCommandLineParameterArray();
 
+        // 옵션 이름을 잘못 쓰면 평소 창을 띄우지 않고 끝낸다 (기다리던 스크립트가 창이 닫힐 때까지 멈추지 않게).
+        if (const auto unknown = findUnknownOption (args); unknown.isNotEmpty())
+        {
+            std::fprintf (stderr, "unknown option: %s\n", unknown.toRawUTF8());
+            setApplicationReturnValue (1);
+            quit();
+            return;
+        }
+
         // --theme <id>: 화면 테마(midnight, graphite, light). 주지 않으면 기본 테마이고,
         // 평소처럼 켤 때는 settings.json의 "theme"을 따른다. 글꼴(맑은 고딕)도 여기서 정해진다.
         const auto themeIndex = args.indexOf ("--theme");
@@ -2233,8 +2248,10 @@ public:
         if (const auto index = args.indexOf ("--transcribe"); index >= 0)
         {
             const auto chartIndex = args.indexOf ("--chart");
-            writeReport (args[index + 2], transcribeToReport (resolvePath (args[index + 1]), args.contains ("--stem"), args.contains ("--events"),
-                                                              chartIndex >= 0 ? resolvePath (args[chartIndex + 1]) : juce::File()));
+            const auto report = transcribeToReport (resolvePath (args[index + 1]), args.contains ("--stem"), args.contains ("--events"),
+                                                    chartIndex >= 0 ? resolvePath (args[chartIndex + 1]) : juce::File());
+            writeReport (args[index + 2], report);
+            setApplicationReturnValue (report.contains ("FAILED: ") ? 1 : 0);
             quit();
             return;
         }
@@ -2265,7 +2282,8 @@ public:
         // --testsong <WAV 파일> <템포>: 기본 킷으로 아는 패턴(16마디 록)을 연주한 소리를 쓴다.
         if (const auto index = args.indexOf ("--testsong"); index >= 0)
         {
-            setApplicationReturnValue (writeTestSong (findDataRoot(), resolvePath (args[index + 1]), args[index + 2].getDoubleValue()) ? 0 : 1);
+            const auto tempo = args[index + 2].getDoubleValue();
+            setApplicationReturnValue (isToolTempo (tempo) && writeTestSong (findDataRoot(), resolvePath (args[index + 1]), tempo) ? 0 : 1);
             quit();
             return;
         }
@@ -2274,7 +2292,14 @@ public:
         if (const auto index = args.indexOf ("--chartscore"); index >= 0)
         {
             juce::String report;
-            const auto ok = scoreStemAgainstPattern (resolvePath (args[index + 1]), args[index + 2].getDoubleValue(), report);
+            const auto tempo = args[index + 2].getDoubleValue();
+            auto ok = false;
+
+            if (isToolTempo (tempo))
+                ok = scoreStemAgainstPattern (resolvePath (args[index + 1]), tempo, report);
+            else
+                report << "FAILED: the tempo must be 30 to 300\n";
+
             writeReport (args[index + 3], report);
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
@@ -2358,6 +2383,9 @@ public:
 
     void shutdown() override
     {
+        if (reportWriteFailed)
+            setApplicationReturnValue (2);
+
         mainWindow = nullptr;
         videoTool = nullptr;
         headless = nullptr;
@@ -2442,11 +2470,14 @@ private:
         return {};
     }
 
+    /** 보고서를 쓴다. 쓰지 못하면 끝날 때 종료 코드를 2로 한다 (shutdown). */
     static void writeReport (const juce::String& path, const juce::String& text)
     {
-        if (path.isNotEmpty())
-            resolvePath (path).replaceWithText (text);
+        if (path.isNotEmpty() && ! resolvePath (path).replaceWithText (text))
+            reportWriteFailed = true;
     }
+
+    static inline bool reportWriteFailed = false;
 
     MainComponent::Options headlessOptions() const
     {
