@@ -1495,6 +1495,8 @@ public:
 
         void activeWindowStatusChanged() override
         {
+            DocumentWindow::activeWindowStatusChanged();
+
             // Shift를 페달로 거듭 누르면 Windows가 고정 키 창을 띄워 이 창이 뒤로 간다. 앞에 있는 동안만 그 단축키를 끈다.
             accessibilitykeys::suppressShortcuts (isActiveWindow());
         }
