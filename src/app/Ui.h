@@ -351,14 +351,33 @@ inline void showMessage (const juce::String& title, const juce::String& text)
     juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title, text, ko ("확인"));
 }
 
+/** 물어보는 창의 버튼이 키보드 포커스를 갖지 않게 한다. 포커스를 가진 버튼은 엔터로 눌려(Button::keyPressed),
+    엔터를 뺀 위험한 동작도 실행되고 글 입력 칸에는 바로 적히지 않는다. 키는 창이 받아 버튼의 단축키로만 누른다. */
+inline void noFocusOnButtons (juce::AlertWindow& window)
+{
+    for (int i = 0; i < window.getNumButtons(); ++i)
+        if (auto* button = window.getButton (i))
+            noFocus (*button);
+}
+
+/** promptForText가 띄우는 창. 만들기만 한다 (자체 검사가 키와 포커스를 본다). okText가 비면 "확인". */
+inline std::unique_ptr<juce::AlertWindow> makeTextPrompt (juce::Component* parent, const juce::String& title,
+                                                          const juce::String& message, const juce::String& initial,
+                                                          const juce::String& okText = {})
+{
+    auto window = std::make_unique<juce::AlertWindow> (title, message, juce::MessageBoxIconType::NoIcon, parent);
+    window->addTextEditor ("text", initial);
+    window->addButton (okText.isNotEmpty() ? okText : ko ("확인"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton (ko ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    noFocusOnButtons (*window);
+    return window;
+}
+
 /** 글 한 줄을 물어본다. 버튼은 동작 이름(okText, 예: "복제")과 "취소"다. 동작 버튼을 누르면 onOk가 불린다. */
 inline void promptForText (juce::Component* parent, const juce::String& title, const juce::String& message,
                            const juce::String& initial, std::function<void (juce::String)> onOk, const juce::String& okText = {})
 {
-    auto* window = new juce::AlertWindow (title, message, juce::MessageBoxIconType::NoIcon, parent);
-    window->addTextEditor ("text", initial);
-    window->addButton (okText.isNotEmpty() ? okText : ko ("확인"), 1, juce::KeyPress (juce::KeyPress::returnKey));
-    window->addButton (ko ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    auto* window = makeTextPrompt (parent, title, message, initial, okText).release();
 
     window->enterModalState (true,
                              juce::ModalCallbackFunction::create ([window, onOk = std::move (onOk)] (int result)
@@ -367,6 +386,27 @@ inline void promptForText (juce::Component* parent, const juce::String& title, c
                                      onOk (window->getTextEditorContents ("text"));
                              }),
                              true);
+
+    // 창이 뜨자마자 친 글자가 입력 칸에 들어가게 한다 (처음 글은 모두 골라져 있어 바로 덮어 적힌다).
+    if (auto* editor = window->getTextEditor ("text"))
+        editor->grabKeyboardFocus();
+}
+
+/** confirm이 띄우는 창. 만들기만 한다 (자체 검사가 키와 포커스를 본다). */
+inline std::unique_ptr<juce::AlertWindow> makeConfirmWindow (juce::Component* parent, const juce::String& title, const juce::String& message,
+                                                             const juce::String& confirmText, bool dangerous)
+{
+    auto window = std::make_unique<juce::AlertWindow> (title, message, dangerous ? juce::MessageBoxIconType::WarningIcon
+                                                                                 : juce::MessageBoxIconType::QuestionIcon, parent);
+    window->addButton (confirmText, 1, dangerous ? juce::KeyPress() : juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton (ko ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    if (dangerous)
+        if (auto* button = window->getButton (0))
+            setButtonKind (*button, ButtonKind::danger);
+
+    noFocusOnButtons (*window);
+    return window;
 }
 
 /** 할 일을 물어본다. 버튼은 동작 이름(confirmText, 예: "삭제")과 "취소"다. 동작 버튼을 누르면 onConfirm이 불린다.
@@ -374,14 +414,7 @@ inline void promptForText (juce::Component* parent, const juce::String& title, c
 inline void confirm (juce::Component* parent, const juce::String& title, const juce::String& message,
                      const juce::String& confirmText, std::function<void()> onConfirm, bool dangerous = false)
 {
-    auto* window = new juce::AlertWindow (title, message, dangerous ? juce::MessageBoxIconType::WarningIcon
-                                                                    : juce::MessageBoxIconType::QuestionIcon, parent);
-    window->addButton (confirmText, 1, dangerous ? juce::KeyPress() : juce::KeyPress (juce::KeyPress::returnKey));
-    window->addButton (ko ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
-
-    if (dangerous)
-        if (auto* button = window->getButton (0))
-            setButtonKind (*button, ButtonKind::danger);
+    auto* window = makeConfirmWindow (parent, title, message, confirmText, dangerous).release();
 
     window->enterModalState (true,
                              juce::ModalCallbackFunction::create ([onConfirm = std::move (onConfirm)] (int result)

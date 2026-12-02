@@ -1657,6 +1657,66 @@ bool checkSettingsFile (const juce::File& folder, juce::String& report)
     return ok;
 }
 
+/** 확인 창과 글 입력 창의 키. 위험한 동작은 엔터로 실행되지 않고, 버튼은 포커스를 갖지 않으며, 글 입력 창은
+    입력 칸에 바로 적힌다. 창은 만들기만 하고 띄우지 않는다. */
+bool checkDialogKeys (juce::String& report)
+{
+    report << "\n[dialog keys]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const char* what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    // 창을 띄우며 포커스를 줄 때(enterModalState) JUCE가 고르는 부품. 없으면 키는 창이 받는다.
+    const auto firstFocus = [] (juce::AlertWindow& window) -> juce::Component*
+    {
+        const auto traverser = window.createKeyboardFocusTraverser();
+        return traverser != nullptr ? traverser->getDefaultComponent (&window) : nullptr;
+    };
+
+    // 띄운 창에 키를 누른 것처럼: 포커스를 가진 부품부터 위로 올라가며 처음 받은 곳에서 멈춘다 (ComponentPeer::handleKeyPress).
+    const auto press = [&firstFocus] (juce::AlertWindow& window, int keyCode)
+    {
+        auto* target = firstFocus (window);
+
+        for (auto* component = target != nullptr ? target : &window; component != nullptr; component = component->getParentComponent())
+            if (component->keyPressed (juce::KeyPress (keyCode)))
+                return component;
+
+        return static_cast<juce::Component*> (nullptr);
+    };
+
+    const auto buttonsTakeFocus = [] (juce::AlertWindow& window)
+    {
+        for (int i = 0; i < window.getNumButtons(); ++i)
+            if (auto* button = window.getButton (i); button != nullptr && button->getWantsKeyboardFocus())
+                return true;
+
+        return false;
+    };
+
+    const juce::KeyPress escape (juce::KeyPress::escapeKey), enter (juce::KeyPress::returnKey);
+
+    const auto danger = ui::makeConfirmWindow (nullptr, ko ("패드 삭제"), ko ("검사"), ko ("삭제"), true);
+    expect (! buttonsTakeFocus (*danger) && firstFocus (*danger) == nullptr, "a dangerous confirm gives no button the keyboard focus");
+    expect (press (*danger, juce::KeyPress::returnKey) == nullptr, "enter does not run a dangerous action");
+    expect (danger->getButton (1)->isRegisteredForShortcut (escape), "escape cancels a dangerous action");
+
+    const auto plain = ui::makeConfirmWindow (nullptr, ko ("채보 모두 만들기"), ko ("검사"), ko ("만들기"), false);
+    expect (! buttonsTakeFocus (*plain) && plain->getButton (0)->isRegisteredForShortcut (enter)
+                && plain->getButton (1)->isRegisteredForShortcut (escape),
+            "a plain confirm runs on enter and cancels on escape through its shortcuts");
+
+    const auto prompt = ui::makeTextPrompt (nullptr, ko ("패드 추가"), ko ("검사"), ko ("새 패드"));
+    expect (! buttonsTakeFocus (*prompt) && firstFocus (*prompt) == prompt->getTextEditor ("text"), "a text prompt types into its text box first");
+    expect (press (*prompt, juce::KeyPress::returnKey) == prompt.get() && press (*prompt, juce::KeyPress::escapeKey) == prompt.get(),
+            "enter and escape in the text box reach the prompt's buttons");
+    return ok;
+}
+
 /** 자체 검사가 남긴 연주 로그를 읽어, 친 것과 그때의 상황이 제대로 적혔는지 본다.
     takeHits는 키로 친 타격의 수(단타 8번 + 반복 키), songNotes는 마지막에 시범 연주한 곡의 채보다. */
 bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd::ChartNote>& songNotes, juce::String& report)
@@ -2913,6 +2973,7 @@ private:
                 test->ok = checkProblemText (test->temp, test->report) && test->ok;
                 test->ok = checkPracticeSeeks (test->temp.getChildFile ("seek logs"), test->report) && test->ok;
                 test->ok = checkSettingsFile (test->temp.getChildFile ("settings"), test->report) && test->ok;
+                test->ok = checkDialogKeys (test->report) && test->ok;
                 headless->showPage (MainComponent::pageIndexFromName ("practice"));
                 test->expect (practice.getNumTakes() == 2, "practice page lists the takes found in the log folder");
                 test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws a take");
