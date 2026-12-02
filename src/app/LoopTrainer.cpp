@@ -70,7 +70,7 @@ bool LoopTrainer::start (const juce::File& songFile)
     track.setLoop (loopStart, loopEnd, true);
 
     on = true;
-    lastPosition = track.getPosition();
+    lap = track.getLapCount();
     lapHits.clear();
     lapPlayed = 0;
     lastHits.clear();
@@ -84,13 +84,16 @@ void LoopTrainer::stop()
     lapPlayed = 0;
 }
 
-void LoopTrainer::addHit (const hvd::HitEvent& event, const hvd::Kit& kit, double songSeconds, double engineSeconds)
+void LoopTrainer::addHit (const hvd::HitEvent& event, const hvd::Kit& kit, double songSeconds, double engineSeconds, std::uint32_t hitLap)
 {
     const auto source = event.origin.source;
 
     if (! on || ! track.isPlaying() || event.pad >= kit.pads.size()
         || (source != hvd::HitSource::key && source != hvd::HitSource::mouse && source != hvd::HitSource::midi))
         return;
+
+    // 이음매 뒤의 타격이면 앞 바퀴를 먼저 마친다. 앞 바퀴의 늦게 넘어온 타격은 지금 바퀴에 넣는다.
+    reachLap (hitLap);
 
     // 같은 키로 같은 패드를 아주 촘촘하게 잇따라 친 것은 누르고 있어서 이어진 타격이다 (연습 기록과 같은 규칙).
     if (lastHits.size() < kit.pads.size())
@@ -125,15 +128,16 @@ void LoopTrainer::update (const juce::File& currentSong)
     // 속도를 손으로 바꿨으면(반주 화면의 속도 슬라이더) 그 속도에서 이어 간다.
     if (std::abs (track.getSpeed() - rule.speed) > 0.004f)
         rule.noteSpeedChanged (track.getSpeed());
+}
 
-    // 구간 끝 가까이에서 시작 쪽으로 돌아갔으면 한 바퀴를 마친 것이다.
-    const auto position = track.getPosition();
-    const auto nearEnd = lastPosition >= track.getLoopEnd() - 0.3;
+void LoopTrainer::reachLap (std::uint32_t laps)
+{
+    // 여러 바퀴가 한꺼번에 지났으면(화면이 오래 멈춤) 그동안의 타격을 한 바퀴로 마친다.
+    if (! on || static_cast<std::int32_t> (laps - lap) <= 0)
+        return;
 
-    if (track.isPlaying() && position < lastPosition - 0.05 && nearEnd)
-        finishLap();
-
-    lastPosition = position;
+    finishLap();
+    lap = laps;
 }
 
 void LoopTrainer::finishLap()

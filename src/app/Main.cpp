@@ -2058,6 +2058,7 @@ private:
             s.getTrack().setSpeed (0.8f);
             trainer.update (s.getTrackFile());
             test->expect (std::abs (trainer.getRule().speed - 0.8f) < 0.01f, "speed trainer follows a speed changed by hand");
+            checkTrainerLaps (*test, s);
             trainer.setSettings (savedSettings);
             s.getTrack().setLoop (1.0, 2.0, false);
             trainer.update (s.getTrackFile());
@@ -2156,6 +2157,34 @@ private:
         });
 
         // 리플레이와 리듬 게임은 화면 타이머가 돌아야 진행된다. 창이 없어도 MainComponent의 타이머는 돈다.
+    }
+
+    /** 속도 올리기는 반주기가 이음매를 낸 바퀴로 센다. 이음매 뒤의 타격은 다음 바퀴로 간다. 이 사인파에는 채보가 없어
+        여덟 번 이상 친 바퀴 둘마다 속도를 올린다. 반주가 재생 중이고 속도 올리기가 켜져 있을 때 부른다. */
+    static void checkTrainerLaps (SelfTest& test, Session& s)
+    {
+        auto& trainer = s.getLoopTrainer();
+        const auto* kit = s.getKit();
+        const auto pad = kit != nullptr ? kit->findPad ("snare") : -1;
+        const auto speedBefore = trainer.getRule().speed;
+        const auto lap = s.getTrack().getLapCount();
+
+        hvd::HitEvent event;
+        event.pad = static_cast<std::uint16_t> (juce::jmax (0, pad));
+        event.velocity = 0.8f;
+        event.origin.source = hvd::HitSource::mouse;
+
+        if (kit != nullptr && pad >= 0)
+            for (int i = 0; i < 20; ++i)
+                trainer.addHit (event, *kit, 1.0 + 0.05 * i, 0.2 * i, lap + (i < 10 ? 0u : 1u));    // 열한 번째부터 다음 바퀴
+
+        const auto afterOneLap = trainer.getRule().speed;
+        trainer.reachLap (lap + 2);
+        test.expect (pad >= 0 && afterOneLap == speedBefore && trainer.getRule().speed > speedBefore + 0.01f,
+                     "speed trainer counts the laps the player turned");
+
+        s.getTrack().setSpeed (speedBefore);    // 뒤 검사가 보던 속도로 되돌린다
+        trainer.update (s.getTrackFile());
     }
 
     GamePage& gamePage()

@@ -290,7 +290,7 @@ void Session::drainHitEvents()
             onHit (event);
 
         if (training && sync.active)
-            loopTrainer.addHit (event, *shownKit, sync.positionAt (event.time, sampleRate), static_cast<double> (event.time) / sampleRate);
+            loopTrainer.addHit (event, *shownKit, sync.positionAt (event.time, sampleRate), static_cast<double> (event.time) / sampleRate, sync.lapAt (event.time));
 
         takes.add (event, *shownKit);
 
@@ -301,6 +301,10 @@ void Session::drainHitEvents()
             timing.add (static_cast<float> (hvd::gridOffsetMs (event.time, engine.getLastBeatTime(), grid, sampleRate)));
         }
     }
+
+    // 속도 올리기: 이 조각까지 들린 이음매로 바퀴를 마친다. 그 앞의 타격은 위에서 모두 넘겼다.
+    if (training)
+        loopTrainer.reachLap (sync.laps);
 }
 
 //==============================================================================
