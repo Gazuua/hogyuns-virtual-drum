@@ -2399,8 +2399,12 @@ public:
         lookAndFeel = nullptr;
     }
 
+    /** 닫기 단추, Alt+F4, 그리고 Windows가 끌 때(로그오프, 업데이트 재시작: WM_QUERYENDSESSION). Windows는 이 함수가
+        돌아간 뒤 언제든 프로세스를 끝낼 수 있으므로, 메시지 루프를 기다리지 않고 여기서 창을 바로 닫는다.
+        창을 닫으며 창 자리, 미뤄 둔 킷·설정 저장, 연주 로그의 끝, 녹음 중인 WAV가 마무리된다. */
     void systemRequestedQuit() override
     {
+        mainWindow = nullptr;
         quit();
     }
 
