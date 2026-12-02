@@ -2236,9 +2236,21 @@ public:
             }
             else
             {
+                // 가장 최근 로그. --take를 주었으면 곡에 맞춰 친 연주가 있는 가장 최근 로그다
+                // (마지막 로그는 프로그램을 켜고 몇 번 쳐 본 것뿐일 때가 많다).
                 auto logs = root.getChildFile ("logs").findChildFiles (juce::File::findFiles, false, "play-*.jsonl");
                 logs.sort();
                 request.logFile = logs.isEmpty() ? juce::File() : logs.getLast();
+
+                if (valueOf ("--take").isNotEmpty())
+                    for (int i = logs.size(); --i >= 0;)
+                        if (! readPracticeTakes (logs[i]).empty())
+                        {
+                            request.logFile = logs[i];
+                            break;
+                        }
+
+                note << "log " << request.logFile.getFileName() << "\n";
             }
 
             if (const auto size = juce::StringArray::fromTokens (valueOf ("--size"), "x", {}); size.size() == 2)
@@ -2273,7 +2285,12 @@ public:
                 }
                 else
                 {
-                    note << "no take " << number << " (" << static_cast<int> (takes.size()) << " in the log)\n";
+                    // 없는 연주로 시작하면 0초 구간이 되어 엉뚱한 이유("구간이 너무 짧습니다")로 실패한다. 여기서 끝낸다.
+                    writeReport (reportPath, note + "FAILED: no take " + juce::String (number) + " (" + juce::String (static_cast<int> (takes.size()))
+                                                 + " in the log)\n");
+                    setApplicationReturnValue (1);
+                    quit();
+                    return;
                 }
             }
             else
