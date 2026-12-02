@@ -423,8 +423,8 @@ void GamePage::updateSelection()
     if (! valid)
     {
         songTitleLabel.setText (ko ("곡을 고르세요"), juce::dontSendNotification);
-        songInfoLabel.setText ({}, juce::dontSendNotification);
-        songInfoLabel.setTooltip (ko ("두 번 누르면 바로 시작"));
+        songInfoLabel.setText (ko ("목록에서 두 번 누르면 바로 시작"), juce::dontSendNotification);
+        songInfoLabel.setTooltip ({});
     }
 
     for (int level = 0; level < hvd::numChartLevels; ++level)
