@@ -41,6 +41,7 @@ private:
     void rebuild();
     void showPad();
     void layoutEditor();
+    void fitPadRows();
     juce::String selectedPadId() const;
 
     void chooseSamples (bool append);

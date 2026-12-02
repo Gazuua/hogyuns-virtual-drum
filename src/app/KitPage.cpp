@@ -262,12 +262,19 @@ void KitPage::resized()
     left.removeFromBottom (ui::space::small);
     listPanel = left;
     padList.setBounds (left.reduced (ui::space::tight, ui::space::small));
+    fitPadRows();
 
     area.removeFromLeft (ui::space::medium);
     editorPanel = area;
     editorArea = area.reduced (ui::space::large);
 
     layoutEditor();
+}
+
+void KitPage::fitPadRows()
+{
+    // 패드가 많으면 줄을 조금 낮춰(28 → 24) 되도록 스크롤 없이 다 보이게 한다.
+    padList.setRowHeight (juce::jlimit (24, 28, padList.getHeight() / juce::jmax (1, getNumRows())));
 }
 
 void KitPage::layoutEditor()
@@ -454,6 +461,7 @@ void KitPage::rebuild()
     documents.setInfo (info);
 
     padList.updateContent();
+    fitPadRows();
     selectedPad = juce::jlimit (0, juce::jmax (0, getNumRows() - 1), selectedPad);
     padList.selectRow (selectedPad, true, true);
     padList.repaint();
