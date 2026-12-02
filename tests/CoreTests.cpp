@@ -2449,6 +2449,58 @@ void testPrepareDropsQueuedHits()
     engine.detachKit();
 }
 
+/** 킷을 바꾸는 순간 큐에 남은, 옛 킷의 패드 번호로 보낸 지시는 새 킷의 다른 패드를 치지 않고 버려진다. */
+void testStaleKitCommands()
+{
+    auto first = makeImpulseKit();    // a 1, b 0.5, c 0.25
+    first.serial = 1;
+
+    hvd::Kit second;                  // 패드 순서가 다르다: c 0.25, a 1
+    second.serial = 2;
+    second.samples.push_back (makeImpulse (0.25f));
+    second.samples.push_back (makeImpulse (1.0f));
+    second.pads.push_back (makePad ("c", 0));
+    second.pads.push_back (makePad ("a", 1));
+
+    hvd::Engine engine;
+    engine.prepare (48000.0);
+    setKit (engine, first);
+    render (engine, 16);
+
+    hvd::MappingSpec spec;
+    spec.chordAccentMs = 0.0f;
+    spec.bindings.push_back (bind ("KeyA", "a"));
+
+    std::vector<std::string> warnings;
+    hvd::Performer performer (engine);
+    const auto firstMapping = hvd::resolveMapping (spec, first, warnings);
+    CHECK (firstMapping->kitSerial == 1);
+    performer.setMapping (firstMapping);
+
+    // 입력 스레드가 옛 배열로 친 것이 큐에 있는 동안 화면 스레드가 킷을 바꾼다. 같은 블록에서 킷 바꾸기가 먼저 처리된다.
+    performer.keyDown (keyA, 1000 * msNs);
+    setKit (engine, second);
+    CHECK (findOnsets (render (engine, 64)).empty());    // 새 킷의 0번(c)을 치지 않는다
+
+    // 새 킷으로 푼 배열로는 친다. 타격 알림에는 낸 킷의 번호가 붙는다
+    hvd::HitEvent event;
+
+    while (engine.popHitEvent (event)) {}
+
+    performer.setMapping (hvd::resolveMapping (spec, second, warnings));
+    performer.keyUp (keyA, 1100 * msNs);
+    performer.keyDown (keyA, 1200 * msNs);
+    const auto onsets = findOnsets (render (engine, 64));
+    CHECK (onsets.size() == 1 && isNear (onsets[0].value, 1.0f));
+    CHECK (engine.popHitEvent (event) && event.pad == 1 && event.kitSerial == 2);
+
+    // 번호를 달지 않은 지시(화면의 미리 듣기, 도구)는 가리지 않는다
+    hit (engine, 0);
+    const auto preview = findOnsets (render (engine, 64));
+    CHECK (preview.size() == 1 && isNear (preview[0].value, 0.25f));
+    engine.detachKit();
+}
+
 /** 세기가 NaN이 되어도 소리와 이펙트가 NaN으로 물들지 않는다. */
 void testNonFiniteVelocity()
 {
@@ -4471,6 +4523,7 @@ int hvd::runCoreTests (std::string& log)
         testHitOrigin,
         testEngineSecondsAcrossRates,
         testPrepareDropsQueuedHits,
+        testStaleKitCommands,
         testNonFiniteVelocity,
         testEffects,
         testPeakLimiter,

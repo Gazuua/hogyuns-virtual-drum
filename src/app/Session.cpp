@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <future>
+#include <limits>
 #include <utility>
 
 #include "Json.h"
@@ -237,6 +238,9 @@ void Session::poll()
     if (takes.isPlaying() && ! takes.pump())
         sendChangeMessage();    // 다시 재생이 끝났다
 
+    if (kitNotPosted)
+        postKitToEngine();
+
     // 고친 문서와 설정은 마우스를 놓은 뒤에 저장한다 (킷은 잠깐 더 기다린다). 밖에서 고친 파일을 살피기 전에 한다.
     if ((kitEdited || keymapEdited || appSettings.isPending()) && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
         savePendingEdits();
@@ -280,7 +284,8 @@ void Session::drainHitEvents()
 
     while (engine.popHitEvent (event))
     {
-        if (shownKit == nullptr || event.pad >= shownKit->pads.size())
+        // 다른 킷이 낸 것은 패드 번호가 맞지 않으므로 버린다 (킷을 바꾸는 순간에 낸 것).
+        if (shownKit == nullptr || event.kitSerial != shownKit->serial || event.pad >= shownKit->pads.size())
             continue;
 
         if (logging)
@@ -458,6 +463,10 @@ void Session::useLoadedKit (KitLoadResult result)
         performer.setMapping (nullptr);
         shownMapping = nullptr;
 
+        // 그때까지 낸 타격은 지금 킷의 패드로 적어 둔다. 바꾼 뒤에 꺼내면 다른 패드로 읽힌다.
+        drainHitEvents();
+        result.kit->serial = ++lastKitSerial;
+
         kitStats.numSamples = static_cast<int> (result.kit->samples.size());
         kitStats.totalSeconds = result.totalSeconds;
         kitStats.averageTrimMs = result.averageTrimMs;
@@ -465,11 +474,7 @@ void Session::useLoadedKit (KitLoadResult result)
 
         shownKit = result.kit.get();
         ownedKits.emplace_back (result.kit.release());
-
-        hvd::EngineCommand command;
-        command.type = hvd::EngineCommand::Type::setKit;
-        command.kit = shownKit;
-        engine.postFromControl (command);
+        postKitToEngine();
 
         kitDocument.load (kitFile);
 
@@ -496,6 +501,21 @@ void Session::useLoadedKit (KitLoadResult result)
     kitFileTime = kitFile.getLastModificationTime();
     noteContent (kitFile, rememberedKit);
     reloadKeymap();
+}
+
+void Session::postKitToEngine()
+{
+    hvd::EngineCommand command;
+    command.type = hvd::EngineCommand::Type::setKit;
+    command.kit = shownKit;
+
+    // 오디오가 멈춘 동안 큐가 차면 버려진다. 그러면 엔진은 옛 킷을 쓰므로 다음 poll에 다시 보낸다.
+    // 그동안 키와 마우스는 새 킷의 번호를 달고 가서 버려진다 (옛 킷의 엉뚱한 패드를 치지 않는다).
+    const auto wasPending = std::exchange (kitNotPosted, ! engine.postFromControl (command));
+
+    // 다시 보내는 데 성공했으면, 그 사이에 보낸 패드 설정이 옛 킷에 쓰였으므로 다시 보낸다.
+    if (wasPending && ! kitNotPosted)
+        pushAllPadParams();
 }
 
 juce::String Session::getPadId (int pad) const
@@ -722,6 +742,9 @@ void Session::allSoundOff()
 
 void Session::rebuildMidiTable()
 {
+    // 다시 만드는 동안 들어온 노트는 어느 킷의 번호인지 모르므로, 엔진이 버리게 맞지 않는 번호를 달아 둔다.
+    midiKitSerial.store (std::numeric_limits<std::uint32_t>::max(), std::memory_order_release);
+
     for (auto& pad : midiPads)
         pad.store (-1, std::memory_order_relaxed);
 
@@ -735,6 +758,8 @@ void Session::rebuildMidiTable()
         if (juce::isPositiveAndBelow (note, 128) && midiPads[static_cast<std::size_t> (note)].load (std::memory_order_relaxed) < 0)
             midiPads[static_cast<std::size_t> (note)].store (static_cast<int> (i), std::memory_order_relaxed);
     }
+
+    midiKitSerial.store (shownKit->serial, std::memory_order_release);
 }
 
 void Session::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
@@ -743,6 +768,7 @@ void Session::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessa
     if (! message.isNoteOn())
         return;
 
+    const auto kitSerial = midiKitSerial.load (std::memory_order_acquire);
     const auto pad = midiPads[static_cast<std::size_t> (message.getNoteNumber() & 127)].load (std::memory_order_relaxed);
 
     if (pad < 0)
@@ -753,6 +779,7 @@ void Session::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessa
     command.pad = static_cast<std::uint16_t> (pad);
     command.velocity = message.getFloatVelocity();
     command.origin.source = hvd::HitSource::midi;
+    command.kitSerial = kitSerial;
 
     // 장치가 여러 개면 스레드도 여러 개일 수 있으므로 한 번에 하나만 큐에 넣게 한다.
     const juce::SpinLock::ScopedLockType lock (midiLock);

@@ -49,6 +49,7 @@ struct HitEvent
     std::uint16_t pad = 0;
     float velocity = 0.0f;
     HitOrigin origin;
+    std::uint32_t kitSerial = 0;    // 이 타격을 낸 킷의 번호 (Kit::serial). pad는 그 킷의 번호다
 };
 
 /** 다른 스레드가 엔진에 보내는 지시 하나. */
@@ -79,6 +80,10 @@ struct EngineCommand
     RunnerParams runner;
     PadParams padParams;
     HitOrigin origin;            // hit, hitAt, runnerStart가 내는 타격의 출처
+
+    // hit, hitAt, runnerStart, chokePad: pad 번호를 정한 킷의 번호 (Kit::serial). 0이 아니고 지금 킷과 다르면 버린다.
+    // 킷을 바꾸는 순간 큐에 남은 옛 킷의 번호가 새 킷의 다른 패드를 치지 않게 한다.
+    std::uint32_t kitSerial = 0;
 };
 
 /** 샘플을 재생하는 사운드 엔진.
@@ -258,6 +263,7 @@ private:
 
     double sampleRate = 48000.0;
     const Kit* kit = nullptr;
+    std::uint32_t kitSerial = 0;           // 지금 킷의 번호
     std::uint64_t clock = 0;
     std::uint64_t serialCounter = 0;
     std::uint32_t randomState = 0x2545f491u;

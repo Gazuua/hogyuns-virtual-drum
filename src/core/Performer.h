@@ -44,7 +44,7 @@ public:
     /** 마우스로 패드를 친다. 입력 스레드에서 부른다. followPedals이면 키로 친 것처럼 페달을 따른다. */
     void mouseHit (std::uint16_t pad, float velocity, bool followPedals);
 
-    /** 패드들에서 울리고 있는 소리를 멈춘다 (마우스로 심벌을 잡는 것). 입력 스레드에서 부른다. */
+    /** 패드들에서 울리고 있는 소리를 멈춘다 (마우스로 심벌을 잡는 것). 입력 스레드에서 부른다. 키 배열이 없으면 아무것도 하지 않는다. */
     void choke (std::span<const std::uint16_t> pads);
 
     /** 마우스로 친 패드를 지금의 페달 상태에 맞게 바꾼다. 키로 친 것과 같은 규칙이다. 화면 스레드에서 부른다. */

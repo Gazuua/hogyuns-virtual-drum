@@ -162,6 +162,7 @@ const Kit* Engine::detachKit() noexcept
     stopAllRunners();
     runnerResets.fetch_add (1, std::memory_order_release);
     numScheduled = 0;
+    kitSerial = 0;
     return std::exchange (kit, nullptr);
 }
 
@@ -335,6 +336,15 @@ void Engine::renderBlock (float* left, float* right, float* click, int numFrames
 
 void Engine::handle (const EngineCommand& command) noexcept
 {
+    // 옛 킷의 패드 번호로 보낸 타격은 새 킷의 다른 패드를 치므로 버린다.
+    if (command.kitSerial != 0 && command.kitSerial != kitSerial
+        && (command.type == EngineCommand::Type::hit || command.type == EngineCommand::Type::hitAt
+            || command.type == EngineCommand::Type::runnerStart || command.type == EngineCommand::Type::chokePad))
+    {
+        droppedCommands.fetch_add (1, std::memory_order_relaxed);
+        return;
+    }
+
     switch (command.type)
     {
         case EngineCommand::Type::hit:
@@ -390,6 +400,7 @@ void Engine::handle (const EngineCommand& command) noexcept
                 retiredKits->push (kit);
 
             kit = command.kit;
+            kitSerial = kit != nullptr ? kit->serial : 0;
 
             // 패드 설정은 킷 파일의 값에서 시작한다.
             padParams.fill (PadParams());
@@ -780,6 +791,7 @@ void Engine::startVoice (std::uint16_t padIndex, float velocity, int offset, Hit
         event.pad = padIndex;
         event.velocity = velocity;
         event.origin = origin;
+        event.kitSerial = kitSerial;
         hitEvents->push (event);    // 아무도 꺼내 가지 않아 꽉 차면 버려진다
     }
 

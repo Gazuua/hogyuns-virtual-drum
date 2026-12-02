@@ -169,16 +169,21 @@ void Performer::mouseHit (std::uint16_t pad, float velocity, bool followPedals)
     command.pad = followPedals ? swapped (pad) : pad;
     command.velocity = std::clamp (velocity, 0.0f, 1.0f);
     command.origin = { HitSource::mouse, 0 };
+    command.kitSerial = active->kitSerial;
     engine.postFromInput (command);
 }
 
 void Performer::choke (std::span<const std::uint16_t> pads)
 {
+    if (! sync())
+        return;
+
     for (const auto pad : pads)
     {
         EngineCommand command;
         command.type = EngineCommand::Type::chokePad;
         command.pad = pad;
+        command.kitSerial = active->kitSerial;
         engine.postFromInput (command);
     }
 }
@@ -284,6 +289,7 @@ void Performer::postHit (std::uint16_t pad, float velocity, std::uint32_t delayS
     command.skipSamples = skipSamples;
     command.origin = { HitSource::key, key };
     command.origin.generated = delaySamples > 0;    // 더블·플램·드래그의 뒤 타
+    command.kitSerial = active->kitSerial;
     engine.postFromInput (command);
 
     if (delaySamples == 0)
@@ -397,6 +403,7 @@ void Performer::keyDown (KeyCode key, std::uint64_t timeNs)
                 EngineCommand command;
                 command.type = EngineCommand::Type::chokePad;
                 command.pad = action.pad;
+                command.kitSerial = active->kitSerial;
                 engine.postFromInput (command);
                 break;
             }
@@ -444,6 +451,7 @@ void Performer::keyDown (KeyCode key, std::uint64_t timeNs)
                             command.pad = pad;
                             command.velocity = velocity;
                             command.origin = { HitSource::key, key };
+                            command.kitSerial = active->kitSerial;
                             engine.postFromInput (command);
                             noteHit (pad, key, timeNs);
                         }
@@ -468,6 +476,7 @@ void Performer::keyDown (KeyCode key, std::uint64_t timeNs)
                             command.pad = pad;
                             command.velocity = velocity;
                             command.origin = { HitSource::key, key };
+                            command.kitSerial = active->kitSerial;
                         }
                         else
                         {

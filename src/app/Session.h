@@ -376,6 +376,7 @@ private:
     void drainHitEvents();
     void rebuildMidiTable();
     void useLoadedKit (KitLoadResult result);    // 읽어 둔 킷으로 바꾼다 (reloadKit의 뒷부분)
+    void postKitToEngine();                      // shownKit을 엔진에 넘긴다. 큐가 차 있으면 다음 poll에 다시 보낸다
     void useKeymapSpec (const hvd::MappingSpec& spec);    // 키 배열을 지금 킷에 맞춰 풀어 쓴다
     void rememberFileTimes();
 
@@ -406,6 +407,8 @@ private:
     // 엔진에 넘긴 킷들. 엔진이 내려놓았다고 알려 올 때까지 지우지 않는다.
     std::vector<std::unique_ptr<const hvd::Kit>> ownedKits;
     const hvd::Kit* shownKit = nullptr;
+    std::uint32_t lastKitSerial = 0;      // 마지막으로 붙인 킷 번호 (Kit::serial)
+    bool kitNotPosted = false;            // shownKit을 엔진에 아직 넘기지 못했다 (큐가 찼다)
     KitStats kitStats;
     KitDocument kitDocument;
     std::vector<bool> muted, solo;
@@ -444,8 +447,9 @@ private:
     PedalSetup pedal;
     std::uint32_t seenDeviceChanges = 0;    // 페달 연결을 마지막으로 확인했을 때의 장치 변경 횟수
 
-    // MIDI 입력: 노트 번호 → 패드 번호 (-1이면 없음)
+    // MIDI 입력: 노트 번호 → 패드 번호 (-1이면 없음). 표를 만든 킷의 번호를 함께 보낸다 (다시 만드는 동안은 맞지 않는 번호)
     std::array<std::atomic<int>, 128> midiPads {};
+    std::atomic<std::uint32_t> midiKitSerial { 0 };
     juce::SpinLock midiLock;
 
     // 반주

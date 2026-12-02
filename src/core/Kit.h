@@ -138,6 +138,10 @@ struct Kit
     std::vector<Pad> pads;
     std::vector<std::string> groupNames;
 
+    // 엔진에 넘기기 전에 붙이는 번호 (0이면 붙이지 않음). 킷마다 패드 순서가 다르므로, 엔진은 킷을 바꾼 뒤
+    // 옛 킷의 패드 번호로 보낸 지시(번호가 다른 것)를 버린다. 키 배열과 타격 알림도 이 번호를 싣는다.
+    std::uint32_t serial = 0;
+
     /** id가 같은 패드의 번호를 돌려준다. 없으면 -1. */
     int findPad (std::string_view id) const noexcept
     {

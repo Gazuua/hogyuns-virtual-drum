@@ -230,6 +230,7 @@ std::shared_ptr<const Mapping> resolveMapping (const MappingSpec& spec,
     mapping->ghostScale = std::clamp (spec.ghostScale, 0.05f, 1.0f);
     mapping->chordAccentMs = std::clamp (spec.chordAccentMs, 0.0f, 200.0f);
     mapping->keysForPad.resize (kit.pads.size());
+    mapping->kitSerial = kit.serial;
 
     const auto findPad = [&] (const std::string& padId, const std::string& keyName) -> int
     {
