@@ -144,6 +144,7 @@ public:
         fader.setDoubleClickReturnValue (true, 1.0);
         fader.setScrollWheelEnabled (false);
         fader.setTooltip (ko ("음량"));
+        fader.setComponentID ("volume:" + idToUse);
         ui::noFocus (fader);
         addAndMakeVisible (fader);
         addAndMakeVisible (meter);

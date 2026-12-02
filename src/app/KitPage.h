@@ -16,6 +16,7 @@ public:
     explicit KitPage (Session& sessionToUse);
     ~KitPage() override;
 
+    void pageShown() override    { showPad(); }    // 믹서에서 바꾼 음량 등을 다시 읽는다
     void resized() override;
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;

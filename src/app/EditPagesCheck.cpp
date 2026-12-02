@@ -276,5 +276,22 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
         }
     }
 
+    // 한 화면에서 바꾼 패드 음량이 다른 화면에도 보인다 (킷 화면 ↔ 믹서).
+    {
+        main.showPage (mixerIndex);
+        session.setPadValue (1, "volume", 2.0);    // 킷 화면에서 스네어 음량을 바꾼 것과 같다
+        main.showPage (kitIndex);
+        main.showPage (mixerIndex);
+        auto* fader = findById<juce::Slider> (mixerPage, "volume:snare");
+        expect (fader != nullptr && std::abs (fader->getValue() - 2.0) < 1.0e-6, "the mixer shows a volume changed on the kit page");
+
+        main.showPage (kitIndex);
+        session.setPadValue (0, "volume", 0.5);    // 믹서에서 킥 음량을 바꾼 것과 같다 (킷 화면은 킥을 고른 채)
+        main.showPage (mixerIndex);
+        main.showPage (kitIndex);
+        auto* volume = findById<juce::Slider> (kitPage, "volume");
+        expect (volume != nullptr && std::abs (volume->getValue() - 0.5) < 1.0e-6, "the kit page shows a volume changed in the mixer");
+    }
+
     return ok;
 }

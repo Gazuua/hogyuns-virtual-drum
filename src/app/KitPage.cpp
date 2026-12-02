@@ -112,6 +112,7 @@ KitPage::KitPage (Session& sessionToUse)
         const auto& spec = specs[i];
 
         field.name = spec.name;
+        field.slider.setComponentID (spec.name);
         ui::setupLabel (*this, field.caption, ko (spec.caption), ui::Text::caption);
         ui::setupSlider (*this, field.slider, spec.minimum, spec.maximum, spec.step, spec.defaultValue, ko (spec.suffix), spec.decimals);
         field.slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, valueBoxWidth, 22);
