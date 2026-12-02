@@ -58,8 +58,10 @@ ReportInterval estimateReportInterval (std::span<const double> timesMs) noexcept
         for (std::size_t i = 1; i < timesMs.size(); ++i)
         {
             const auto gap = timesMs[i] - timesMs[i - 1];
+            const auto multiple = std::round (gap / candidate);
 
-            if (isUsable (gap) && std::abs (gap - std::round (gap / candidate) * candidate) < tolerance * candidate)
+            // 후보보다 가까운 두 보고(배수 0)는 그 간격의 장치에서 나올 수 없으므로 맞는 것으로 세지 않는다.
+            if (isUsable (gap) && multiple >= 1.0 && std::abs (gap - multiple * candidate) < tolerance * candidate)
                 ++fits;
         }
 

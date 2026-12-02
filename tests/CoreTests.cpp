@@ -268,6 +268,23 @@ void testReportInterval()
         CHECK (found.intervalMs == 8.0);
     }
 
+    // 킥과 크래시처럼 몇 ms 차이로 함께 누른 것이 많아도, 후보 간격보다 가까운 두 보고는 그 후보를 부정하는 증거다.
+    // 1ms 장치를 32ms로 읽으면 안 된다.
+    {
+        std::vector<double> times;
+        auto time = 1000.0;
+
+        for (int i = 0; i < 60; ++i)
+        {
+            time += i % 10 < 3 ? 47.0 + 11.0 * (i % 7) : 2.0 + static_cast<double> (i % 5);    // 셋은 따로, 일곱은 2~6ms 차이로 함께
+            times.push_back (time);
+        }
+
+        const auto found = hvd::estimateReportInterval (times);
+        CHECK (found.enough);
+        CHECK (found.intervalMs == 1.0);
+    }
+
     CHECK (hvd::estimateReportInterval ({}).numSamples == 0);
 }
 
