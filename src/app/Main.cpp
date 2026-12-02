@@ -262,6 +262,236 @@ bool checkMp3Start (juce::String& report)
     return ok;
 }
 
+/** 채보 목록을 임시 폴더에서 본다 (사용자의 음악 폴더와 charts/는 쓰지 않는다).
+    두 프로세스가 index.json을 함께 쓰기, 같은 곡 두 번 맡기기, 멈춘 뒤의 진행, 끝난 채보 붙이기,
+    깨진 색인, 색인에 없는 채보, 옮긴 음악 폴더, 다른 스레드에서 훑기, 남은 임시 파일. */
+bool checkChartLibrary (const juce::File& temp, juce::String& report)
+{
+    report << "\n[chart library]\n";
+    auto ok = true;
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+
+    const auto expect = [&ok, &report] (bool condition, const juce::String& what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    const auto root = temp.getChildFile ("chart-library");
+    const auto charts = root.getChildFile ("charts");
+    const auto music = root.getChildFile ("music");
+    const auto album = music.getChildFile ("album");
+    const auto indexFile = charts.getChildFile ("index.json");
+    album.createDirectory();
+    charts.createDirectory();
+
+    // 곡: 기본 킷으로 연주한 곡 셋(받아 적을 수 있다)과 소리로 읽을 수 없는 곡 셋(분석이 곧바로 실패한다)
+    const auto real = album.getChildFile ("real.wav");
+    const auto realTwo = album.getChildFile ("real two.wav");
+    const auto realThree = album.getChildFile ("real three.wav");
+    const auto junkOne = album.getChildFile ("junk one.wav");
+    const auto junkTwo = album.getChildFile ("junk two.wav");
+    const auto junkThree = album.getChildFile ("junk three.wav");
+
+    const auto writeJunk = [] (const juce::File& file, int seed)
+    {
+        juce::MemoryBlock data (400 * 1024);
+        juce::Random (seed).fillBitsRandomly (data.getData(), data.getSize());
+        return file.replaceWithData (data.getData(), data.getSize());
+    };
+
+    expect (writeTestSong (findDataRoot(), real, 120.0) && real.copyFileTo (realTwo) && real.copyFileTo (realThree)
+                && writeJunk (junkOne, 1) && writeJunk (junkTwo, 2),
+            "test songs written");
+
+    const auto readIndex = [&indexFile] { return juce::JSON::parse (indexFile.loadFileAsString()); };
+    const auto entryIn = [] (const juce::var& index, const ChartLibrary& library, const juce::File& file)
+    {
+        const auto song = library.findSong (file);
+        return song >= 0 ? index[juce::Identifier (library.getSong (song).id)] : juce::var();
+    };
+
+    const auto bestIn = [] (const juce::var& entry, int level)
+    {
+        const auto* best = entry["best"].getArray();
+        return best != nullptr && level < best->size() ? static_cast<int> (best->getReference (level)["score"]) : -1;
+    };
+
+    // 일꾼 스레드를 기다린다. 끝난 결과는 poll()이 반영한다.
+    const auto waitUntil = [] (ChartLibrary& library, const std::function<bool()>& condition)
+    {
+        for (int waited = 0; waited < 30000; waited += 20)
+        {
+            library.poll();
+
+            if (condition())
+                return true;
+
+            juce::Thread::sleep (20);
+        }
+
+        return false;
+    };
+
+    // 끝까지 그대로 둘 목록: 기다려서 훑은 목록은, 훑는 스레드가 (켜고 5초 뒤 임시 파일을 치우러) 깨어나도 바뀌지 않는다.
+    ChartLibrary untouched (root, charts);
+    untouched.setMusicFolder (music);
+    const auto untouchedVersion = untouched.getListVersion();
+
+    // 1. 두 프로세스(프로그램과 채보 일괄 도구)가 index.json을 함께 쓴다.
+    ChartLibrary first (root, charts), second (root, charts);
+    first.setMusicFolder (music);
+    second.setMusicFolder (music);
+    expect (first.getNumSongs() == 5 && second.getNumSongs() == 5, "the music folder lists the songs");
+
+    first.recordResult (first.findSong (junkOne), 0, 500, 'B');
+    second.recordResult (second.findSong (junkTwo), 0, 700, 'A');
+    auto index = readIndex();
+    expect (bestIn (entryIn (index, first, junkOne), 0) == 500 && bestIn (entryIn (index, first, junkTwo), 0) == 700,
+            "two processes saving index.json keep each other's best scores");
+
+    first.recordResult (first.findSong (junkOne), 0, 900, 'S');
+    second.recordResult (second.findSong (junkOne), 0, 600, 'A');    // 둘째는 900을 모른다
+    expect (bestIn (entryIn (readIndex(), first, junkOne), 0) == 900, "the higher best score stays when both write the same song");
+
+    second.rescan();
+    expect (second.getSong (second.findSong (junkOne)).bestScore[0] == 900, "rescanning reads what the other process saved");
+
+    // 2. 분석하는 동안 음악 폴더를 바꿔도, 다 만든 채보는 색인에 붙는다.
+    first.analyse ({ first.findSong (realTwo) }, true);
+    first.setMusicFolder (root.getChildFile ("empty"));
+    expect (waitUntil (first, [&first] { return ! first.getProgress().running; }), "analysis finished");
+    first.setMusicFolder (music);
+    expect (first.getSong (first.findSong (realTwo)).hasChart, "a chart finished after the music folder changed is listed");
+
+    // 3. 만들고 있는 곡을 다시 맡겨도 한 번만 처리한다. 멈추면 진행 줄이 남지 않는다.
+    const auto realIndex = first.findSong (real);
+    first.analyse ({ realIndex }, true);
+    juce::Thread::sleep (50);    // 일꾼이 곡을 집은 뒤
+    first.analyse ({ realIndex, realIndex }, true);
+    expect (first.getProgress().total == 1, "a song being analysed is not queued again");
+    expect (first.isAnalysing (realIndex), "the song shows as being analysed");
+    expect (waitUntil (first, [&first] { return ! first.getProgress().running; }) && first.getProgress().done == 1
+                && first.getSong (realIndex).hasChart,
+            "the chart was made once");
+
+    first.analyse ({ realIndex }, true);
+    juce::Thread::sleep (50);
+    first.cancelAnalysis();
+    expect (waitUntil (first, [&first] { return ! first.getProgress().running; }), "cancelled analysis stops");
+    expect (first.getProgress().done == first.getProgress().total, "no progress line is left after cancelling");
+
+    // 4. 다 만들었지만 아직 반영하지 않은 채보는 라이브러리를 없앨 때(끌 때) 색인에 남는다.
+    {
+        ChartLibrary closing (root, charts);
+        closing.setMusicFolder (music);
+        closing.analyse ({ closing.findSong (realThree) }, true);
+
+        for (int waited = 0; closing.getProgress().done < 1 && waited < 30000; waited += 20)
+            juce::Thread::sleep (20);    // poll()은 부르지 않는다
+    }
+
+    expect (entryIn (readIndex(), first, realThree)["tempo"].isDouble(), "a chart finished before closing is saved in the index");
+
+    // 5. 색인에 없는 채보 파일(색인에 적기 전에 끝났다)은 훑을 때 다시 붙인다.
+    expect (writeJunk (junkThree, 3), "another song written");
+    {
+        hvd::Chart chart;
+        chart.tempo = 100.0f;
+        chart.duration = 30.0;
+
+        for (int i = 0; i < 40; ++i)
+            chart.notes.push_back ({ i * 0.6, i % 2 == 0 ? hvd::Lane::kick : hvd::Lane::snare, 0.9f, static_cast<double> (i), 0 });
+
+        auto* header = new juce::DynamicObject();
+        header->setProperty ("method", "stem");
+        header->setProperty ("size", junkThree.getSize());
+        expect (writeChartFile (charts.getChildFile (ChartLibrary::makeId (junkThree) + ".json"), chart, juce::var (header)), "a chart without an index entry written");
+    }
+
+    first.rescan();
+    const auto& recovered = first.getSong (first.findSong (junkThree));
+    expect (recovered.hasChart && recovered.precise && recovered.noteCounts[3] == 40 && entryIn (readIndex(), first, junkThree).isObject(),
+            "a chart file missing from the index is found again");
+
+    // 6. 읽지 못하는 index.json은 남겨 두고 새로 만든다. 채보는 채보 파일에서 다시 붙는다.
+    expect (indexFile.replaceWithText ("{ \"broken\": "), "index.json broken");
+    {
+        ChartLibrary reader (root, charts);
+        reader.setMusicFolder (music);
+
+        juce::Array<juce::File> copies;
+        charts.findChildFiles (copies, juce::File::findFiles, false, "index.broken-*.json");
+        expect (reader.takeIndexProblem().isNotEmpty() && copies.size() == 1 && copies[0].loadFileAsString() == "{ \"broken\": ",
+                "the broken index is kept and reported");
+        expect (readIndex().isObject() && reader.getSong (reader.findSong (real)).hasChart && reader.getSong (reader.findSong (junkThree)).hasChart,
+                "charts are listed again from their files");
+
+        reader.recordResult (reader.findSong (real), 1, 800, 'S');
+    }
+
+    // 7. 음악 폴더를 옮겨도 채보와 최고 기록이 따라온다. 옛 경로로도 채보를 찾는다.
+    const auto moved = music.getChildFile ("moved");
+    const auto oldId = ChartLibrary::makeId (real);
+    expect (album.moveFileTo (moved), "album folder moved");
+    {
+        ChartLibrary after (root, charts);
+        after.setMusicFolder (music);
+        const auto songIndex = after.findSong (moved.getChildFile ("real.wav"));
+        hvd::Chart chart;
+
+        expect (songIndex >= 0 && after.getSong (songIndex).hasChart && after.getSong (songIndex).chartId == oldId
+                    && after.getSong (songIndex).bestScore[1] == 800,
+                "a moved song keeps its chart and best score");
+        expect (after.loadChartForFile (moved.getChildFile ("real.wav"), chart) && after.loadChartForFile (real, chart),
+                "the chart is found from the new path and the old one");
+
+        // 8. 다른 스레드에서 훑기: 끝나면 poll()이 목록을 바꿔 넣고, 곡 번호를 옮기는 표를 남긴다.
+        const auto version = after.getListVersion();
+        after.rescanInBackground();
+        expect (after.isScanning(), "a background scan starts");
+        expect (waitUntil (after, [&after] { return ! after.isScanning(); }) && after.getListVersion() == version + 1
+                    && after.getNumSongs() == 6 && after.mapFromPreviousList (songIndex) == songIndex,
+                "the background scan replaces the list");
+    }
+
+    // 9. 반주 저장을 멈추면 쓰다 만 파일을 남기지 않는다.
+    juce::Array<juce::File> parts;
+    expect (! writeAsOgg (moved.getChildFile ("real.wav"), charts.getChildFile ("stopped.ogg"), [] { return true; })
+                && ! charts.getChildFile ("stopped.ogg").existsAsFile() && charts.findChildFiles (parts, juce::File::findFiles, false, "*.part") == 0,
+            "a stopped backing save leaves no file behind");
+
+    // 10. 남은 임시 파일: 정한 때보다 오래된 것만 지운다.
+    const auto fakeTemp = root.getChildFile ("temp");
+    const auto leftover = fakeTemp.getChildFile ("hvd-chart-0123-4567");
+    const auto queue = fakeTemp.getChildFile ("hvd-separator-89ab");
+    const auto unrelated = fakeTemp.getChildFile ("other");
+    const auto part = charts.getChildFile ("x.backing.ogg.1234.part");
+    leftover.getChildFile ("input.wav").create();
+    queue.createDirectory();
+    unrelated.createDirectory();
+    part.create();
+
+    ChartLibrary::removeLeftovers (fakeTemp, charts, juce::Time::getCurrentTime() - juce::RelativeTime::hours (1.0));
+    expect (leftover.isDirectory() && queue.isDirectory() && part.existsAsFile(), "fresh temporary files are kept");
+
+    ChartLibrary::removeLeftovers (fakeTemp, charts, juce::Time::getCurrentTime() + juce::RelativeTime::minutes (1.0));
+    expect (! leftover.exists() && ! queue.exists() && ! part.exists() && unrelated.isDirectory(), "old temporary files are removed");
+
+    while (juce::Time::getMillisecondCounterHiRes() - started < 5500.0)
+    {
+        untouched.poll();
+        juce::Thread::sleep (50);
+    }
+
+    untouched.poll();
+    expect (untouched.getListVersion() == untouchedVersion && untouched.getNumSongs() == 5,
+            "a list made by waiting is not replaced when the scan thread wakes up");
+
+    report << "took " << juce::String ((juce::Time::getMillisecondCounterHiRes() - started) / 1000.0, 1) << " s\n";
+    return ok;
+}
+
 /** 킷의 모든 패드를 장치 없이 직접 재생해 보고 약한 타격과 센 타격의 크기를 적는다. */
 bool checkKitOffline (const juce::File& kitFile, juce::String& report)
 {
@@ -1802,6 +2032,7 @@ private:
         test->ok = checkKitOffline (kitFile, test->report) && test->ok;
         test->ok = checkDocuments (options.dataRoot, test->temp, test->report) && test->ok;
         test->ok = checkBackups (test->temp, test->report) && test->ok;
+        test->ok = checkChartLibrary (test->temp, test->report) && test->ok;
 
         // 4. 실제 화면 구성 요소로 킷, 키 배열, 오디오 장치를 연다
         headless = std::make_unique<MainComponent> (options);
@@ -2776,6 +3007,11 @@ private:
 
         headless = std::make_unique<MainComponent> (options);
         headless->getSession().getAudio().setOutputMuted (true);
+
+        // 리듬 게임 화면은 곡 목록을 다른 스레드에서 훑는다. 찍을 때 목록이 차 있게 먼저 훑어 둔다.
+        if (page == MainComponent::pageIndexFromName ("game"))
+            headless->getSession().getCharts().rescan();
+
         headless->showPage (page);
 
         if (footswitch)
@@ -2927,7 +3163,7 @@ private:
     struct Batch
     {
         std::unique_ptr<ChartLibrary> library;
-        juce::String reportPath;
+        juce::String reportPath, indexProblem;
         juce::File stopFile;
         double started = 0.0;
         int total = 0, workers = 1, ticks = 0;
@@ -3000,6 +3236,12 @@ private:
                 report << ko ("방금 시작한 곡: ") << progress.title << "\n";
 
             report << ko ("상태: ") << (finished ? ko ("끝남") : (stopRequested ? ko ("멈춤 (다시 실행하면 남은 곡부터 이어서 합니다)") : ko ("진행 중"))) << "\n";
+
+            if (const auto problem = library.takeIndexProblem(); problem.isNotEmpty())
+                state.indexProblem = problem;
+
+            if (state.indexProblem.isNotEmpty())
+                report << state.indexProblem << "\n";
 
             juce::StringArray failures;
 

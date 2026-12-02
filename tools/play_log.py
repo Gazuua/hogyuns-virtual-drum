@@ -97,8 +97,10 @@ def find_chart(take):
     index = json.loads(index_path.read_text(encoding="utf-8"))
 
     for key, entry in index.items():
-        if entry.get("file") == song or Path(take["file"]).name == f"{key}.backing.ogg":
-            chart_path = ROOT / "charts" / f"{key}.json"
+        chart = entry.get("chart") or key  # 음악 폴더를 옮긴 곡은 옮기기 전의 채보를 가리킨다
+
+        if entry.get("file") == song or Path(take["file"]).name == f"{chart}.backing.ogg":
+            chart_path = ROOT / "charts" / f"{chart}.json"
 
             if chart_path.exists():
                 return json.loads(chart_path.read_text(encoding="utf-8"))

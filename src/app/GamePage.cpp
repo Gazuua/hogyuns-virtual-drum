@@ -98,7 +98,7 @@ GamePage::GamePage (Session& sessionToUse)
     ui::setupLabel (*this, folderLabel, {}, ui::Text::caption);
     ui::setupButton (*this, folderButton, ko ("폴더 바꾸기"), [this] { chooseFolder(); });
     folderButton.setTooltip (ko ("곡을 찾을 음악 폴더 바꾸기"));
-    rescanButton.onClick = [this] { library.rescan(); };
+    rescanButton.onClick = [this] { rescan(); };
     addAndMakeVisible (rescanButton);
 
     ui::setupButton (*this, chartButton, ko ("채보"), [this] { showChartMenu(); });
@@ -306,7 +306,15 @@ void GamePage::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
     if (source == &library)
     {
-        rebuildRows();
+        // 곡 목록을 새로 만들어도 고른 곡·하는 곡·기다리는 곡은 파일로 기억하므로 옮길 것이 없다.
+        if (const auto problem = library.takeIndexProblem(); problem.isNotEmpty())
+            ui::showMessage (ko ("채보 목록"), problem);
+
+        // 숨어 있는 동안에는 표를 다시 만들지 않는다 (채보 하나가 끝날 때마다 2천 곡을 다시 정렬하지 않게).
+        if (isVisible())
+            rebuildRows();
+        else
+            rowsStale = true;
 
         // 분석이 끝나기를 기다리던 곡이 있으면 바로 시작한다. 목록에서 빠졌으면 그만둔다.
         if (pendingStartFile != juce::File())
@@ -346,6 +354,7 @@ void GamePage::rebuildRows()
     const auto level = static_cast<std::size_t> (getLevel());
 
     rows.clear();
+    rowsStale = false;
 
     for (int i = 0; i < library.getNumSongs(); ++i)
     {
@@ -411,12 +420,21 @@ void GamePage::rebuildRows()
     // 폴더 이름만 적고 전체 경로는 툴팁으로 (화면을 찍어도 개인 경로가 남지 않게)
     const auto folder = library.getMusicFolder();
     juce::String text;
-    text << ko ("음악 폴더 ") << folder.getFileName() << ui::separator() << ko ("곡 ");
+    text << ko ("음악 폴더 ") << folder.getFileName() << ui::separator();
 
-    if (rows.size() != static_cast<std::size_t> (library.getNumSongs()))
-        text << ui::withCommas (static_cast<int> (rows.size())) << " / ";
+    if (library.isScanning())
+    {
+        text << ko ("곡 찾는 중");
+    }
+    else
+    {
+        text << ko ("곡 ");
 
-    text << ui::withCommas (library.getNumSongs());
+        if (rows.size() != static_cast<std::size_t> (library.getNumSongs()))
+            text << ui::withCommas (static_cast<int> (rows.size())) << " / ";
+
+        text << ui::withCommas (library.getNumSongs());
+    }
     folderLabel.setText (text, juce::dontSendNotification);
     folderLabel.setTooltip (folder.getFullPathName());
 
@@ -746,6 +764,13 @@ void GamePage::analyseSimple()
         queue();
 }
 
+void GamePage::rescan()
+{
+    // 곡이 많으면 몇 초 걸려 다른 스레드에서 훑는다. 다 훑으면 변경 알림으로 목록이 바뀐다.
+    library.rescanInBackground();
+    rebuildRows();
+}
+
 //==============================================================================
 void GamePage::paintRowBackground (juce::Graphics& g, int row, int, int, bool selected)
 {
@@ -885,7 +910,8 @@ void GamePage::chooseFolder()
                                   session.setSetting ("musicFolder", folder.getFullPathName());
                                   selectedFile = juce::File();
                                   pendingStartFile = juce::File();
-                                  library.setMusicFolder (folder);
+                                  library.setMusicFolderWithoutScan (folder);
+                                  rescan();
                               }
                           });
 }
@@ -1072,12 +1098,11 @@ void GamePage::setPlayView (bool shouldShowPlay)
 //==============================================================================
 void GamePage::pageShown()
 {
-    if (! library.hasScanned())
-    {
-        // 음악 폴더를 처음 훑는다. 곡이 많으면 잠깐 걸린다.
-        const ui::WaitCursor wait;
-        library.rescan();
-    }
+    // 음악 폴더를 처음 훑는다. 다른 스레드에서 훑고, 그동안 화면은 "곡 찾는 중"을 보인다.
+    if (! library.hasScanned() && ! library.isScanning())
+        rescan();
+    else if (rowsStale)
+        rebuildRows();
 
     runner.refreshPads();
     updateLanes();
