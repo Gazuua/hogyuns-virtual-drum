@@ -30,7 +30,7 @@ class Performer
 public:
     explicit Performer (Engine& engineToUse) noexcept    : engine (engineToUse) {}
 
-    /** 키 배열을 바꾼다. 눌려 있던 키와 켜 둔 패턴은 다음 키 입력 때 정리된다. */
+    /** 키 배열을 바꾼다. 다음 키 입력 때 켜 둔 이어 치기와 패턴을 멈추고, 밟고 있는 페달과 누르고 있는 보조 키는 새 배열로 다시 센다. */
     void setMapping (std::shared_ptr<const Mapping> newMapping);
 
     std::shared_ptr<const Mapping> getMapping() const    { return mapping.load(); }
@@ -78,7 +78,8 @@ private:
     std::atomic<std::shared_ptr<const Mapping>> mapping;
     std::atomic<std::uint32_t> generation { 0 };
 
-    // 입력 스레드가 적고 화면 스레드가 읽는, 지금 눌려 있는 키. 마우스로 친 패드에 페달을 적용할 때 쓴다.
+    // 입력 스레드가 적고 화면 스레드가 읽는, 지금 눌려 있는 키. 마우스로 친 패드에 페달을 적용할 때와,
+    // 키 배열이 바뀐 뒤 페달과 보조 키를 다시 셀 때 쓴다.
     std::array<std::atomic<bool>, numKeyCodes> keyHeld {};
     std::atomic<bool> footswitchConnected { false };
 

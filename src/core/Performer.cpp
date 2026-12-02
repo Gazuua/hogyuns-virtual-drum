@@ -31,7 +31,9 @@ void Performer::setMapping (std::shared_ptr<const Mapping> newMapping)
 
 bool Performer::sync()
 {
-    // 키 배열이 바뀌었으면 눌림 상태를 모두 버리고 새 배열로 시작한다.
+    // 키 배열이 바뀌었으면 켜 둔 이어 치기를 멈추고 새 배열로 시작한다.
+    // 밟고 있는 페달과 누르고 있는 세기 보조 키는 실제로 눌린 키로 새 배열에서 다시 센다. 그대로 두면 발은 밟고 있는데
+    // 뗀 것으로 쳐서(하이햇 반열림) 소리와 그림이 어긋난다. 언제 밟았는지는 모르므로 빨리 뗀 것(풋 스플래시)으로는 치지 않는다.
     if (const auto current = generation.load(); current != activeGeneration)
     {
         active = mapping.load();
@@ -45,9 +47,29 @@ bool Performer::sync()
         lastHitTime.fill (0);
         lastHitKey.fill (invalidKey);
 
+        if (active != nullptr)
+        {
+            for (std::size_t key = 0; key < numKeyCodes; ++key)
+            {
+                if (! keyHeld[key].load (std::memory_order_relaxed))
+                    continue;
+
+                for (const auto& action : active->onPress[key])
+                {
+                    if (action.type == KeyAction::Type::accent)
+                        ++accentHeld;
+                    else if (action.type == KeyAction::Type::ghost)
+                        ++ghostHeld;
+                    else if (action.type == KeyAction::Type::pedal && action.pedal < pedalHeld.size())
+                        ++pedalHeld[action.pedal];
+                }
+            }
+        }
+
         EngineCommand command;
         command.type = EngineCommand::Type::allRunnersStop;
         engine.postFromInput (command);
+        postLiveScale();
     }
 
     return active != nullptr;
@@ -307,10 +329,13 @@ void Performer::tapTempo (std::uint64_t timeNs)
 
 void Performer::keyDown (KeyCode key, std::uint64_t timeNs)
 {
+    // 눌림 표시는 sync() 뒤에 적는다. 키 배열이 바뀌어 다시 셀 때 이 키를 세면 아래에서 한 번 더 센다.
+    const auto ready = sync();
+
     if (key < numKeyCodes)
         keyHeld[key].store (true, std::memory_order_relaxed);
 
-    if (! sync() || key >= numKeyCodes)
+    if (! ready || key >= numKeyCodes)
         return;
 
     const auto& actions = active->onPress[key];
@@ -456,10 +481,13 @@ void Performer::keyDown (KeyCode key, std::uint64_t timeNs)
 
 void Performer::keyUp (KeyCode key, std::uint64_t timeNs)
 {
+    // 뗌 표시도 sync() 뒤에 적는다. 다시 셀 때 이 키를 세어 두어야 아래에서 빼는 것과 맞는다.
+    const auto ready = sync();
+
     if (key < numKeyCodes)
         keyHeld[key].store (false, std::memory_order_relaxed);
 
-    if (! sync() || key >= numKeyCodes)
+    if (! ready || key >= numKeyCodes)
         return;
 
     const auto& actions = active->onPress[key];

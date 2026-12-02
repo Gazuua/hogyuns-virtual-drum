@@ -1877,6 +1877,84 @@ void testMappingChangeStopsRunners()
     CHECK (rig.play (64).empty());
 }
 
+/** 키 배열이 바뀌어도(키 화면에서 고쳐 저장, 킷 다시 읽기) 밟고 있는 페달과 누르고 있는 보조 키는 그대로 이어진다. */
+void testMappingChangeKeepsHeldKeys()
+{
+    hvd::MappingSpec spec;
+    spec.chordAccentMs = 0.0f;
+    spec.bindings.push_back (bind ("KeyA", "a", 0.5f));
+    spec.bindings.push_back (bind ("KeyS", "a", 0.5f, "repeat"));
+    spec.bindings.back().intervalMs = 10.0f;
+    spec.bindings.back().softVelocity = 0.5f;
+    spec.bindings.push_back (bindAction ("Tab", "accent"));
+    spec.bindings.push_back (bindAction ("Backquote", "accent"));
+
+    // 하이햇 페달처럼: 떼고 있으면 a를 b로, 뗄 때 c. 빨리 떼면 c 대신 b
+    auto foot = bindAction ("Pedal1", "pedal");
+    foot.releasedSwap = { { "a", "b" } };
+    foot.releasePad = "c";
+    foot.splash = "b";
+    spec.bindings.push_back (foot);
+
+    Rig rig (spec);
+    CHECK (rig.warnings.empty());
+    rig.performer.setFootswitchConnected (true);
+
+    const auto reload = [&rig, &spec]
+    {
+        std::vector<std::string> warnings;
+        rig.performer.setMapping (hvd::resolveMapping (spec, rig.kit, warnings));
+    };
+
+    const auto press = [&rig] (hvd::KeyCode key, std::uint64_t timeMs)
+    {
+        rig.performer.keyDown (key, timeMs * msNs);
+        rig.performer.keyUp (key, (timeMs + 20) * msNs);
+        const auto onsets = rig.play (64);
+        return onsets.size() == 1 ? onsets[0].value : -1.0f;
+    };
+
+    const auto pedal1 = hvd::pedalKey (0);
+    CHECK (isNear (press (keyA, 1000), 0.25f));    // 페달을 떼고 있으면 b
+
+    rig.performer.keyDown (pedal1, 1100 * msNs);
+    CHECK (isNear (press (keyA, 1200), 0.5f));     // 밟고 있으면 a
+
+    reload();
+    CHECK (isNear (press (keyA, 1300), 0.5f));     // 키 배열이 바뀌어도 발은 그대로다
+
+    rig.performer.keyDown (keyTab, 1400 * msNs);
+    reload();
+    CHECK (isNear (press (keyA, 1500), 0.75f));    // 누르고 있는 악센트도 그대로
+
+    // 이어 치기에도 악센트가 이어진다
+    rig.performer.keyDown (keyS, 1600 * msNs);
+    auto onsets = rig.play (960);
+    CHECK (onsets.size() == 2 && isNear (onsets[0].value, 0.75f) && isNear (onsets[1].value, 0.75f));
+    rig.performer.keyUp (keyS, 1620 * msNs);
+    rig.play (64);
+
+    // 악센트 키 둘을 누른 채 바뀐 뒤 하나만 떼도 악센트는 남는다
+    rig.performer.keyDown (keyBackquote, 1700 * msNs);
+    reload();
+    rig.performer.keyUp (keyTab, 1800 * msNs);
+    CHECK (isNear (press (keyA, 1900), 0.75f));
+    rig.performer.keyUp (keyBackquote, 2000 * msNs);
+    CHECK (isNear (press (keyA, 2100), 0.5f));
+
+    // 밟은 채 바뀐 페달을 떼면 뗄 때의 소리가 난다. 언제 밟았는지 모르므로 빨리 뗀 것(스플래시)으로 치지 않는다
+    rig.performer.keyUp (pedal1, 2200 * msNs);
+    onsets = rig.play (64);
+    CHECK (onsets.size() == 1 && isNear (onsets[0].value, 0.25f));
+    CHECK (isNear (press (keyA, 2300), 0.25f));    // 다시 뗀 상태
+
+    rig.performer.keyDown (pedal1, 3000 * msNs);
+    reload();
+    rig.performer.keyUp (pedal1, 3050 * msNs);
+    onsets = rig.play (64);
+    CHECK (onsets.size() == 1 && isNear (onsets[0].value, 0.25f));
+}
+
 void testRunnerLimit()
 {
     auto kit = makeImpulseKit();
@@ -4199,6 +4277,7 @@ int hvd::runCoreTests (std::string& log)
         testMetronome,
         testHumanize,
         testMappingChangeStopsRunners,
+        testMappingChangeKeepsHeldKeys,
         testRunnerLimit,
         testPadParams,
         testFieldTables,
