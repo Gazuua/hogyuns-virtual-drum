@@ -212,6 +212,15 @@ public:
         updateCaptions();
     }
 
+    /** 리버브 양이 0이면 보내기 손잡이는 소리를 바꾸지 못하므로 흐리게 둔다 (움직일 수는 있다). */
+    void setReverbOn (bool on)
+    {
+        const auto alpha = on ? 1.0f : 0.45f;
+        send.setAlpha (alpha);
+        sendCaption.setAlpha (alpha);
+        send.setTooltip (on ? ko ("리버브로 보내는 양") : ko ("리버브로 보내는 양  ·  리버브 양이 0이라 지금은 들리지 않는다"));
+    }
+
     void resized() override
     {
         auto area = getLocalBounds().reduced (2, 0);
@@ -513,6 +522,9 @@ void MixerPage::showFx()
     set (reverbLevel, fx.reverbLevel);
     set (reverbSize, fx.reverbSize);
     set (reverbDamp, fx.reverbDamp);
+
+    for (auto& strip : strips)
+        strip->setReverbOn (fx.reverbLevel > 0.0f);
 }
 
 void MixerPage::fxChanged()
@@ -531,6 +543,9 @@ void MixerPage::fxChanged()
 
     session.setFx (fx);
     session.markKitEdited();
+
+    for (auto& strip : strips)
+        strip->setReverbOn (fx.reverbLevel > 0.0f);
 }
 
 void MixerPage::setFxBypassed (bool shouldBypass)
