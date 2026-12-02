@@ -277,6 +277,22 @@ def render_hit(repo: Path, out_dir: Path, hit: dict, scale: float) -> None:
     render_flac(inputs_of(repo, hit), filter_graph(hit, f"volume={scale:.6f}"), out_dir / hit["output"])
 
 
+def write_credits(out_dir: Path, commit: str) -> bool:
+    """CREDITS.txt가 없을 때만 Big Rusty 출처를 적는다. 있으면 다른 라이브러리의 출처까지 손으로 적어 둔
+    파일이므로 그대로 둔다(Big Rusty 커밋은 kit.json의 source에 적힌다). 적었으면 True."""
+    credits = out_dir / "CREDITS.txt"
+
+    if credits.exists():
+        return False
+
+    text = (f"이 킷의 샘플은 {SOURCE_NAME}에서 가져왔습니다.\n"
+            f"출처: {REPO_URL} (커밋 {commit})\n"
+            "라이선스: CC0 1.0 Universal (퍼블릭 도메인 기증)\n\n"
+            "tools/build_default_kit.py 가 마이크별 파일을 섞고 48kHz로 변환해 만들었습니다.\n")
+    credits.write_bytes(text.encode("utf-8"))    # write_text는 Windows에서 줄바꿈을 CRLF로 바꾼다
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", required=True, type=Path, help="라이브러리를 받아 둘 폴더")
@@ -415,12 +431,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     keep_backup(kit_path)
     write_kit(kit_path, kit)
-    (out_dir / "CREDITS.txt").write_text(
-        f"이 킷의 샘플은 {SOURCE_NAME}에서 가져왔습니다.\n"
-        f"출처: {REPO_URL} (커밋 {commit})\n"
-        "라이선스: CC0 1.0 Universal (퍼블릭 도메인 기증)\n\n"
-        "tools/build_default_kit.py 가 마이크별 파일을 섞고 48kHz로 변환해 만들었습니다.\n",
-        encoding="utf-8")
+    write_credits(out_dir, commit)
 
     total_bytes = sum((out_dir / hit["output"]).stat().st_size for hit in hits)
     print(f"완료: 패드 {len(PADS)}개, 샘플 {len(hits)}개(이번에 만든 것 {len(to_render)}개), "
