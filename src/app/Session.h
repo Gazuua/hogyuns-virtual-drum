@@ -460,7 +460,6 @@ private:
     // MIDI 입력: 노트 번호 → 패드 번호 (-1이면 없음). 표를 만든 킷의 번호를 함께 보낸다 (다시 만드는 동안은 맞지 않는 번호)
     std::array<std::atomic<int>, 128> midiPads {};
     std::atomic<std::uint32_t> midiKitSerial { 0 };
-    juce::SpinLock midiLock;
 
     // 반주
     std::vector<std::unique_ptr<const hvd::TrackData>> ownedTracks;

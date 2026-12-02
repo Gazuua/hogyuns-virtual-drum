@@ -815,8 +815,7 @@ void Session::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessa
     command.origin.source = hvd::HitSource::midi;
     command.kitSerial = kitSerial;
 
-    // 장치가 여러 개면 스레드도 여러 개일 수 있으므로 한 번에 하나만 큐에 넣게 한다.
-    const juce::SpinLock::ScopedLockType lock (midiLock);
+    // 장치가 여럿이어도 JUCE가 모든 MIDI 콜백을 midiCallbackLock 안에서 하나씩 부르므로 넣는 쪽은 한 번에 하나다.
     engine.postFromAux (command);
 }
 
