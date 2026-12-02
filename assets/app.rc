@@ -1,7 +1,38 @@
 #pragma code_page(65001)
 
+#include <winver.h>
+#include "AppVersion.h"    // CMake가 빌드 폴더(generated/)에 만든다
+
 // 실행 파일과 창의 아이콘. 그림은 icon.svg(큰 것)와 icon-small.svg(32px까지)이고,
 // icon.ico는 `python -I tools/make_icon.py`로 다시 만든다.
 // JUCE는 창을 만들 때 실행 파일의 첫째, 둘째 아이콘을 꺼내 쓰므로 같은 것을 둘 둔다.
 1 ICON "icon.ico"
 2 ICON "icon.ico"
+
+// 버전 정보. 작업 관리자와 파일 속성의 '자세히'에 실행 파일 이름 대신 프로그램 이름과 버전이 나온다.
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION HVD_VERSION_MAJOR, HVD_VERSION_MINOR, HVD_VERSION_PATCH, 0
+PRODUCTVERSION HVD_VERSION_MAJOR, HVD_VERSION_MINOR, HVD_VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", HVD_FILE_DESCRIPTION
+            VALUE "FileVersion", HVD_VERSION_STRING
+            VALUE "InternalName", "HogyunsVirtualDrum"
+            VALUE "OriginalFilename", HVD_ORIGINAL_FILENAME
+            VALUE "ProductName", "Hogyun's Virtual Drum"
+            VALUE "ProductVersion", HVD_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

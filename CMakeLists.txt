@@ -174,7 +174,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/TrackControls.cpp
     src/app/TrackPage.cpp
     src/app/WindowIcon.cpp
-    # 실행 파일의 아이콘 (assets/icon.ico, `python -I tools/make_icon.py`로 만든다)
+    # 실행 파일의 아이콘 (assets/icon.ico, `python -I tools/make_icon.py`로 만든다)과 버전 정보
     assets/app.rc
     # 코어 자동 테스트. `--coretests <보고서>` 옵션으로 돌린다 (자체 검사도 부른다).
     tests/CoreTests.cpp)
@@ -188,6 +188,24 @@ set_target_properties(HogyunsVirtualDrum PROPERTIES
 target_compile_definitions(HogyunsVirtualDrum
     PRIVATE
         JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}")
+
+# 실행 파일의 버전 정보(작업 관리자와 파일 속성에 나오는 설명). assets/app.rc만 이 머리 파일을 읽는다.
+if(HVD_PRODUCT_NAME STREQUAL "HogyunsVirtualDrum")
+    set(HVD_FILE_DESCRIPTION "Hogyun's Virtual Drum")
+else()
+    set(HVD_FILE_DESCRIPTION "Hogyun's Virtual Drum (${HVD_PRODUCT_NAME})")
+endif()
+
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/AppVersion.h" @ONLY CONTENT [[
+#define HVD_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define HVD_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define HVD_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define HVD_VERSION_STRING "@PROJECT_VERSION@"
+#define HVD_FILE_DESCRIPTION "@HVD_FILE_DESCRIPTION@"
+#define HVD_ORIGINAL_FILENAME "@HVD_PRODUCT_NAME@.exe"
+]])
+
+set_source_files_properties(assets/app.rc PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_BINARY_DIR}/generated")
 
 # 소스 파일의 한글 문자열을 UTF-8로 읽고 UTF-8로 내보낸다.
 target_compile_options(HogyunsVirtualDrum PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/bigobj>")
