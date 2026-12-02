@@ -62,15 +62,20 @@ def finish_graph(chains: list[str], labels: list[str], effects: list[str], max_s
     return ";".join(chains)
 
 
+# 꼭대기를 재는 필터. 필터 사슬 끝에 붙인다. volumedetect는 16비트 정수로만 재서 0dBFS를 넘는 꼭대기를 0dB로 읽으므로
+# float로 바꿔 astats로 잰다. aformat이 없으면 ffmpeg가 사슬을 정수 형식으로 이어 같은 일이 생긴다.
+PEAK_FILTER = "aformat=sample_fmts=flt,astats=measure_perchannel=none:measure_overall=Peak_level"
+
+
 def peak_db(args: list[str], what: str = "a peak") -> float:
-    """입력과 필터(args, 끝에 volumedetect)로 잰 최댓값(dB)."""
+    """입력과 필터(args, 끝에 PEAK_FILTER)로 잰 꼭대기(dBFS). 0dBFS를 넘어도 그대로 잰다. 무음은 -inf."""
     result = run(["ffmpeg", "-hide_banner", "-nostdin", *args, "-f", "null", "-"], capture_output=True)
-    match = re.search(r"max_volume:\s*(-?[\d.]+) dB", result.stderr)
+    match = re.findall(r"Peak level dB:\s*(-?inf|-?[\d.]+)", result.stderr)
 
     if not match:
         raise RuntimeError(f"could not measure {what}")
 
-    return float(match.group(1))
+    return float(match[-1])
 
 
 def render_flac(inputs: list[str], graph: str, target: Path) -> None:

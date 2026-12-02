@@ -23,7 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))    # python -I는 스크립트 폴더를 찾지 않는다
-from hvd_tools import ffmpeg_inputs, finish_graph, keep_backup, peak_db, pick_evenly, render_flac, run, write_kit  # noqa: E402
+from hvd_tools import (PEAK_FILTER, ffmpeg_inputs, finish_graph, keep_backup, peak_db, pick_evenly,  # noqa: E402
+                       render_flac, run, write_kit)
 
 REPO_URL = "https://github.com/sfzinstruments/karoryfer.big-rusty-drums.git"
 SOURCE_NAME = "Karoryfer Samples - Big Rusty Drums"
@@ -269,7 +270,7 @@ def inputs_of(repo: Path, hit: dict) -> list[str]:
 
 
 def measure_peak(repo: Path, hit: dict) -> float:
-    return peak_db([*inputs_of(repo, hit), "-filter_complex", filter_graph(hit, "volumedetect"), "-map", "[out]"],
+    return peak_db([*inputs_of(repo, hit), "-filter_complex", filter_graph(hit, PEAK_FILTER), "-map", "[out]"],
                    hit["output"])
 
 

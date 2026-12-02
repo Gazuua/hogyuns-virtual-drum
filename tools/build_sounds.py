@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))    # python -I는 스크립트 폴더를 찾지 않는다
-from hvd_tools import (ROOT, SAMPLE_RATE, ffmpeg_inputs, finish_graph, keep_backup, peak_db,  # noqa: E402
+from hvd_tools import (PEAK_FILTER, ROOT, SAMPLE_RATE, ffmpeg_inputs, finish_graph, keep_backup, peak_db,  # noqa: E402
                        pick_evenly, render_flac, run, write_kit)
 
 LIBRARIES = ROOT / "external" / "sample-libraries"
@@ -737,7 +737,7 @@ def inputs_of(hit: dict) -> list[str]:
 
 
 def measure_hit(hit: dict) -> float:
-    return peak_db([*inputs_of(hit), "-filter_complex", filter_graph(hit, "volumedetect"), "-map", "[out]"])
+    return peak_db([*inputs_of(hit), "-filter_complex", filter_graph(hit, PEAK_FILTER), "-map", "[out]"])
 
 
 def render_hit(kit_folder: Path, hit: dict, scale: float) -> None:
@@ -756,7 +756,7 @@ def layers_json(hits: list[dict]) -> list[dict]:
 def loudness_of(kit_folder: Path, layers: list[dict]) -> float:
     """패드에 지금 들어 있는 소리의 크기: 가장 센 단계의 타격들의 최댓값(dB)의 가운뎃값."""
     top = max(layers, key=lambda layer: layer.get("upTo", 1.0))
-    return statistics.median(peak_db(["-i", str(kit_folder / sample), "-af", "volumedetect"]) for sample in top["samples"])
+    return statistics.median(peak_db(["-i", str(kit_folder / sample), "-af", PEAK_FILTER]) for sample in top["samples"])
 
 
 # ===================================================================================================
@@ -1011,10 +1011,12 @@ def main() -> int:
             continue
 
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            peaks = list(pool.map(measure_hit, [hit for hit in hits if hit["top"]]))
+            peaks = list(pool.map(measure_hit, hits))
 
-            # 가운뎃값을 원래 소리에 맞추되, 가장 큰 타격이 넘치지 않게 한다.
-            gain_db = min(targets[spec["pad"]] - statistics.median(peaks), -0.5 - max(peaks))
+            # 가장 센 단계의 가운뎃값을 원래 소리에 맞추되, 어느 타격도 넘치지 않게 한다.
+            # 여린 단계가 더 큰 라이브러리도 있어서(Naked Drums 킥, Salamander 하이햇 열림) 모든 타격을 잰다.
+            top_peaks = [peak for hit, peak in zip(hits, peaks) if hit["top"]]
+            gain_db = min(targets[spec["pad"]] - statistics.median(top_peaks), -0.5 - max(peaks))
             scale = 10 ** (gain_db / 20.0)
             list(pool.map(lambda hit: render_hit(kit_folder, hit, scale), hits))
 
