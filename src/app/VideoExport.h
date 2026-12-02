@@ -103,6 +103,7 @@ private:
 
     juce::String error, report;
     juce::String threadError, threadReport;     // 스레드가 적고, 끝난 뒤 화면 스레드가 옮긴다
+    juce::String drawingNote;                   // 드럼 그림을 얼마나 키워 얼마나 채웠는지 (보고서용, 화면 스레드)
     double drawMilliseconds = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VideoExport)

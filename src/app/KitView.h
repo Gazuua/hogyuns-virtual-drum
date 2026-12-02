@@ -51,13 +51,15 @@ public:
     /** 번쩍임과 흔들림을 한 단계(1/60초) 진행하고, 움직인 자리만 다시 그린다. 아직 움직이는 것이 있으면 true. */
     bool fade();
 
-    /** 화면 없이 그림에 그린다 (영상 만들기). 처음이거나 target의 크기가 다르면 전부, 그 뒤로는 지난번에 그린 뒤로
-        달라진 곳만 다시 그린다. 이 부품의 크기만큼 target의 왼쪽 위에 그린다. */
-    void renderTo (juce::Image& target);
+    /** 화면 없이 그림에 그린다 (영상 만들기). 처음에는 전부, 그 뒤로는 지난번에 그린 뒤로 달라진 곳만 다시 그린다.
+        이 부품의 크기에 scale을 곱한 만큼 target의 왼쪽 위에 그린다. scale은 화면 배율처럼 악기, 이름표, 테두리를
+        모두 키우고 그림은 그 화소 크기로 그려 흐려지지 않는다. */
+    void renderTo (juce::Image& target, float scale = 1.0f);
 
     /** 악기를 놓는 자리. 보통은 이 부품 전체이고(빈 값), 세로 영상처럼 그림이 길쭉할 때는 그 안의 가로로 긴 자리를 준다.
-        바닥은 부품 전체에 깔리고, 자리의 x·y(0 ~ 1)와 크기는 이 네모를 기준으로 잡힌다. 네모가 부품 밖으로 나가도 된다. */
-    void setLayoutArea (juce::Rectangle<float> area);
+        바닥은 부품 전체에 깔리고, 자리의 x·y(0 ~ 1)는 이 네모를 기준으로 잡힌다. 네모가 부품 밖으로 나가도 된다.
+        depth가 1보다 크면 앞뒤(y) 간격만 그만큼 벌린다. 악기 크기는 네모 높이를 depth로 나눈 것을 기준으로 잡는다. */
+    void setLayoutArea (juce::Rectangle<float> area, float depth = 1.0f);
 
     /** 모든 악기가 그려지는 곳을 감싼 네모 (지금의 자리 기준). */
     juce::Rectangle<float> getContentBounds() const;
@@ -198,6 +200,10 @@ private:
     juce::Path corners;            // 둥근 모서리 바깥. 창 바탕색으로 덮는다
 
     juce::Rectangle<float> layoutArea;    // 비어 있으면 부품 전체
+    float layoutDepth = 1.0f;             // 앞뒤 간격을 벌린 배율 (setLayoutArea)
+
+    /** 악기 크기(지름 비율)의 기준이 되는 높이. */
+    float sizeHeight() const              { return layout().getHeight() / layoutDepth; }
 
     // renderTo()가 다시 그릴 곳. 화면에 그릴 때는 JUCE가 따로 챙기므로 쓰지 않는다.
     juce::RectangleList<int> offscreenDirty;

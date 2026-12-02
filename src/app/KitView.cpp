@@ -340,9 +340,10 @@ juce::Rectangle<float> KitView::layout() const
     return layoutArea.isEmpty() ? getLocalBounds().toFloat() : layoutArea;
 }
 
-void KitView::setLayoutArea (juce::Rectangle<float> area)
+void KitView::setLayoutArea (juce::Rectangle<float> area, float depth)
 {
     layoutArea = area;
+    layoutDepth = juce::jmax (1.0f, depth);
     floorImage = {};
     labelsDirty = true;
     stageDirty = true;
@@ -367,7 +368,7 @@ juce::Point<float> KitView::centreOf (const Item& item) const
 
 float KitView::radiusOf (const Item& item) const
 {
-    return juce::jmax (12.0f, item.size * layout().getHeight() * 0.5f);
+    return juce::jmax (12.0f, item.size * sizeHeight() * 0.5f);
 }
 
 juce::Rectangle<float> KitView::hitEllipseOf (const Item& item) const
@@ -443,10 +444,10 @@ KitView::Stick KitView::stickOf (int index, float progress) const
     // 북은 가운데 조금 아래를, 심벌은 드러머 쪽 가장자리를 친다. 친 뒤에는 손 쪽으로 튀어 오른다.
     const auto& item = items[static_cast<std::size_t> (index)];
     const auto area = layout();
-    const auto width = area.getWidth(), height = area.getHeight();
+    const auto width = area.getWidth(), height = sizeHeight();
     const auto centre = centreOf (item);
     const auto radius = radiusOf (item);
-    const auto hand = Point (area.getX() + width * (item.x < 0.5f ? 0.40f : 0.60f), area.getY() + height * 1.25f);
+    const auto hand = Point (area.getX() + width * (item.x < 0.5f ? 0.40f : 0.60f), area.getBottom() + height * 0.25f);
 
     auto toHand = hand - centre;
     toHand = toHand / juce::jmax (1.0f, toHand.getDistanceFromOrigin());
@@ -498,17 +499,20 @@ void KitView::repaintAll()
     offscreenDirty.clear();
 }
 
-void KitView::renderTo (juce::Image& target)
+void KitView::renderTo (juce::Image& target, float scale)
 {
     const auto bounds = getLocalBounds();
+    const auto pixels = (bounds.toFloat() * scale).getSmallestIntegerContainer();
 
-    if (bounds.isEmpty() || target.getWidth() < bounds.getWidth() || target.getHeight() < bounds.getHeight())
+    if (bounds.isEmpty() || target.getWidth() < pixels.getWidth() || target.getHeight() < pixels.getHeight())
         return;
 
     if (! offscreenAll && offscreenDirty.isEmpty())
         return;
 
+    // 아래의 자리는 모두 이 부품의 좌표다. 그림(바닥, 이름표)은 paint가 실제 화소 배율(scale)로 그려 둔다.
     juce::Graphics g (target);
+    g.addTransform (juce::AffineTransform::scale (scale));
 
     if (offscreenAll)
         g.reduceClipRegion (bounds);

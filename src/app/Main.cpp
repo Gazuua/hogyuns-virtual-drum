@@ -3202,6 +3202,20 @@ private:
             test->expect (! session.didVideoFail() && session.getVideoMessage().isNotEmpty(), names[juce::jlimit (0, 3, stage)]);
             test->expect (videoFile.getSize() > 20 * 1024 && juce::String (head + 4, 4) == "ftyp", "the video is an MP4 file");
 
+            // 드럼 그림은 화면 배율처럼 키워 그린다 (이름표가 영상 크기에 맞게 커진다). 세로 영상은 드럼이 높이의 38% 넘게 찬다
+            // (기본 킷에서 앞뒤를 벌리기 전 3분의 1쯤, 벌린 뒤 42%).
+            if (stage <= 1)
+            {
+                const auto note = session.getVideoReport().fromFirstOccurrenceOf ("kit drawn at ", false, false);
+                const auto filling = note.fromFirstOccurrenceOf ("filling ", false, false).getIntValue();
+                test->report << "kit drawn at " << note.upToFirstOccurrenceOf ("\n", false, false) << "\n";
+
+                if (stage == 0)
+                    test->expect (note.startsWith ("1.50x"), "a 1080p video draws the kit one and a half times the screen size");
+                else
+                    test->expect (note.startsWith ("2.00x") && filling >= 38,"a portrait video draws the kit twice the screen size and fills more of the height");
+            }
+
             if (stage == 0)
             {
                 // 같은 구간을 세로 영상으로 한 번 더 (세로 배치로 그리는 길).

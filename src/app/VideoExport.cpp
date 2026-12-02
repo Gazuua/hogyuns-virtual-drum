@@ -77,6 +77,43 @@ std::int64_t sampleOf (double seconds) noexcept
     return static_cast<std::int64_t> (std::llround (seconds * audioRate));
 }
 
+/** 세로 영상의 드럼 자리. 드럼은 가로로 긴 자리(가로 영상의 드럼 그림과 같은 비율)에 놓여 폭에 맞추면 화면의 3분의 1쯤만
+    찬다. 그래서 악기 크기와 좌우 간격은 그대로 두고 앞뒤 간격만 벌려(1.5배까지) 그림이 높이의 절반쯤 차게 하고,
+    가운데에 둔다. 위아래 남는 곳은 바닥이다. 더 벌리면 세트가 흩어져 보인다. */
+void layOutPortrait (KitView& view)
+{
+    constexpr float aspect = 1920.0f / 988.0f;
+    constexpr float fill = 0.5f, maxDepth = 1.5f;
+
+    const auto viewWidth = static_cast<float> (view.getWidth());
+    const auto viewHeight = static_cast<float> (view.getHeight());
+    const auto side = viewWidth * 0.03f;
+
+    const auto contentAt = [&view] (float depth)
+    {
+        view.setLayoutArea ({ 0.0f, 0.0f, 1000.0f * aspect, 1000.0f * depth }, depth);
+        return view.getContentBounds();
+    };
+
+    const auto flat = contentAt (1.0f);
+    const auto deep = contentAt (2.0f);
+
+    if (flat.isEmpty())
+        return;
+
+    // 폭에 맞춘 배율에서 높이가 fill만큼 되는 깊이. 그림 높이는 깊이에 곧게 비례한다.
+    const auto fitWidth = (viewWidth - 2.0f * side) / flat.getWidth();
+    const auto perDepth = deep.getHeight() - flat.getHeight();
+    const auto depth = perDepth > 1.0f ? juce::jlimit (1.0f, maxDepth, 1.0f + (fill * viewHeight / fitWidth - flat.getHeight()) / perDepth) : 1.0f;
+
+    const auto content = contentAt (depth);
+    const auto scale = juce::jmin (fitWidth, viewHeight * 0.94f / content.getHeight());
+    const auto left = (viewWidth - content.getWidth() * scale) * 0.5f;
+    const auto top = (viewHeight - content.getHeight() * scale) * 0.5f;
+
+    view.setLayoutArea ({ left - content.getX() * scale, top - content.getY() * scale, 1000.0f * aspect * scale, 1000.0f * depth * scale }, depth);
+}
+
 } // namespace
 
 //==============================================================================
@@ -109,6 +146,7 @@ struct VideoExport::Drawing
     juce::Image canvas;
     juce::Rectangle<int> stripArea;
     bool portrait = false;
+    float scale = 1.0f;         // 드럼 그림을 키우는 배율 (view의 1이 영상의 몇 화소인지)
     std::vector<int> shownAs;
     std::vector<int> acting;
     std::array<bool, hvd::numKeyCodes> held {};
@@ -143,6 +181,7 @@ bool VideoExport::start (const Request& newRequest)
     threadError.clear();
     threadReport.clear();
     drawMilliseconds = 0.0;
+    drawingNote.clear();
     nextFrame = 0;
     totalFrames = juce::jmax (1, static_cast<int> (std::ceil ((request.endSeconds - request.startSeconds) * request.framesPerSecond)));
     allFramesQueued = false;
@@ -189,7 +228,7 @@ void VideoExport::finish()
 
     error = threadError;
     report = threadReport;
-    report << "drawing " << juce::String (drawMilliseconds / juce::jmax (1, totalFrames), 2) << " ms per frame\n";
+    report << drawingNote << "drawing " << juce::String (drawMilliseconds / juce::jmax (1, totalFrames), 2) << " ms per frame\n";
 
     stage.store (idle);
     running.store (false);
@@ -908,33 +947,47 @@ void VideoExport::beginDrawing()
 
     // 위는 드럼 그림, 아래는 곡 이름과 진행. 가로 영상은 한 줄, 세로 영상은 두 줄(곡 이름 / 진행 막대와 시간).
     d.portrait = request.height > request.width;
-    const auto stripHeight = juce::roundToInt (static_cast<float> (request.height) * 0.085f) & ~1;
-    d.stripArea = { 0, request.height - stripHeight, request.width, stripHeight };
+
+    // 드럼 그림은 연주 화면만 한 크기(가로 영상은 높이 720, 세로 영상은 폭 540)로 놓고 화면 배율처럼 키워 그린다.
+    // 이름표, 키, 테두리가 악기와 함께 커져 작은 화면에서도 읽힌다. 그림을 그 화소 크기로 그리도록 폭과 높이가
+    // 배율로 나눠떨어지게 잡고, 남는 것은 아래 줄에 준다.
+    // 작은 영상은 화면 크기 그대로 그린다.
+    const auto width = static_cast<float> (request.width);
+    const auto wanted = d.portrait ? width / 540.0f : static_cast<float> (request.height) / 720.0f;
+    const auto unitsWide = juce::jmax (1, juce::roundToInt (width / juce::jmax (1.0f, wanted)));
+    d.scale = width / static_cast<float> (unitsWide);
+
+    const auto unitsWanted = juce::roundToInt (static_cast<float> (request.height) * (1.0f - 0.085f) / d.scale);
+    auto unitsHigh = unitsWanted;
+
+    for (int step = 0; step < 16; ++step)
+    {
+        const auto candidate = unitsWanted + (step % 2 == 0 ? -step / 2 : step / 2 + 1);    // 0, +1, -1, +2, -2 ...
+        const auto pixels = static_cast<float> (candidate) * d.scale;
+
+        if (std::abs (pixels - std::round (pixels)) < 0.01f)
+        {
+            unitsHigh = candidate;
+            break;
+        }
+    }
+
+    const auto viewPixels = juce::jmin (request.height - 2, juce::roundToInt (static_cast<float> (unitsHigh) * d.scale));
+    d.stripArea = { 0, viewPixels, request.width, request.height - viewPixels };
 
     d.view.setShowingLabels (request.showLabels);
-    d.view.setSize (request.width, request.height - stripHeight);
+    d.view.setSize (unitsWide, unitsHigh);
 
     auto built = kitlayout::buildItems (*p.kit, p.mapping.get(), p.document);
     d.shownAs = std::move (built.shownAs);
     d.view.setItems (std::move (built.items));
 
     if (d.portrait)
-    {
-        // 드럼은 가로로 긴 자리에 놓인다. 악기들이 화면 폭에 꽉 차게 그 자리를 키워 가운데에 두고, 위아래는 바닥으로 채운다.
-        constexpr float aspect = 1920.0f / 988.0f;    // 가로 영상의 드럼 그림과 같은 비율
-        const auto viewWidth = static_cast<float> (request.width);
-        const auto viewHeight = static_cast<float> (request.height - stripHeight);
+        layOutPortrait (d.view);
 
-        d.view.setLayoutArea ({ 0.0f, 0.0f, 1000.0f * aspect, 1000.0f });
-
-        if (const auto content = d.view.getContentBounds(); ! content.isEmpty())
-        {
-            const auto side = viewWidth * 0.03f;
-            const auto scale = (viewWidth - 2.0f * side) / content.getWidth();
-            const auto top = (viewHeight - content.getHeight() * scale) * 0.5f;
-            d.view.setLayoutArea ({ side - content.getX() * scale, top - content.getY() * scale, 1000.0f * aspect * scale, 1000.0f * scale });
-        }
-    }
+    const auto content = d.view.getContentBounds().getIntersection (d.view.getLocalBounds().toFloat());
+    drawingNote = "kit drawn at " + juce::String (d.scale, 2) + "x, filling "
+                + juce::String (juce::roundToInt (100.0f * content.getHeight() / static_cast<float> (unitsHigh))) + "% of its height\n";
 
     d.canvas = juce::Image (juce::Image::ARGB, request.width, request.height, true);
 
@@ -992,7 +1045,7 @@ void VideoExport::drawFrame (int frame)
     for (int step = 0; step < 60 / request.framesPerSecond; ++step)
         d.view.fade();
 
-    d.view.renderTo (d.canvas);
+    d.view.renderTo (d.canvas, d.scale);
 
     // 4. 아래 줄: 곡 이름, 진행 막대, 시간. 달라졌을 때만 다시 그린다.
     while (d.nextTransport < p.transport.size() && p.transport[d.nextTransport].seconds <= seconds)
