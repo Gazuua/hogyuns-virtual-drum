@@ -4196,12 +4196,14 @@ void testChartVariants()
 /** 받아 적기 검사에 쓰는 합성 드럼 소리. */
 struct SynthDrums
 {
-    static constexpr double sampleRate = 44100.0;
+    static constexpr double sampleRate = 44100.0;    // 따로 주지 않을 때의 샘플레이트
 
+    double rate;
     std::vector<float> audio;
     std::uint32_t noiseState = 12345u;
 
-    explicit SynthDrums (double seconds) : audio (static_cast<std::size_t> (seconds * sampleRate), 0.0f) {}
+    explicit SynthDrums (double seconds, double rateToUse = sampleRate)
+        : rate (rateToUse), audio (static_cast<std::size_t> (seconds * rateToUse), 0.0f) {}
 
     float noise() noexcept
     {
@@ -4211,7 +4213,7 @@ struct SynthDrums
 
     void add (double seconds, const std::vector<float>& sound, float gain)
     {
-        const auto start = static_cast<std::size_t> (seconds * sampleRate);
+        const auto start = static_cast<std::size_t> (seconds * rate);
 
         for (std::size_t i = 0; i < sound.size() && start + i < audio.size(); ++i)
             audio[start + i] += sound[i] * gain;
@@ -4219,13 +4221,13 @@ struct SynthDrums
 
     std::vector<float> kick()
     {
-        std::vector<float> sound (static_cast<std::size_t> (0.3 * sampleRate));
+        std::vector<float> sound (static_cast<std::size_t> (0.3 * rate));
         auto phase = 0.0;
 
         for (std::size_t i = 0; i < sound.size(); ++i)
         {
-            const auto t = static_cast<double> (i) / sampleRate;
-            phase += 6.283185307179586 * (50.0 + 70.0 * std::exp (-t / 0.03)) / sampleRate;
+            const auto t = static_cast<double> (i) / rate;
+            phase += 6.283185307179586 * (50.0 + 70.0 * std::exp (-t / 0.03)) / rate;
             sound[i] = static_cast<float> (0.9 * std::sin (phase) * std::exp (-t / 0.07)) + (t < 0.002 ? 0.3f * noise() : 0.0f);
         }
 
@@ -4234,11 +4236,11 @@ struct SynthDrums
 
     std::vector<float> snare()
     {
-        std::vector<float> sound (static_cast<std::size_t> (0.35 * sampleRate));
+        std::vector<float> sound (static_cast<std::size_t> (0.35 * rate));
 
         for (std::size_t i = 0; i < sound.size(); ++i)
         {
-            const auto t = static_cast<double> (i) / sampleRate;
+            const auto t = static_cast<double> (i) / rate;
             sound[i] = static_cast<float> (0.5 * std::sin (6.283185307179586 * 190.0 * t) * std::exp (-t / 0.05)
                                            + 0.5 * noise() * std::exp (-t / 0.07));
         }
@@ -4248,12 +4250,12 @@ struct SynthDrums
 
     std::vector<float> hat()
     {
-        std::vector<float> sound (static_cast<std::size_t> (0.12 * sampleRate));
+        std::vector<float> sound (static_cast<std::size_t> (0.12 * rate));
         auto previous = 0.0f, previousDifference = 0.0f;
 
         for (std::size_t i = 0; i < sound.size(); ++i)
         {
-            const auto t = static_cast<double> (i) / sampleRate;
+            const auto t = static_cast<double> (i) / rate;
             const auto value = noise();
             const auto difference = value - previous;
             sound[i] = static_cast<float> (0.25 * (difference - previousDifference) * std::exp (-t / 0.02));
@@ -4682,12 +4684,13 @@ void testTranscriberStereo()
     CHECK (std::count_if (monoChart.notes.begin(), monoChart.notes.end(), [] (const hvd::ChartNote& note) { return note.lane == Lane::ride; }) == 0);
 }
 
-void testTranscriberMix()
+/** 같은 패턴에 길게 이어지는 베이스와 화음을 섞고, 완성곡으로 받아 적는다. 킥과 스네어는 대부분 찾아야 한다.
+    stereo면 오른쪽에 조금 작은 같은 소리를 넣어 스테레오 길(좌우 높은 대역)을 탄다. */
+void checkTranscriberMix (double rate, bool stereo)
 {
     using hvd::Lane;
 
-    // 같은 패턴에 길게 이어지는 베이스와 화음을 섞고, 완성곡으로 받아 적는다. 킥과 스네어는 대부분 찾아야 한다.
-    SynthDrums synth (34.0);
+    SynthDrums synth (34.0, rate);
     const auto kick = synth.kick();
     const auto snare = synth.snare();
     const auto hat = synth.hat();
@@ -4721,7 +4724,7 @@ void testTranscriberMix()
 
     for (std::size_t i = 0; i < synth.audio.size(); ++i)
     {
-        const auto t = static_cast<double> (i) / SynthDrums::sampleRate;
+        const auto t = static_cast<double> (i) / rate;
         const auto bar = static_cast<int> (std::max (0.0, t - 1.0) / 2.0) % 4;
         const auto bass = bassNotes[bar];
         const auto phase = std::fmod (t * bass, 1.0);
@@ -4733,9 +4736,15 @@ void testTranscriberMix()
         synth.audio[i] += static_cast<float> (value);
     }
 
+    std::vector<float> right;
+
+    if (stereo)
+        for (const auto value : synth.audio)
+            right.push_back (0.8f * value);
+
     hvd::TranscribeOptions options;
     options.isolatedDrums = false;
-    const auto chart = hvd::transcribeDrums (synth.audio.data(), nullptr, synth.audio.size(), SynthDrums::sampleRate, options);
+    const auto chart = hvd::transcribeDrums (synth.audio.data(), stereo ? right.data() : nullptr, synth.audio.size(), rate, options);
 
     const auto kicks = matchLane (truth, chart.notes, Lane::kick, 0.045);
     const auto snares = matchLane (truth, chart.notes, Lane::snare, 0.045);
@@ -4744,6 +4753,15 @@ void testTranscriberMix()
     CHECK (kicks.recall >= 0.85 && kicks.precision >= 0.8);
     CHECK (snares.recall >= 0.85 && snares.precision >= 0.8);
     CHECK (kicks.meanAbsError < 0.02 && snares.meanAbsError < 0.02);
+}
+
+void testTranscriberMix()
+{
+    // 앱이 받는 완성곡은 대개 스테레오이고, 분리 도구가 없을 때는 48kHz 파일도 그대로 받아 적는다.
+    // 분석의 창 길이가 프레임 수로 정해져 있어 48kHz에서는 시간으로 8%쯤 짧아진다.
+    checkTranscriberMix (44100.0, false);
+    checkTranscriberMix (44100.0, true);
+    checkTranscriberMix (48000.0, true);
 }
 
 } // namespace
