@@ -92,6 +92,22 @@ private:
     juce::ComboBox themeCombo;
 };
 
+/** 창이 앞에 있는데 키보드 포커스가 아무 데도 없거나 창 틀에 가 있으면 main이 되찾는다.
+    글자 칸에서 엔터·Esc로 나오거나 그 상태로 다른 창에 다녀오면 그렇게 되는데, 그러면 키가 main에 오지 않아
+    Esc(리듬 게임 멈춤 등)가 먹지 않는다. 메뉴나 확인 창이 떠 있을 때는 건드리지 않는다. */
+void keepKeyboardFocus (juce::Component& main)
+{
+    const auto* peer = main.getPeer();
+
+    if (peer == nullptr || ! peer->isFocused() || ! main.isShowing() || juce::Component::getCurrentlyModalComponent() != nullptr)
+        return;
+
+    const auto* focused = juce::Component::getCurrentlyFocusedComponent();
+
+    if (focused == nullptr || focused == main.getTopLevelComponent())
+        main.grabKeyboardFocus();
+}
+
 } // namespace
 
 //==============================================================================
@@ -712,6 +728,7 @@ void MainComponent::timerCallback()
 
     // 글자를 입력하는 칸에 커서가 있는 동안에는 키를 눌러도 연주하지 않는다.
     session.setPlayingSuspended (dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr);
+    keepKeyboardFocus (*this);
 
     pages[static_cast<std::size_t> (currentPage)]->tick();
     updateTransportVisibility();

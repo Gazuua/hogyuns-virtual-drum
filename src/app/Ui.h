@@ -19,6 +19,10 @@ namespace ui
 class Page : public juce::Component
 {
 public:
+    /** 글자나 빈 곳을 눌러도 포커스가 화면 안의 글자 입력 칸으로 넘어가지 않게, 클릭이 여기서 멈춘다.
+        그러지 않으면 JUCE가 화면 안에서 포커스를 받을 첫 부품을 찾아 넘기고, 드럼 키가 그 칸에 글자로 들어간다. */
+    Page()    { setMouseClickGrabsKeyboardFocus (false); }
+
     /** 보이는 동안 1초에 60번쯤 불린다. */
     virtual void tick() {}
 
