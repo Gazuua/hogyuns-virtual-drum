@@ -3547,6 +3547,17 @@ void testChartVariants()
     CHECK (easyStars < 1.5f && normalStars < 2.5f && fullStars > 2.5f);
     CHECK (hvd::rateChartDifficulty ({}) == 0.0f);
 
+    // 격자에 없는 노트는 엇박으로 세지 않는다. 박을 못 찾은 곡의 별점이 엇박 없는 같은 노트보다 높지 않다.
+    auto gridless = full, onBeats = full;
+
+    for (auto& note : gridless)
+        note.beat = -1.0;
+
+    for (auto& note : onBeats)
+        note.beat = std::floor (note.beat);
+
+    CHECK (hvd::rateChartDifficulty (gridless) == hvd::rateChartDifficulty (onBeats));
+
     // 박 격자가 없는 채보도 덜어 낼 수 있다.
     hvd::Chart loose;
     loose.duration = 10.0;

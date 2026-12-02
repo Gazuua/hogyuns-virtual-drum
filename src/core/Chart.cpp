@@ -190,7 +190,7 @@ float rateChartDifficulty (const std::vector<ChartNote>& notes)
     std::vector<std::pair<double, double>> weights;    // (시각, 무게)
     weights.reserve (notes.size());
 
-    auto offGrid = 0;
+    auto offBeat = 0, onGrid = 0;
     std::array<bool, numLanes> used {};
 
     for (std::size_t i = 0; i < notes.size(); ++i)
@@ -199,8 +199,12 @@ float rateChartDifficulty (const std::vector<ChartNote>& notes)
         weights.emplace_back (notes[i].seconds, chordMember ? 0.5 : 1.0);
         used[static_cast<std::size_t> (notes[i].lane)] = true;
 
-        const auto sub = subdivisionOf (notes[i]);
-        offGrid += (sub != 0 && sub != 12) ? 1 : 0;
+        // 엇박: 박과 반박 밖의 노트. 격자에 없는 노트(박을 못 찾은 곡)는 엇박인지 알 수 없으니 세지 않는다.
+        if (const auto sub = subdivisionOf (notes[i]); sub >= 0)
+        {
+            ++onGrid;
+            offBeat += (sub != 0 && sub != 12) ? 1 : 0;
+        }
     }
 
     const auto first = notes.front().seconds;
@@ -235,7 +239,7 @@ float rateChartDifficulty (const std::vector<ChartNote>& notes)
 
     average /= static_cast<double> (densities.size());
 
-    const auto syncopation = static_cast<double> (offGrid) / static_cast<double> (notes.size());
+    const auto syncopation = onGrid > 0 ? static_cast<double> (offBeat) / static_cast<double> (onGrid) : 0.0;
     const auto lanes = static_cast<double> (std::count (used.begin(), used.end(), true));
 
     auto load = 0.65 * peak + 0.35 * average;
