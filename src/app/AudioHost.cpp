@@ -252,23 +252,14 @@ void AudioHost::stopRecording()
 AudioHost::TrackSync AudioHost::getTrackSync() const noexcept
 {
     TrackSync sync;
+    syncs.latest (sync);
+    return sync;
+}
 
-    // 오디오 스레드가 쓰는 도중이면(홀수) 다시 읽는다.
-    for (int attempt = 0; attempt < 64; ++attempt)
-    {
-        const auto before = syncSequence.load (std::memory_order_acquire);
-        sync.clock = syncClock.load (std::memory_order_relaxed);
-        sync.position = syncPosition.load (std::memory_order_relaxed);
-        sync.speed = syncSpeed.load (std::memory_order_relaxed);
-        sync.active = syncActive.load (std::memory_order_relaxed);
-        sync.serial = syncSerial.load (std::memory_order_relaxed);
-        sync.laps = syncLaps.load (std::memory_order_relaxed);
-        sync.lapClock = syncLapClock.load (std::memory_order_relaxed);
-
-        if ((before & 1u) == 0 && syncSequence.load (std::memory_order_acquire) == before)
-            break;
-    }
-
+AudioHost::TrackSync AudioHost::getTrackSyncAt (std::uint64_t time) const noexcept
+{
+    TrackSync sync;
+    syncs.findNewest ([time] (const TrackSync& s) { return static_cast<std::int64_t> (time - s.clock) >= 0; }, sync);
     return sync;
 }
 
@@ -374,19 +365,19 @@ void AudioHost::processChunk (float* const* outputs, int numOutputChannels, int 
     track.render (left, right, numSamples);
 
     // 이 조각의 첫 샘플에서 엔진 시계와 반주 위치가 각각 얼마였는지 적어 둔다.
-    const auto sequence = syncSequence.load (std::memory_order_relaxed);
-    syncSequence.store (sequence + 1, std::memory_order_release);
-    syncClock.store (clockAtStart, std::memory_order_relaxed);
-    syncPosition.store (track.getRenderStartPosition(), std::memory_order_relaxed);
-    syncSpeed.store (track.getSpeed(), std::memory_order_relaxed);
-    syncActive.store (track.wasRenderActive(), std::memory_order_relaxed);
-    syncSerial.store (track.getRenderSerial(), std::memory_order_relaxed);
-    syncLaps.store (track.getLapCount(), std::memory_order_relaxed);
+    TrackSync sync;
+    sync.clock = clockAtStart;
+    sync.position = track.getRenderStartPosition();
+    sync.speed = track.getSpeed();
+    sync.active = track.wasRenderActive();
+    sync.serial = track.getRenderSerial();
+    sync.laps = track.getLapCount();
 
     if (const auto lapFrame = track.getLastLapFrame(); lapFrame >= 0)
-        syncLapClock.store (clockAtStart + static_cast<std::uint64_t> (lapFrame), std::memory_order_relaxed);
+        lastLapClock = clockAtStart + static_cast<std::uint64_t> (lapFrame);
 
-    syncSequence.store (sequence + 2, std::memory_order_release);
+    sync.lapClock = lastLapClock;
+    syncs.push (sync);
 
     if (recorder != nullptr && withTrack)
         record();

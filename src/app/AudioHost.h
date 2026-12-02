@@ -7,6 +7,7 @@
 
 #include "core/Engine.h"
 #include "core/PeakLimiter.h"
+#include "core/SyncRing.h"
 #include "core/TrackPlayer.h"
 
 /** 오디오 출력 장치를 열고, 장치가 부를 때마다 엔진(드럼)과 반주 재생기가 만든 소리를 내보낸다.
@@ -95,7 +96,13 @@ public:
         }
     };
 
+    /** 가장 최근 조각의 짝. */
     TrackSync getTrackSync() const noexcept;
+
+    /** 엔진 시계가 time인 샘플을 낸 조각의 짝. 그 뒤에 구간이 돌거나 자리를 옮겼어도 그 앞의 타격은 그때의 위치로 바꾼다.
+        남아 있는 조각(독점 모드에서 3초쯤)보다 오래됐으면 가장 오래된 조각의 짝이다. */
+    TrackSync getTrackSyncAt (std::uint64_t time) const noexcept;
+
     float getMasterGain() const noexcept         { return masterGain.load (std::memory_order_relaxed); }
 
     //==============================================================================
@@ -140,15 +147,9 @@ private:
     std::atomic<int> lateCallbacks { 0 };
     std::atomic<std::uint32_t> callbackSerial { 0 };    // 녹음을 멈출 때 콜백이 한 바퀴 돌았는지 확인하는 데 쓴다
 
-    // 엔진 시계와 반주 위치의 짝. 쓰는 동안에는 syncSequence가 홀수다.
-    std::atomic<std::uint32_t> syncSequence { 0 };
-    std::atomic<std::uint64_t> syncClock { 0 };
-    std::atomic<double> syncPosition { 0.0 };
-    std::atomic<float> syncSpeed { 1.0f };
-    std::atomic<bool> syncActive { false };
-    std::atomic<std::uint32_t> syncSerial { 0 };
-    std::atomic<std::uint32_t> syncLaps { 0 };
-    std::atomic<std::uint64_t> syncLapClock { 0 };
+    // 조각마다의 엔진 시계와 반주 위치의 짝. 오디오 스레드가 쓰고 화면 스레드가 읽는다.
+    hvd::SyncRing<TrackSync, 1024> syncs;
+    std::uint64_t lastLapClock = 0;    // 마지막 이음매의 엔진 시계 (오디오 스레드만)
 
     // 녹음
     juce::TimeSliceThread writerThread { "HVD recording" };

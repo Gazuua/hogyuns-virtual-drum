@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "core/Chart.h"
@@ -32,6 +33,7 @@
 #include "core/SpeedTrainer.h"
 #include "core/SpscQueue.h"
 #include "core/StandardPads.h"
+#include "core/SyncRing.h"
 #include "core/TrackPlayer.h"
 
 namespace
@@ -3627,6 +3629,70 @@ void testTrackSwapFades()
     player.detachTrack();
 }
 
+void testSyncRing()
+{
+    // 오디오 스레드가 조각마다 남기는 (엔진 시계, 반주 위치) 짝. 화면 스레드는 타격이 난 조각의 짝을 찾는다.
+    struct Entry
+    {
+        std::uint64_t clock = 0;
+        double position = 0.0;
+        std::uint64_t check = 0;
+    };
+
+    const auto atOrBefore = [] (std::uint64_t time) { return [time] (const Entry& e) { return e.clock <= time; }; };
+
+    hvd::SyncRing<Entry, 8> ring;
+    Entry found;
+    CHECK (! ring.latest (found) && ! ring.findNewest (atOrBefore (100), found));
+
+    // 조각 셋: 0, 100, 200. 구간이 돌아 200의 위치가 처음으로 돌아갔다.
+    ring.push ({ 0, 30.0, 1 });
+    ring.push ({ 100, 30.5, 2 });
+    ring.push ({ 200, 10.0, 3 });
+    CHECK (ring.latest (found) && found.check == 3);
+    CHECK (ring.findNewest (atOrBefore (150), found) && found.check == 2 && found.position == 30.5);
+    CHECK (ring.findNewest (atOrBefore (200), found) && found.check == 3);
+    CHECK (ring.findNewest (atOrBefore (0), found) && found.check == 1);
+
+    // 한 바퀴 넘게 쓰면 가장 오래된 8개만 남는다. 그보다 앞의 시각이면 남은 가장 오래된 것을 준다.
+    for (std::uint64_t i = 3; i < 20; ++i)
+        ring.push ({ i * 100, static_cast<double> (i), i + 1 });
+
+    CHECK (ring.size() == 20 && ring.latest (found) && found.check == 20);
+    CHECK (! ring.findNewest (atOrBefore (50), found) && found.check == 13);
+
+    // 쓰는 스레드가 쉬지 않고 쓰는 동안 읽어도 짝이 섞인 값이 나오지 않는다.
+    hvd::SyncRing<Entry, 16> busy;
+    std::atomic<bool> done { false };
+    std::thread writer ([&busy, &done]
+    {
+        for (std::uint64_t i = 1; i <= 200000; ++i)
+            busy.push ({ i, static_cast<double> (i) * 0.5, ~i });
+
+        done.store (true);
+    });
+
+    auto torn = 0, backwards = 0, reads = 0;
+    std::uint64_t last = 0;
+
+    while (! done.load() || reads == 0)
+    {
+        if (busy.latest (found))
+        {
+            ++reads;
+            torn += (found.position != static_cast<double> (found.clock) * 0.5 || found.check != ~found.clock) ? 1 : 0;
+            backwards += found.clock < last ? 1 : 0;
+            last = found.clock;
+        }
+
+        if (busy.findNewest (atOrBefore (last > 20 ? last - 20 : 0), found))
+            torn += (found.position != static_cast<double> (found.clock) * 0.5 || found.check != ~found.clock) ? 1 : 0;
+    }
+
+    writer.join();
+    CHECK (reads > 0 && torn == 0 && backwards == 0);
+}
+
 //==============================================================================
 // 리듬 게임: 레인, 채보, 판정, 드럼 받아 적기
 
@@ -4732,6 +4798,7 @@ int hvd::runCoreTests (std::string& log)
         testTrackSeekWhilePaused,
         testTrackPrepareAgain,
         testTrackSwapFades,
+        testSyncRing,
         testLanes,
         testPadKinds,
         testStandardPads,

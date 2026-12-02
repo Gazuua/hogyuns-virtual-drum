@@ -284,7 +284,6 @@ void Session::drainHitEvents()
     const auto measuring = engine.isMetronomeOn() && ! takes.isPlaying();
     const auto logging = sessionLog.isActive();
     const auto training = loopTrainer.isOn();
-    const auto sync = logging || training ? audio.getTrackSync() : AudioHost::TrackSync();
     hvd::HitEvent event;
 
     while (engine.popHitEvent (event))
@@ -292,6 +291,9 @@ void Session::drainHitEvents()
         // 다른 킷이 낸 것은 패드 번호가 맞지 않으므로 버린다 (킷을 바꾸는 순간에 낸 것).
         if (shownKit == nullptr || event.kitSerial != shownKit->serial || event.pad >= shownKit->pads.size())
             continue;
+
+        // 곡 위치는 그 타격을 낸 조각의 짝으로 구한다. 꺼내기 전에 구간이 돌거나 자리를 옮겨도 그 앞의 자리로 적힌다.
+        const auto sync = logging || training ? audio.getTrackSyncAt (event.time) : AudioHost::TrackSync();
 
         if (logging)
             sessionLog.logHit (event, *shownKit, sync);
