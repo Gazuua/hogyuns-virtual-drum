@@ -21,10 +21,12 @@ public:
 
     /** 자리 목록을 시작한다. shown이 화면에 보이고 다른 창에 가리지 않았으면 그 보이는 부분을 테두리로 한 빈 목록을,
         아니면(최소화, 우리 팝업·대화 상자, 입력 스레드에 맡기기를 그만둔 뒤) nullptr을 준다. 창 밖으로 나간 부분과
-        위에 겹친 부품이 가린 부분은 자른다 (visibleScreenArea). */
+        위에 겹친 부품이 가린 부분은 자른다 (visibleScreenArea). 맡기기를 그만둔 뒤 모니터나 창의 배율이 바뀌었으면
+        다시 맡긴다. 창의 자리와 배율을 새로 구해 아래 makeTarget이 쓰게 한다. */
     std::shared_ptr<hvd::MouseTargets> begin (const juce::Component& shown) const;
 
-    /** 부품 안의 자리 하나. 좌표는 입력 스레드가 쓰는 모니터의 실제 화소로 바꾼다. */
+    /** 부품 안의 자리 하나. 좌표는 입력 스레드가 쓰는 모니터의 실제 화소로 바꾼다. 창의 배율 하나로 바꾸므로
+        배율이 다른 모니터에 걸친 창에서도 맞는다. */
     static hvd::MouseTarget makeTarget (const juce::Component& component, juce::Rectangle<float> area, hvd::MouseTarget::Shape shape,
                                         int pad, int spot);
 
@@ -59,6 +61,7 @@ private:
     std::function<void (const Click&)> playClick;
     std::shared_ptr<const hvd::MouseTargets> published;
     hvd::ClickMatcher matcher;
+    mutable std::int64_t layout = 0;    // begin이 마지막으로 본 화면 배치 (모니터들과 창의 배율)
 
     JUCE_DECLARE_NON_COPYABLE (MouseRouter)
 };

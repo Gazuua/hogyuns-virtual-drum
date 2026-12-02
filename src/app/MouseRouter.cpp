@@ -1,5 +1,83 @@
 #include "MouseRouter.h"
 
+namespace
+{
+
+/** 창 하나의 자리를 모니터의 실제 화소로 바꾸는 값. 창 전체는 창의 배율 하나로 그려진다. 배율이 다른 모니터에
+    걸쳐도 그렇다 (JUCE HWNDComponentPeer::localToMultimonitor와 같은 셈). JUCE의 Displays::logicalToPhysical은
+    넓이가 가장 많이 겹친 모니터의 배율을 써서, 다른 배율의 모니터로 넘어간 부분의 자리는 크기가 어긋난다. */
+struct WindowTransform
+{
+    void* window = nullptr;
+    juce::Point<float> origin;    // 창의 클라이언트 영역 왼쪽 위 (모니터의 실제 화소)
+    float scale = 1.0f;           // 창의 배율 (DPI / 96)
+    bool valid = false;
+
+    /** 창(피어 부품) 안의 논리 좌표 → 실제 화소. */
+    juce::Rectangle<float> toPhysical (juce::Rectangle<float> inWindow) const    { return inWindow * scale + origin; }
+};
+
+/** component가 든 창의 값. 마지막으로 구한 창이면 그 값을 쓴다 (화면 스레드만). fresh면 새로 구한다. */
+const WindowTransform& transformFor (const juce::Component& component, bool fresh)
+{
+    static WindowTransform cached;
+    static const WindowTransform none;
+    auto* peer = component.getPeer();
+
+    if (peer == nullptr)
+        return none;
+
+    if (fresh || ! cached.valid || cached.window != peer->getNativeHandle())
+    {
+        int x = 0, y = 0;
+        double scale = 1.0;
+
+        cached = {};
+        cached.window = peer->getNativeHandle();
+        cached.valid = hvd::RawKeyboard::clientOriginOf (cached.window, x, y, scale);
+        cached.origin = { static_cast<float> (x), static_cast<float> (y) };
+        cached.scale = static_cast<float> (scale);
+    }
+
+    return cached;
+}
+
+/** component 안의 area를 실제 화소로. 창 안의 자리는 부품 사이의 셈으로만 구한다 (화면 좌표를 거치면 모니터마다 배율이 달라진다). */
+juce::Rectangle<float> physicalArea (const juce::Component& component, juce::Rectangle<float> area, const WindowTransform& transform)
+{
+    if (! transform.valid)
+        return juce::Desktop::getInstance().getDisplays().logicalToPhysical (component.localAreaToGlobal (area));
+
+    return transform.toPhysical (component.getPeer()->getComponent().getLocalArea (&component, area));
+}
+
+/** 화면 좌표의 사각형을 실제 화소로. 두 모서리를 따로 창 안의 자리로 되돌린 뒤 바꾼다 (JUCE는 점마다 그 점의 모니터 배율로 셌다). */
+juce::Rectangle<float> physicalScreenArea (const juce::Component& component, juce::Rectangle<float> screenArea, const WindowTransform& transform)
+{
+    if (! transform.valid)
+        return juce::Desktop::getInstance().getDisplays().logicalToPhysical (screenArea);
+
+    const auto& window = component.getPeer()->getComponent();
+    const auto topLeft = window.getLocalPoint (nullptr, screenArea.getTopLeft());
+    const auto bottomRight = window.getLocalPoint (nullptr, screenArea.getBottomRight());
+    return transform.toPhysical (juce::Rectangle<float>::leftTopRightBottom (topLeft.x, topLeft.y, bottomRight.x, bottomRight.y));
+}
+
+/** 화면 배치(모니터들과 창의 배율)를 나타내는 값. 바뀌면 다른 값이 된다. 0은 쓰지 않는다. */
+std::int64_t layoutOf (const WindowTransform& transform)
+{
+    juce::String text;
+    text << transform.scale;
+
+    for (const auto& display : juce::Desktop::getInstance().getDisplays().displays)
+        text << "|" << display.logicalBounds.toString() << "@" << display.scale;
+
+    const auto hash = text.hashCode64();
+    return hash != 0 ? hash : 1;
+}
+
+} // namespace
+
 MouseRouter::MouseRouter (Session& sessionToUse, std::function<void (const Click&)> playClickToUse)
     : session (sessionToUse),
       playClick (std::move (playClickToUse))
@@ -16,7 +94,18 @@ std::shared_ptr<hvd::MouseTargets> MouseRouter::begin (const juce::Component& sh
 {
     // 창이 최소화되면 isShowing()이 false다. 우리 팝업이나 대화 상자가 떠 있으면 그 창의 클릭이므로 받지 않는다.
     // 입력 스레드는 창 위에 무엇이 있는지 묻지 않는다.
-    if (! shown.isShowing() || session.hasGivenUpMouseTakeover())
+    if (! shown.isShowing())
+        return nullptr;
+
+    // 창의 자리와 배율은 목록을 만들 때마다 새로 구한다. 아래 makeTarget들이 이 값을 쓴다.
+    const auto& transform = transformFor (shown, true);
+    layout = layoutOf (transform);
+
+    // 맡기기를 그만둔 뒤 모니터나 창의 배율이 바뀌었으면 다시 맡겨 본다.
+    if (session.hasGivenUpMouseTakeover())
+        session.retryMouseTakeover (layout);
+
+    if (session.hasGivenUpMouseTakeover())
         return nullptr;
 
     const auto visible = visibleScreenArea (shown);
@@ -25,7 +114,7 @@ std::shared_ptr<hvd::MouseTargets> MouseRouter::begin (const juce::Component& sh
         return nullptr;
 
     auto targets = std::make_shared<hvd::MouseTargets>();
-    const auto frame = juce::Desktop::getInstance().getDisplays().logicalToPhysical (visible.toFloat());
+    const auto frame = physicalScreenArea (shown, visible.toFloat(), transform);
     targets->left = frame.getX();
     targets->top = frame.getY();
     targets->right = frame.getRight();
@@ -36,8 +125,8 @@ std::shared_ptr<hvd::MouseTargets> MouseRouter::begin (const juce::Component& sh
 hvd::MouseTarget MouseRouter::makeTarget (const juce::Component& component, juce::Rectangle<float> area, hvd::MouseTarget::Shape shape,
                                           int pad, int spot)
 {
-    // 입력 스레드는 모니터의 실제 화소로 커서 자리를 받는다.
-    const auto bounds = juce::Desktop::getInstance().getDisplays().logicalToPhysical (component.localAreaToGlobal (area));
+    // 입력 스레드는 모니터의 실제 화소로 커서 자리를 받는다. 창의 배율 하나로 바꾼다 (begin이 구해 둔 값).
+    const auto bounds = physicalArea (component, area, transformFor (component, false));
 
     hvd::MouseTarget target;
     target.shape = shape;
@@ -100,7 +189,7 @@ void MouseRouter::reconcile()
     if (! matcher.reconcile (juce::Time::getMillisecondCounterHiRes(), playClick))
         return;
 
-    session.giveUpMouseTakeover();
+    session.giveUpMouseTakeover (layout);
     published = nullptr;
 
     // 기록은 남겨 둔다. 이미 친 클릭의 메시지가 늦게 오면 handleClick이 걸러 낸다.

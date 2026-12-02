@@ -165,8 +165,12 @@ public:
 
     bool popRawClick (RawClick& click) noexcept              { return rawClicks.pop (click); }
 
-    /** 화면 쪽이 받은 클릭과 입력 스레드가 친 자리가 거듭 어긋날 때 부른다. 이 뒤로는 화면 쪽이 클릭을 받는다. */
-    void giveUpMouseTakeover();
+    /** 화면 쪽이 받은 클릭과 입력 스레드가 친 자리가 거듭 어긋날 때 부른다. 이 뒤로는 화면 쪽이 클릭을 받는다.
+        layout은 그때의 화면 배치(모니터들과 창의 배율)를 나타내는 값이다. 0이 아니면 배치가 바뀔 때 다시 맡긴다. */
+    void giveUpMouseTakeover (std::int64_t layout = 0);
+
+    /** 맡기기를 그만둔 뒤 화면 배치가 바뀌었으면(모니터를 바꾸거나 창을 다른 배율의 모니터로 옮김) 다시 맡긴다. */
+    void retryMouseTakeover (std::int64_t layout);
     bool hasGivenUpMouseTakeover() const noexcept            { return ! mouseTakeover.load (std::memory_order_relaxed); }
 
     /** 페달을 따르지 않는 자리(하이햇 닫힘 고정)로 이 패드를 쳤으면 그 자리 번호를 돌려주고 지운다. 아니면 -1. */
@@ -449,6 +453,7 @@ private:
     std::array<std::atomic<int>, hvd::Engine::maxPads> mouseSpots {};    // 패드마다 마지막으로 친 고정 자리의 번호 + 1. 0이면 없음
     hvd::SpscQueue<RawClick, 64> rawClicks;          // 입력 스레드 → 화면 스레드
     std::atomic<bool> mouseTakeover { true };        // false면 입력 스레드는 클릭을 치지 않는다
+    std::int64_t mouseGiveUpLayout = 0;              // 맡기기를 그만둔 때의 화면 배치 (화면 스레드)
     PedalSetup pedal;
     std::uint32_t seenDeviceChanges = 0;    // 페달 연결을 마지막으로 확인했을 때의 장치 변경 횟수
 

@@ -3303,7 +3303,15 @@ private:
         마우스 맡기기를 그만두게 해 문제 한 줄을 만든다. 검사 끝에 부르므로 다른 검사에 닿지 않는다. */
     void checkNoticeBand (SelfTest& test)
     {
-        headless->getSession().giveUpMouseTakeover();
+        // 맡기기를 그만둔 뒤 화면 배치(모니터, 창의 배율)가 바뀌면 다시 맡긴다. 같은 배치면 그대로 둔다.
+        auto& session = headless->getSession();
+        session.giveUpMouseTakeover (5);
+        session.retryMouseTakeover (5);
+        const auto stays = session.hasGivenUpMouseTakeover();
+        session.retryMouseTakeover (6);
+        test.expect (stays && ! session.hasGivenUpMouseTakeover(), "the input side takes clicks again after the screen layout changes");
+
+        session.giveUpMouseTakeover();
         headless->refreshStatus();
 
         const NoticeBand* band = nullptr;
@@ -3392,6 +3400,13 @@ private:
                                      && std::abs (fromJuce.getRight() - fromWindows.getRight()) <= 1.5f
                                      && std::abs (fromJuce.getBottom() - fromWindows.getBottom()) <= 1.5f,
                                    "physical coordinates match Windows");
+
+                    // 연주 자리는 창의 배율 하나로 바꾼다 (배율이 다른 모니터에 걸친 창에서도 맞게).
+                    const auto target = MouseRouter::makeTarget (*checkProbe, checkProbe->getLocalBounds().toFloat(), hvd::MouseTarget::Shape::rectangle, 0, 0);
+                    report << "target  " << target.left << " " << target.top << " " << target.right << " " << target.bottom << "\n";
+                    check->expect (std::abs (target.left - fromWindows.getX()) <= 0.5f && std::abs (target.top - fromWindows.getY()) <= 0.5f
+                                     && std::abs (target.right - fromWindows.getRight()) <= 0.5f && std::abs (target.bottom - fromWindows.getBottom()) <= 0.5f,
+                                   "mouse targets use the window's own scale");
 
                     startBusyMouseCheck (check, fromWindows.getCentre().roundToInt(), peer->getNativeHandle());
                 }

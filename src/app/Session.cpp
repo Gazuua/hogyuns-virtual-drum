@@ -705,10 +705,20 @@ bool Session::isMouseTakenByInput() const
         && mouseTargets.load() != nullptr;
 }
 
-void Session::giveUpMouseTakeover()
+void Session::giveUpMouseTakeover (std::int64_t layout)
 {
     mouseTakeover.store (false, std::memory_order_relaxed);
     mouseTargets.store (nullptr);
+    mouseGiveUpLayout = layout;
+}
+
+void Session::retryMouseTakeover (std::int64_t layout)
+{
+    if (! hasGivenUpMouseTakeover() || mouseGiveUpLayout == 0 || layout == mouseGiveUpLayout)
+        return;
+
+    mouseGiveUpLayout = 0;
+    mouseTakeover.store (true, std::memory_order_relaxed);
 }
 
 int Session::takeMouseSpot (int pad)
