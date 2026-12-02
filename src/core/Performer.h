@@ -90,7 +90,8 @@ private:
     int ghostHeld = 0;
     std::vector<std::uint8_t> pedalHeld;
     std::vector<std::uint64_t> pedalPressTime;    // 페달을 마지막으로 밟은 시각. 빨리 뗐는지(풋 스플래시) 볼 때 쓴다
-    std::array<bool, numKeyCodes> latched {};
+    std::array<bool, numKeyCodes> latched {};       // 패턴을 켜 둔 키
+    std::uint32_t seenRunnerResets = 0;             // 마지막으로 본 Engine::getRunnerResetCount()
     std::array<std::uint64_t, Engine::maxPads> lastHitTime {};
     std::array<KeyCode, Engine::maxPads> lastHitKey {};
     std::array<std::uint64_t, 4> tapIntervals {};

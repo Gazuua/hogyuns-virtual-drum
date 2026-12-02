@@ -36,6 +36,7 @@ void Engine::prepare (double newSampleRate) noexcept
 
     stopAllVoices();
     stopAllRunners();
+    runnerResets.fetch_add (1, std::memory_order_release);
     numScheduled = 0;
 
     metronomeWasOn = false;
@@ -134,6 +135,7 @@ const Kit* Engine::detachKit() noexcept
 {
     stopAllVoices();
     stopAllRunners();
+    runnerResets.fetch_add (1, std::memory_order_release);
     numScheduled = 0;
     return std::exchange (kit, nullptr);
 }
@@ -345,6 +347,7 @@ void Engine::handle (const EngineCommand& command) noexcept
                     beginFade (voice, 0);
 
             stopAllRunners();
+            runnerResets.fetch_add (1, std::memory_order_release);
             numScheduled = 0;
             break;
 
@@ -353,6 +356,7 @@ void Engine::handle (const EngineCommand& command) noexcept
             // 이전 킷의 샘플을 가리키는 보이스가 남지 않게 바로 멈춘다.
             stopAllVoices();
             stopAllRunners();
+            runnerResets.fetch_add (1, std::memory_order_release);
             numScheduled = 0;
             for (auto& turns : roundRobin)
                 turns.fill (0);
@@ -406,6 +410,7 @@ void Engine::handle (const EngineCommand& command) noexcept
             if (slot == nullptr)
             {
                 droppedCommands.fetch_add (1, std::memory_order_relaxed);
+                runnerResets.fetch_add (1, std::memory_order_release);    // 켰다고 알고 있는 패턴이 실제로는 돌지 않는다
                 break;
             }
 

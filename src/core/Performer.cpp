@@ -338,6 +338,14 @@ void Performer::keyDown (KeyCode key, std::uint64_t timeNs)
     if (! ready || key >= numKeyCodes)
         return;
 
+    // 엔진이 스스로 이어 치기를 멈췄으면(소리 끄기, 장치를 다시 열기 등) 켜 둔 패턴도 꺼진 것이다.
+    // 그대로 두면 다음 누름이 끄기가 되어 두 번 눌러야 다시 켜진다.
+    if (const auto resets = engine.getRunnerResetCount(); resets != seenRunnerResets)
+    {
+        seenRunnerResets = resets;
+        latched.fill (false);
+    }
+
     const auto& actions = active->onPress[key];
 
     // 패턴은 누를 때마다 켜고 끈다. 한 키에 묶인 패턴들은 함께 움직인다.

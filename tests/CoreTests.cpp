@@ -1955,6 +1955,42 @@ void testMappingChangeKeepsHeldKeys()
     CHECK (onsets.size() == 1 && isNear (onsets[0].value, 0.25f));
 }
 
+/** 소리 끄기(리듬 게임 시작, 연주 다시 재생)나 장치를 다시 열어 엔진이 패턴을 멈췄으면, 다음 누름은 패턴을 다시 켠다. */
+void testPatternAfterEngineStop()
+{
+    hvd::MappingSpec spec;
+    spec.bindings.push_back (bind ("KeyA", "a", 1.0f, "pattern"));
+    spec.bindings.back().steps = "X";
+
+    Rig rig (spec);
+    rig.engine.setTempo (120.0f);
+
+    const auto toggle = [&rig] (std::uint64_t timeMs)
+    {
+        rig.performer.keyDown (keyA, timeMs * msNs);
+        rig.performer.keyUp (keyA, (timeMs + 20) * msNs);
+        return rig.play (64);
+    };
+
+    CHECK (toggle (1000).size() == 1 && rig.engine.getActiveRunnerCount() == 1);
+
+    hvd::EngineCommand off;
+    off.type = hvd::EngineCommand::Type::allSoundOff;
+    rig.engine.postFromControl (off);
+    rig.play (64);
+    CHECK (rig.engine.getActiveRunnerCount() == 0);
+
+    auto onsets = toggle (2000);
+    CHECK (onsets.size() == 1 && onsetIs (onsets, 0, 0, 1.0f) && rig.engine.getActiveRunnerCount() == 1);
+
+    rig.engine.prepare (48000.0);
+    onsets = toggle (3000);
+    CHECK (onsets.size() == 1 && rig.engine.getActiveRunnerCount() == 1);
+
+    // 켜져 있는 패턴은 평소대로 다시 누르면 꺼진다
+    CHECK (toggle (4000).empty() && rig.engine.getActiveRunnerCount() == 0);
+}
+
 void testRunnerLimit()
 {
     auto kit = makeImpulseKit();
@@ -4278,6 +4314,7 @@ int hvd::runCoreTests (std::string& log)
         testHumanize,
         testMappingChangeStopsRunners,
         testMappingChangeKeepsHeldKeys,
+        testPatternAfterEngineStop,
         testRunnerLimit,
         testPadParams,
         testFieldTables,

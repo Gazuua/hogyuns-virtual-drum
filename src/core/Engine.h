@@ -162,6 +162,10 @@ public:
     /** 보이스가 모자라 울리던 소리를 빼앗은 횟수. */
     std::uint32_t getStolenVoiceCount() const noexcept    { return stolenVoices.load (std::memory_order_relaxed); }
     int getActiveRunnerCount() const noexcept             { return activeRunners.load (std::memory_order_relaxed); }
+
+    /** 엔진이 스스로 이어 치기를 멈추거나(소리 끄기, 킷 바꾸기, 장치를 다시 열기) 시작을 버린(칸 부족) 횟수.
+        연주 로직이 켜 둔 패턴을 정리할 때 본다. 연주 로직이 보낸 멈춤(allRunnersStop, runnerStop)은 세지 않는다. */
+    std::uint32_t getRunnerResetCount() const noexcept    { return runnerResets.load (std::memory_order_acquire); }
     std::uint32_t getHitCount (int pad) const noexcept;
     float getLastVelocity (int pad) const noexcept;
 
@@ -288,6 +292,7 @@ private:
     std::atomic<int> activeVoices { 0 };
     std::atomic<std::uint32_t> stolenVoices { 0 };
     std::atomic<int> activeRunners { 0 };
+    std::atomic<std::uint32_t> runnerResets { 0 };
     std::atomic<std::uint32_t> droppedCommands { 0 };
 
     std::atomic<float> tempo { 120.0f };
