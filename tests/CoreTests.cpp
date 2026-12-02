@@ -2915,6 +2915,32 @@ void testRhythmGame()
         CHECK (result.note == i && result.judgement == Judgement::perfect);
     }
 
+    // 비슷한 악기 허용에서 같은 레인을 앞세우는 것은 안 맞힌 노트만. 맞힌 노트에 끌려 다음 탐을 놓치지 않는다.
+    game.start ({ makeNote (1.0, Lane::tomHigh), makeNote (1.1, Lane::tomMid) }, windows, 1.0, true);
+    CHECK (game.hit (Lane::tomHigh, 1.0).note == 0);
+    result = game.hit (Lane::tomHigh, 1.07);
+    CHECK (result.note == 1 && result.judgement == Judgement::perfect);
+
+    // 맞힌 노트는 노트 시각이 아니라 친 시각과 견준다. 16분 94ms 간격을 매번 48ms 빨리 쳐도 모두 perfect.
+    std::vector<hvd::ChartNote> rushed;
+
+    for (int i = 0; i < 8; ++i)
+        rushed.push_back (makeNote (1.0 + 0.094 * i, Lane::snare));
+
+    game.start (rushed, windows, 1.0, false);
+
+    for (int i = 0; i < 8; ++i)
+    {
+        result = game.hit (Lane::snare, 0.952 + 0.094 * i);
+        CHECK (result.note == i && result.judgement == Judgement::perfect);
+    }
+
+    // 늦게 맞힌 노트의 구간이 지났어도, 그 타격에 더 가까운 두 번째 누름은 다음 노트를 당겨 오지 않는다.
+    game.start ({ makeNote (1.0, Lane::snare), makeNote (1.4, Lane::snare) }, windows, 1.0, false);
+    CHECK (game.hit (Lane::snare, 1.15).note == 0);
+    CHECK (game.hit (Lane::snare, 1.25).judgement == Judgement::pending);
+    CHECK (game.hit (Lane::snare, 1.4).judgement == Judgement::perfect);
+
     // 절반 속도로 틀면 곡 안에서의 판정 구간도 절반이 된다 (실제 시간으로는 같다).
     game.start ({ makeNote (1.0, Lane::snare), makeNote (2.0, Lane::snare) }, windows, 0.5, false);
     result = game.hit (Lane::snare, 1.04);    // 실제 시간으로 80ms 늦음

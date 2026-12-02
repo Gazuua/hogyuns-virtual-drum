@@ -19,6 +19,11 @@ void RhythmGame::start (std::vector<ChartNote> newNotes, const JudgeWindows& new
     std::stable_sort (notes.begin(), notes.end(), [] (const ChartNote& a, const ChartNote& b) { return a.seconds < b.seconds; });
 
     results.assign (notes.size(), Judgement::pending);
+    judgedAt.clear();
+
+    for (const auto& note : notes)
+        judgedAt.push_back (note.seconds);
+
     windows = newWindows;
     speed = playbackSpeed > 0.0 ? playbackSpeed : 1.0;
     relaxed = relaxedLanes;
@@ -64,12 +69,15 @@ RhythmGame::HitResult RhythmGame::hit (Lane lane, double songSeconds) noexcept
 {
     const auto reach = windows.good * speed;
 
-    // 판정 구간 안의 노트 가운데 가장 가까운 것을 고른다. 이미 맞힌 노트도 견준다. 그게 가장 가까우면 이 타격은
-    // 그 노트에 붙은 여분(두 번 누름, 플램의 꾸밈음, 누르고 있어 이어진 타격)이라 버린다. 다음 노트를 내주면
-    // 그 노트를 치려던 타격이 또 다음 노트로 밀려 줄줄이 빠른 판정이 된다.
-    // relaxed에서는 같은 레인의 노트를 perfect 구간만큼 가깝게 쳐 준다. 거의 같은 자리일 때만 앞선다.
+    // 가장 가까운 노트를 고른다. 안 맞힌 노트는 판정 구간 안의 것을 노트 시각과, 맞힌 노트는 그때 친 시각과 견준다.
+    // 맞힌 노트가 가장 가까우면 이 타격은 그 타격에 붙은 여분(두 번 누름, 플램의 꾸밈음, 누르고 있어 이어진 타격)이라
+    // 버린다. 다음 노트를 내주면 그 노트를 치려던 타격이 또 다음 노트로 밀려 줄줄이 빠른 판정이 된다.
+    // 친 시각과 견주므로 늘 조금 빨리 치는 사람의 타격은 앞 노트가 아니라 다음 노트로 간다.
+    // relaxed에서는 같은 레인의 안 맞힌 노트를 perfect 구간만큼 가깝게 쳐 준다. 거의 같은 자리일 때만 앞선다.
     const auto sameLaneBonus = relaxed ? windows.perfect * speed : 0.0;
-    const auto first = std::lower_bound (notes.begin(), notes.end(), songSeconds - reach,
+
+    // 친 시각은 노트에서 reach까지 벗어나 있을 수 있어 그만큼 더 앞에서 찾는다.
+    const auto first = std::lower_bound (notes.begin(), notes.end(), songSeconds - 2.0 * reach,
                                          [] (const ChartNote& note, double seconds) { return note.seconds < seconds; });
 
     auto best = notes.size();
@@ -80,11 +88,15 @@ RhythmGame::HitResult RhythmGame::hit (Lane lane, double songSeconds) noexcept
         if (! laneMatches (lane, notes[i].lane))
             continue;
 
-        const auto score = std::abs (notes[i].seconds - songSeconds) - (notes[i].lane == lane ? sameLaneBonus : 0.0);
+        const auto pending = results[i] == Judgement::pending;
+
+        if (pending && notes[i].seconds < songSeconds - reach)
+            continue;
+
+        const auto score = std::abs (judgedAt[i] - songSeconds) - (pending && notes[i].lane == lane ? sameLaneBonus : 0.0);
 
         // 똑같이 가까우면 아직 치지 않은 노트 (같은 자리에 노트가 둘일 때)
-        if (best == notes.size() || score < bestScore
-            || (score == bestScore && results[i] == Judgement::pending && results[best] != Judgement::pending))
+        if (best == notes.size() || score < bestScore || (score == bestScore && pending && results[best] != Judgement::pending))
         {
             best = i;
             bestScore = score;
@@ -113,6 +125,7 @@ RhythmGame::HitResult RhythmGame::hit (Lane lane, double songSeconds) noexcept
     else if (offset > windows.perfect)
         ++lateHits;
 
+    judgedAt[best] = songSeconds;
     record (best, result.judgement);
     return result;
 }
