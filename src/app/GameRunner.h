@@ -91,6 +91,7 @@ private:
     /** 엔진 시계가 clock일 때 장치로 나간 곡 안의 위치. 반주에 건 시작·멈춤·계속을 오디오 스레드가 아직
         받지 않았으면 false다. 그때 반주의 위치는 요청 전의 옛 자리라 쓰면 안 된다. */
     bool renderedSecondsAt (std::uint64_t clock, double& seconds) const noexcept;
+    void releaseTrack();
     void finish();
     void logResult (const char* state);
 

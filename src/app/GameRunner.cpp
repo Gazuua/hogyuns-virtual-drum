@@ -148,46 +148,42 @@ void GameRunner::logResult (const char* stateName)
                                                        .flag ("assisted", assisted));
 }
 
+void GameRunner::releaseTrack()
+{
+    // 타격을 그만 받고, 곡을 멈추고, 판이 바꾼 속도와 음량(끝에서 줄인 것)을 되돌린다.
+    session.onHit = nullptr;
+
+    if (usingTrack)
+    {
+        session.getTrack().setPlaying (false);
+        session.getTrack().setSpeed (1.0f);
+
+        if (savedTrackGain >= 0.0f)
+            session.getTrack().setGain (savedTrackGain);
+    }
+
+    savedTrackGain = -1.0f;
+}
+
 void GameRunner::stop()
 {
     if (state == State::idle)
         return;
 
-    session.onHit = nullptr;
-
-    if (usingTrack)
-    {
-        session.getTrack().setPlaying (false);
-        session.getTrack().setSpeed (1.0f);
-
-        if (savedTrackGain >= 0.0f)
-            session.getTrack().setGain (savedTrackGain);
-    }
+    releaseTrack();
 
     if (setup.autoplay)
-        session.allSoundOff();    // 엔진에 미리 넘겨 둔 시범 타격을 지운다
+        session.allSoundOff();    // 엔진에 미리 넘겨 둔 시범 타격을 지운다 (끝까지 간 판은 남은 것이 없다)
 
     if (state != State::finished)
         logResult ("stop");       // 끝까지 간 판은 finish()에서 이미 적었다
 
-    savedTrackGain = -1.0f;
     state = State::idle;
 }
 
 void GameRunner::finish()
 {
-    session.onHit = nullptr;
-
-    if (usingTrack)
-    {
-        session.getTrack().setPlaying (false);
-        session.getTrack().setSpeed (1.0f);
-
-        if (savedTrackGain >= 0.0f)
-            session.getTrack().setGain (savedTrackGain);
-    }
-
-    savedTrackGain = -1.0f;
+    releaseTrack();
     game.advance (1.0e9);    // 남은 노트는 놓친 것으로 친다
     state = State::finished;
     logResult ("finish");
