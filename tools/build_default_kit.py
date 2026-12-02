@@ -294,6 +294,38 @@ def write_credits(out_dir: Path, commit: str) -> bool:
     return True
 
 
+def merge_pad(pad: dict, layers: list[dict], previous_pad: dict) -> dict:
+    """다시 만든 패드 항목. 이 도구가 만드는 것(id, 샘플 구성, 초크 설정)만 새로 쓰고, 사용자가 화면이나 kit.json에서
+    손본 값(이름, 음량, 그림 위의 자리 등)과 이 도구가 모르는 항목(lane 같은 것)은 지난번 킷에서 그대로 둔다."""
+    entry = {"id": pad["id"], "name": pad["name"], "volume": 1.0, "pan": 0.0, "pitch": 0.0}
+    entry.update(previous_pad)
+    entry["id"] = pad["id"]
+
+    if "group" in pad:
+        entry["group"] = pad["group"]
+
+    if "choke_ms" in pad:
+        entry["chokeFadeMs"] = pad["choke_ms"]
+
+    entry["layers"] = layers
+
+    # 모아 둔 소리(tools/build_sounds.py 가 넣은 "sounds")와 그 가운데 고른 것은 그대로 둔다.
+    # 여기서 다시 만든 샘플이 목록의 "원래 소리"가 된다.
+    for sound in entry.get("sounds", []):
+        if sound.get("id") == "original":
+            sound["layers"] = json.loads(json.dumps(layers))
+
+    chosen = next((sound for sound in entry.get("sounds", []) if sound.get("id") == previous_pad.get("sound")), None)
+
+    if chosen is not None:
+        entry["layers"] = json.loads(json.dumps(chosen["layers"]))
+    else:
+        entry.pop("sound", None)
+
+    entry.pop("samples", None)    # 샘플은 "layers"로만 적는다
+    return entry
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", required=True, type=Path, help="라이브러리를 받아 둘 폴더")
@@ -361,8 +393,8 @@ def main() -> int:
     commit = git(repo, "rev-parse", "HEAD", capture_output=True).stdout.strip()
     pads_json = []
 
-    # 사용자가 화면이나 kit.json에서 손본 값(이름, 음량, 팬, 피치, 세기 곡선, 리버브 양, 시작 지점,
-    # MIDI 노트, 그림 위의 자리)과 킷 전체의 이펙트 설정은 다시 만들어도 유지한다.
+    # 사용자가 화면이나 kit.json에서 손본 값(패드 값, 그림 위의 자리, 킷 전체의 이펙트 설정)과
+    # 이 도구가 모르는 항목은 다시 만들어도 유지한다 (merge_pad).
     previous = {}
     previous_pads = {}
 
@@ -378,56 +410,23 @@ def main() -> int:
                 layer = layers.setdefault(hit["layer"], {"upTo": hit["up_to"], "samples": []})
                 layer["samples"].append(hit["output"])
 
-        entry = {"id": pad["id"], "name": pad["name"], "volume": 1.0, "pan": 0.0, "pitch": 0.0}
-
-        for key in ("name", "volume", "pan", "pitch", "velocityCurve", "reverbSend", "startMs", "midiNote", "view", "fixedView"):
-            if key in previous_pads.get(pad["id"], {}):
-                entry[key] = previous_pads[pad["id"]][key]
-
-        if "group" in pad:
-            entry["group"] = pad["group"]
-
-        if "choke_ms" in pad:
-            entry["chokeFadeMs"] = pad["choke_ms"]
-
-        entry["layers"] = [layers[number] for number in sorted(layers)]
-
-        # 모아 둔 소리(tools/build_sounds.py 가 넣은 "sounds")와 그 가운데 고른 것은 그대로 둔다.
-        # 여기서 다시 만든 샘플이 목록의 "원래 소리"가 된다.
-        previous_pad = previous_pads.get(pad["id"], {})
-
-        if "sounds" in previous_pad:
-            sounds = previous_pad["sounds"]
-
-            for sound in sounds:
-                if sound.get("id") == "original":
-                    sound["layers"] = json.loads(json.dumps(entry["layers"]))
-
-            entry["sounds"] = sounds
-            chosen = next((sound for sound in sounds if sound.get("id") == previous_pad.get("sound")), None)
-
-            if chosen is not None:
-                entry["sound"] = chosen["id"]
-                entry["layers"] = json.loads(json.dumps(chosen["layers"]))
-
-        pads_json.append(entry)
+        pads_json.append(merge_pad(pad, [layers[number] for number in sorted(layers)], previous_pads.get(pad["id"], {})))
 
     # 여기서 만들지 않는 패드(나중에 더한 하이햇 스플래시, 스네어 울림 등)는 그대로 둔다.
     made_ids = {pad["id"] for pad in PADS}
     pads_json += [pad for pad in previous.get("pads", []) if pad["id"] not in made_ids]
 
-    kit = {
+    # 킷 전체의 항목도 이 도구가 정하는 것만 새로 쓰고 나머지(이펙트 fx, 휴머나이즈 등)는 그대로 둔다.
+    kit = dict(previous)
+    kit.update({
         "name": "Big Rusty (기본 킷)",
         "source": f"{SOURCE_NAME} ({REPO_URL} @ {commit[:12]})",
         "license": "CC0 등",
         "build": {"scale": round(scale, 6)},
-        # 칠 때마다 음량과 음높이를 조금씩 흔든다. 사용자가 고친 값이 있으면 그 값을 유지한다.
-        "humanize": previous.get("humanize", {"volume": 0.04, "pitchCents": 3}),
         "pads": pads_json,
-    }
-
-    if "fx" in previous:
-        kit["fx"] = previous["fx"]
+    })
+    # 칠 때마다 음량과 음높이를 조금씩 흔든다. 사용자가 고친 값이 있으면 그 값을 유지한다.
+    kit.setdefault("humanize", {"volume": 0.04, "pitchCents": 3})
 
     out_dir.mkdir(parents=True, exist_ok=True)
     keep_backup(kit_path)

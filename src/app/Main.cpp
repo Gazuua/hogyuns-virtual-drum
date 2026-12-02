@@ -942,6 +942,37 @@ std::pair<double, float> measureAudioFile (const juce::File& file)
     return { frames / reader->sampleRate, buffer.getMagnitude (0, frames) };
 }
 
+/** 저장한 킷(after)이 원래 킷(before)의 항목을 모두 그대로 가지는지. 패드는 id로 짝짓고, 검사에서 바꾼 패드 값(changed)은
+    보지 않는다. 더한 패드와 항목은 상관없다. */
+bool keepsKitEntries (const juce::var& before, const juce::var& after, const juce::String& changed)
+{
+    const auto same = [] (const juce::var& a, const juce::var& b) { return juce::JSON::toString (a, true) == juce::JSON::toString (b, true); };
+    const auto* kitObject = before.getDynamicObject();
+    const auto* beforePads = before["pads"].getArray();
+    const auto* afterPads = after["pads"].getArray();
+
+    if (kitObject == nullptr || beforePads == nullptr || afterPads == nullptr)
+        return false;
+
+    for (const auto& entry : kitObject->getProperties())
+        if (entry.name.toString() != "pads" && ! same (entry.value, after[entry.name]))
+            return false;
+
+    for (const auto& pad : *beforePads)
+    {
+        const auto match = std::find_if (afterPads->begin(), afterPads->end(), [&pad] (const juce::var& other) { return other["id"] == pad["id"]; });
+
+        if (match == afterPads->end() || pad.getDynamicObject() == nullptr)
+            return false;
+
+        for (const auto& entry : pad.getDynamicObject()->getProperties())
+            if (entry.name.toString() != changed && ! same (entry.value, (*match)[entry.name]))
+                return false;
+    }
+
+    return true;
+}
+
 /** 편집 화면이 쓰는 문서 클래스로 킷과 키 배열 파일을 고쳐 저장하고, 다시 읽어 그대로인지 확인한다. */
 bool checkDocuments (const juce::File& dataRoot, const juce::File& temp, juce::String& report)
 {
@@ -1023,6 +1054,20 @@ bool checkDocuments (const juce::File& dataRoot, const juce::File& temp, juce::S
     const auto kitCopy = kitFolder.getChildFile ("kit.json");
     dataRoot.getChildFile ("kits").getChildFile ("default").getChildFile ("kit.json").copyFileTo (kitCopy);
 
+    // 화면이 모르는 항목(손으로 적은 것, 나중 판의 것)을 킷 전체와 패드 하나에 더해 둔다. 저장한 뒤에도
+    // 이것들과 배치(view, fixedView), 모아 둔 소리가 그대로여야 한다.
+    juce::var kitBefore;
+    juce::JSON::parse (kitCopy.loadFileAsString(), kitBefore);
+
+    if (auto* object = kitBefore.getDynamicObject())
+        object->setProperty ("x-selftest", "kept");
+
+    if (auto* pads = kitBefore["pads"].getArray(); pads != nullptr && ! pads->isEmpty())
+        if (auto* pad = pads->getReference (0).getDynamicObject())
+            pad->setProperty ("x-selftest", "kept");
+
+    kitCopy.replaceWithText (juce::JSON::toString (kitBefore));
+
     const auto outsideSample = temp.getChildFile ("outside.wav");
     expect (writeSineWav (outsideSample, 0.2, 44100.0), "kit: write a sample outside the kit folder");
 
@@ -1037,6 +1082,8 @@ bool checkDocuments (const juce::File& dataRoot, const juce::File& temp, juce::S
     expect (kitFolder.getChildFile ("samples").getChildFile (newPad).getChildFile ("outside.wav").existsAsFile(),
             "kit: outside sample was copied into the kit folder");
     expect (kit.save(), "kit: save");
+    expect (keepsKitEntries (kitBefore, juce::JSON::parse (kitCopy.loadFileAsString()), "volume"),
+            "kit: saving keeps the layout, the collected sounds and entries the program does not know");
 
     // 다른 패드의 샘플은 이 임시 폴더에 없으므로 경고가 나오는 것이 맞다. 새 패드만 소리가 난다.
     const auto loaded = loadKit (kitCopy);
@@ -2560,6 +2607,7 @@ private:
         double videoStart = 0.0;               // 영상으로 만들어 보는 구간의 시작 (로그의 시각)
         juce::var portraitBefore;              // 세로 영상 설정의 원래 값
         std::unique_ptr<SessionLog> earlyLog;  // 파일이 생기기 전에 튼 반주를 보는 따로 된 로그
+        std::vector<std::pair<juce::File, juce::String>> untouched;    // 검사가 바꾸면 안 되는 사용자 파일과 처음 내용
 
         void expect (bool condition, const juce::String& what)
         {
@@ -2610,6 +2658,11 @@ private:
 
         // 3. 킷을 장치 없이 재생, 편집용 문서로 고쳐 저장
         auto options = headlessOptions();
+
+        // 사용자가 맞춘 배치가 든 기본 킷과 기본 키 배열은 검사가 읽기만 한다. 끝에서 그대로인지 본다.
+        for (const auto& file : { options.dataRoot.getChildFile ("kits").getChildFile ("default").getChildFile ("kit.json"),
+                                  options.dataRoot.getChildFile ("keymaps").getChildFile ("default.json") })
+            test->untouched.emplace_back (file, file.loadFileAsString());
 
         // 키 배열은 사용자가 고쳐 쓰는 파일이다. 아래에서 누르는 키들이 무엇을 치는지가 검사와 어긋나지 않도록,
         // 검사는 자기 키 배열을 따로 만들어 쓴다. 실행할 때 --keymap을 주었으면 그 파일의 사본을 쓴다
@@ -3538,6 +3591,15 @@ private:
         // 16. 읽지 못하는 킷과 키 배열, 큰 변경 앞의 백업. 세션을 따로 열므로 화면 세션을 닫은 뒤에 한다 (오디오 장치를 겹쳐 열지 않게).
         test->ok = checkSmallKitFiles (test->temp, test->report) && test->ok;
         test->ok = checkEditPages (test->temp, test->report) && test->ok;
+
+        // 17. 검사가 사용자의 기본 킷과 기본 키 배열을 다시 쓰지 않았는지
+        auto untouched = true;
+
+        for (const auto& [file, text] : test->untouched)
+            untouched = untouched && file.loadFileAsString() == text;
+
+        test->report << "\n[user files]\n";
+        test->expect (untouched, "kits/default/kit.json and keymaps/default.json are as they were");
 
         test->report << "\nresult: " << (test->ok ? "ALL OK" : "FAILED") << "\n";
         writeReport (test->reportPath, test->report);
