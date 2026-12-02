@@ -82,12 +82,23 @@ private:
     void fillPadCombo (juce::ComboBox& combo, bool withNone) const;
     juce::String comboPadId (const juce::ComboBox& combo) const;
 
+    /** 편집 칸의 항목. 이 순서대로 세 칸짜리 격자에 놓인다. */
+    enum class RowId
+    {
+        action, pad, pads, velocity, stroke,
+        rate, accent, soft, gap, steps, division,
+        pressPad, releasePad, heldSwap, releasedSwap, splashPad,
+        count
+    };
+
     struct Row
     {
         juce::Label caption;
         juce::Component* control = nullptr;
         bool shown = false;
     };
+
+    Row& row (RowId id)    { return rows[static_cast<std::size_t> (id)]; }
 
     Session& session;
     DocumentBar documents;
@@ -117,7 +128,7 @@ private:
     juce::TextButton padsButton;
     juce::Slider velocitySlider, accentSlider, softSlider, gapSlider;
     juce::TextEditor stepsEditor;
-    std::array<Row, 16> rows;
+    std::array<Row, static_cast<std::size_t> (RowId::count)> rows;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KeysPage)
 };

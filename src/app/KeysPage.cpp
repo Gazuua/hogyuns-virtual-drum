@@ -294,41 +294,45 @@ KeysPage::KeysPage (Session& sessionToUse)
 
     struct RowSpec
     {
+        RowId id;
         const char* caption;
         const char* tip;    // 마우스를 올렸을 때 보일 설명. 없으면 nullptr
         juce::Component* control;
     };
 
     const RowSpec rowSpecs[] = {
-        { "동작", nullptr, &actionCombo },
-        { "패드", nullptr, &padCombo },
-        { "함께 칠 패드", "같은 키로 겹쳐 칠 패드", &padsButton },
-        { "세기", nullptr, &velocitySlider },
-        { "타격 방식", nullptr, &strokeCombo },
-        { "반복 간격", nullptr, &rateCombo },
-        { "악센트 주기", "몇 번째마다 세게 칠지. 0은 첫 타만", &accentSlider },
-        { "나머지 세기", "악센트가 아닌 타의 세기 (악센트 대비)", &softSlider },
-        { "두 타 사이 간격", nullptr, &gapSlider },
-        { "패턴", "X 세게, x 보통, o 약하게, . 쉼", &stepsEditor },
-        { "한 박을 나누는 수", nullptr, &divisionCombo },
-        { "누를 때 칠 패드", nullptr, &pressPadCombo },
-        { "뗄 때 칠 패드", nullptr, &releasePadCombo },
-        { "누르는 동안 바꿔 칠 패드", nullptr, &heldSwap },
-        { "뗀 동안 바꿔 칠 패드", nullptr, &releasedSwap },
-        { "빨리 떼면 칠 패드", "페달을 밟았다가 금방 떼면 칠 패드 (풋 스플래시)", &splashPadCombo },
+        { RowId::action, "동작", nullptr, &actionCombo },
+        { RowId::pad, "패드", nullptr, &padCombo },
+        { RowId::pads, "함께 칠 패드", "같은 키로 겹쳐 칠 패드", &padsButton },
+        { RowId::velocity, "세기", nullptr, &velocitySlider },
+        { RowId::stroke, "타격 방식", nullptr, &strokeCombo },
+        { RowId::rate, "반복 간격", nullptr, &rateCombo },
+        { RowId::accent, "악센트 주기", "몇 번째마다 세게 칠지. 0은 첫 타만", &accentSlider },
+        { RowId::soft, "나머지 세기", "악센트가 아닌 타의 세기 (악센트 대비)", &softSlider },
+        { RowId::gap, "두 타 사이 간격", nullptr, &gapSlider },
+        { RowId::steps, "패턴", "X 세게, x 보통, o 약하게, . 쉼", &stepsEditor },
+        { RowId::division, "한 박을 나누는 수", nullptr, &divisionCombo },
+        { RowId::pressPad, "누를 때 칠 패드", nullptr, &pressPadCombo },
+        { RowId::releasePad, "뗄 때 칠 패드", nullptr, &releasePadCombo },
+        { RowId::heldSwap, "누르는 동안 바꿔 칠 패드", nullptr, &heldSwap },
+        { RowId::releasedSwap, "뗀 동안 바꿔 칠 패드", nullptr, &releasedSwap },
+        { RowId::splashPad, "빨리 떼면 칠 패드", "페달을 밟았다가 금방 떼면 칠 패드 (풋 스플래시)", &splashPadCombo },
     };
 
-    for (std::size_t i = 0; i < rows.size(); ++i)
+    static_assert (std::size (rowSpecs) == static_cast<std::size_t> (RowId::count), "편집 항목마다 RowSpec이 하나씩 있어야 한다");
+
+    for (const auto& spec : rowSpecs)
     {
-        ui::setupLabel (*this, rows[i].caption, ko (rowSpecs[i].caption), ui::Text::caption);
-        rows[i].control = rowSpecs[i].control;
+        auto& target = row (spec.id);
+        ui::setupLabel (*this, target.caption, ko (spec.caption), ui::Text::caption);
+        target.control = spec.control;
 
-        if (rowSpecs[i].tip != nullptr)
+        if (spec.tip != nullptr)
         {
-            rows[i].caption.setTooltip (ko (rowSpecs[i].tip));
+            target.caption.setTooltip (ko (spec.tip));
 
-            if (auto* client = dynamic_cast<juce::SettableTooltipClient*> (rows[i].control))
-                client->setTooltip (ko (rowSpecs[i].tip));
+            if (auto* client = dynamic_cast<juce::SettableTooltipClient*> (target.control))
+                client->setTooltip (ko (spec.tip));
         }
     }
 
@@ -746,7 +750,7 @@ void KeysPage::showBinding()
         const auto pads = keymap.getBindingPads (line);
 
         actionCombo.setSelectedItemIndex (indexOfChoice (actions, action), juce::dontSendNotification);
-        rows[0].shown = true;
+        row (RowId::action).shown = true;
 
         if (action == "hit")
         {
@@ -759,14 +763,14 @@ void KeysPage::showBinding()
             for (int i = 1; i < pads.size(); ++i)
                 extra.add (padName (pads[i]));
 
-            rows[2].caption.setText (ko ("함께 칠 패드"), juce::dontSendNotification);
+            row (RowId::pads).caption.setText (ko ("함께 칠 패드"), juce::dontSendNotification);
             padsButton.setButtonText (extra.isEmpty() ? ko ("없음") : extra.joinIntoString (", "));
 
             velocitySlider.setValue (json::numberOr (binding["velocity"], 1.0), juce::dontSendNotification);
             strokeCombo.setSelectedItemIndex (indexOfChoice (strokes, stroke), juce::dontSendNotification);
 
-            for (const auto index : { 1, 2, 3, 4 })
-                rows[static_cast<std::size_t> (index)].shown = true;
+            for (const auto id : { RowId::pad, RowId::pads, RowId::velocity, RowId::stroke })
+                row (id).shown = true;
 
             if (stroke == "repeat")
             {
@@ -774,18 +778,18 @@ void KeysPage::showBinding()
                 rateCombo.setSelectedItemIndex (indexOfChoice (rates, rate.isEmpty() ? juce::String ("1/16") : rate), juce::dontSendNotification);
                 accentSlider.setValue (juce::jmax (0.0, json::numberOr (binding["accentEvery"], 0.0)), juce::dontSendNotification);
                 softSlider.setValue (json::numberOr (binding["softVelocity"], 0.8), juce::dontSendNotification);
-                rows[5].shown = rows[6].shown = rows[7].shown = true;
+                row (RowId::rate).shown = row (RowId::accent).shown = row (RowId::soft).shown = true;
             }
             else if (stroke == "double" || stroke == "flam" || stroke == "drag")
             {
                 gapSlider.setValue (json::numberOr (binding["gapMs"], hvd::defaultGapMs (stroke.toStdString())), juce::dontSendNotification);
-                rows[8].shown = true;
+                row (RowId::gap).shown = true;
             }
             else if (stroke == "pattern")
             {
                 stepsEditor.setText (binding["steps"].toString(), false);
                 divisionCombo.setSelectedId (juce::roundToInt (json::numberOr (binding["division"], 4.0)), juce::dontSendNotification);
-                rows[9].shown = rows[10].shown = true;
+                row (RowId::steps).shown = row (RowId::division).shown = true;
             }
         }
         else if (action == "choke")
@@ -795,9 +799,9 @@ void KeysPage::showBinding()
             for (const auto& pad : pads)
                 names.add (padName (pad));
 
-            rows[2].caption.setText (ko ("멈출 패드"), juce::dontSendNotification);
+            row (RowId::pads).caption.setText (ko ("멈출 패드"), juce::dontSendNotification);
             padsButton.setButtonText (names.isEmpty() ? ko ("없음") : names.joinIntoString (", "));
-            rows[2].shown = true;
+            row (RowId::pads).shown = true;
         }
         else if (action == "pedal")
         {
@@ -827,8 +831,8 @@ void KeysPage::showBinding()
             showPair (heldSwap, binding["swap"]);
             showPair (releasedSwap, binding["releasedSwap"]);
 
-            for (const auto index : { 11, 12, 13, 14, 15 })
-                rows[static_cast<std::size_t> (index)].shown = true;
+            for (const auto id : { RowId::pressPad, RowId::releasePad, RowId::heldSwap, RowId::releasedSwap, RowId::splashPad })
+                row (id).shown = true;
         }
     }
 
