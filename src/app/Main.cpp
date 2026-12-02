@@ -1154,7 +1154,7 @@ bool checkBackups (const juce::File& temp, juce::String& report)
 }
 
 /** 프로그램에 물려 있는 키 배열 파일을 밖에서 고쳐 보고, 고치기 전의 내용이 남는지와 그것으로 되돌아가는지 본다.
-    (자체 검사의 키 배열은 임시 폴더에 따로 만든 것이라 사용자의 파일은 건드리지 않는다.) */
+    (자체 검사의 키 배열은 임시 폴더에 따로 만든 것이나 --keymap 파일의 사본이라 사용자의 파일은 건드리지 않는다.) */
 bool checkBackupRoundTrip (Session& session, juce::String& report)
 {
     report << "\n[backup and restore]\n";
@@ -2582,8 +2582,15 @@ private:
         auto options = headlessOptions();
 
         // 키 배열은 사용자가 고쳐 쓰는 파일이다. 아래에서 누르는 키들이 무엇을 치는지가 검사와 어긋나지 않도록,
-        // 검사는 자기 키 배열을 따로 만들어 쓴다 (실행할 때 --keymap을 주었으면 그것을 따른다).
-        if (options.keymapFile == juce::File())
+        // 검사는 자기 키 배열을 따로 만들어 쓴다. 실행할 때 --keymap을 주었으면 그 파일의 사본을 쓴다
+        // (검사가 키 배열을 고쳐 저장하므로 사용자의 파일은 읽기만 한다).
+        if (options.keymapFile != juce::File())
+        {
+            const auto copy = test->temp.getChildFile ("selftest-keymap.json");
+            options.keymapFile.copyFileTo (copy);
+            options.keymapFile = copy;
+        }
+        else
         {
             options.keymapFile = test->temp.getChildFile ("selftest-keymap.json");
             options.keymapFile.replaceWithText (R"({
