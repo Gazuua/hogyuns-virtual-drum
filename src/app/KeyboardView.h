@@ -38,7 +38,7 @@ public:
     /** 기능 키 줄 가운데 페달 스위치 왼쪽 (Esc ~ ScrLk). 화면이 잠깐 띠를 겹쳐 둘 때 쓴다. */
     juce::Rectangle<int> getFunctionRowArea() const;
 
-    /** 눌린 키가 바뀌었으면 다시 그린다. */
+    /** 눌린 키가 바뀌었으면 그 키 자리만 다시 그린다. */
     void refreshHeld();
 
     std::function<void (hvd::KeyCode)> onKeyClicked;
@@ -60,6 +60,7 @@ private:
     juce::Rectangle<float> boundsOf (float x, float y, float w, float h) const;
     juce::Rectangle<float> boundsOf (const Shape& shape) const    { return boundsOf (shape.x, shape.y, shape.w, shape.h); }
     const Shape* shapeAt (juce::Point<float> position) const;
+    void repaintKey (hvd::KeyCode key);
 
     std::vector<Cap> caps;
     std::vector<bool> heldShown;

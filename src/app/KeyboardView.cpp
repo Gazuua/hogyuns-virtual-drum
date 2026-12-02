@@ -176,9 +176,16 @@ void KeyboardView::setSelected (hvd::KeyCode key)
 {
     if (selected != key)
     {
-        selected = key;
-        repaint();
+        repaintKey (std::exchange (selected, key));
+        repaintKey (key);
     }
+}
+
+void KeyboardView::repaintKey (hvd::KeyCode key)
+{
+    for (const auto& shape : shapes())
+        if (shape.code == key)
+            repaint (boundsOf (shape).getSmallestIntegerContainer().expanded (2));
 }
 
 void KeyboardView::refreshHeld()
@@ -186,8 +193,7 @@ void KeyboardView::refreshHeld()
     if (isKeyHeld == nullptr)
         return;
 
-    auto changed = false;
-
+    // 바뀐 키 자리만 다시 그린다. 빠르게 치면 1초에 수십 번 불린다.
     for (const auto& shape : shapes())
     {
         const auto held = isKeyHeld (shape.code);
@@ -195,12 +201,9 @@ void KeyboardView::refreshHeld()
         if (heldShown[shape.code] != held)
         {
             heldShown[shape.code] = held;
-            changed = true;
+            repaint (boundsOf (shape).getSmallestIntegerContainer().expanded (2));
         }
     }
-
-    if (changed)
-        repaint();
 }
 
 void KeyboardView::paint (juce::Graphics& g)
@@ -213,8 +216,13 @@ void KeyboardView::paint (juce::Graphics& g)
 
     for (const auto& shape : shapes())
     {
-        const auto& cap = caps[shape.code];
         const auto bounds = boundsOf (shape);
+
+        // 다시 그릴 자리 밖의 키는 건너뛴다 (글자 배치가 비싸다).
+        if (! g.clipRegionIntersects (bounds.getSmallestIntegerContainer().expanded (1)))
+            continue;
+
+        const auto& cap = caps[shape.code];
         const auto held = heldShown[shape.code];
         const auto bound = cap.text.isNotEmpty();
 
