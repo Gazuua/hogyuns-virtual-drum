@@ -78,7 +78,17 @@ GamePage::GamePage (Session& sessionToUse)
       runner (sessionToUse)
 {
     highway.setRunner (&runner);
-    highway.onLaneClicked = [this] (int index, bool right) { mouse.handleClick (0, index, right); };
+
+    // 패드가 없는 레인은 입력 스레드의 자리 목록에도 없다(publishLaneTargets). 그 클릭을 넘기면 MouseRouter가
+    // 입력 스레드가 놓친 클릭으로 세어, 몇 번 누르면 마우스를 입력 스레드에 맡기는 것을 그만둔다.
+    highway.onLaneClicked = [this] (int index, bool right)
+    {
+        const auto areas = highway.getClickAreas();
+
+        if (juce::isPositiveAndBelow (index, static_cast<int> (areas.size()))
+            && runner.getPreferredPad (areas[static_cast<std::size_t> (index)].lane) >= 0)
+            mouse.handleClick (0, index, right);
+    };
     addChildComponent (highway);
 
     // 위 줄: 음악 폴더(이름만, 전체 경로는 툴팁) · [채보] [폴더 바꾸기] [새로 고침]
