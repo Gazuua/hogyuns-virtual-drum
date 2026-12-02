@@ -674,12 +674,22 @@ bool checkKitOffline (const juce::File& kitFile, juce::String& report)
 
     for (int pad = 0; pad < static_cast<int> (loaded.kit->pads.size()); ++pad)
     {
+        const auto& settings = loaded.kit->pads[static_cast<std::size_t> (pad)];
+        const auto name = juce::String (settings.id).paddedRight (' ', 14);
+
+        // 믹서에서 음량을 0으로 내린 패드는 소리가 안 나는 것이 맞다. 사용자가 고친 값이라 실패로 치지 않는다.
+        if (settings.volume <= 0.0f)
+        {
+            report << name << " skipped (volume 0)\n";
+            continue;
+        }
+
         const auto soft = playPeak (pad, 0.3f);
         const auto hard = playPeak (pad, 1.0f);
-        const auto padOk = soft > 0.0f && hard > soft;
+        const auto padOk = soft > 0.0f && (hard > soft || (settings.velocityCurve <= 0.0f && hard >= soft));    // 곡선 0이면 세기와 상관없이 같다
         ok = ok && padOk;
 
-        report << juce::String (loaded.kit->pads[static_cast<std::size_t> (pad)].id).paddedRight (' ', 14)
+        report << name
                << " soft " << juce::String (juce::Decibels::gainToDecibels (soft), 1).paddedLeft (' ', 6) << " dB"
                << "   hard " << juce::String (juce::Decibels::gainToDecibels (hard), 1).paddedLeft (' ', 6) << " dB"
                << (padOk ? "" : "   FAILED") << "\n";
@@ -893,6 +903,26 @@ bool writeSineWav (const juce::File& file, double seconds, double sampleRate)
                                                                                      .withBitsPerSample (16));
 
     return writer != nullptr && writer->writeFromAudioSampleBuffer (buffer, 0, frames);
+}
+
+/** 믹서에서 음량을 0으로 내렸거나 세기 곡선이 0인 패드가 있어도 킷 재생 검사가 실패하지 않는지 (사용자가 고칠 수 있는 값이다). */
+bool checkQuietPads (const juce::File& temp, juce::String& report)
+{
+    const auto folder = temp.getChildFile ("quiet-kit");
+    folder.createDirectory();
+    writeSineWav (folder.getChildFile ("tone.wav"), 0.2, 48000.0);
+    folder.getChildFile ("kit.json").replaceWithText (R"({"name": "quiet", "pads": [
+        {"id": "kick", "name": "Kick", "volume": 0, "samples": ["tone.wav"]},
+        {"id": "snare", "name": "Snare", "velocityCurve": 0, "samples": ["tone.wav"]}]})");
+
+    juce::String details;
+    const auto ok = checkKitOffline (folder.getChildFile ("kit.json"), details);
+    report << (ok ? "ok      " : "FAILED  ") << "a pad turned down to 0 or with a flat velocity curve is not a failure\n";
+
+    if (! ok)
+        report << details;
+
+    return ok;
 }
 
 /** 소리 파일의 길이(초)와 최대 크기를 잰다. 못 읽으면 길이가 0이다. */
@@ -2615,6 +2645,7 @@ private:
         const auto kitFile = options.dataRoot.getChildFile ("kits").getChildFile ("default").getChildFile ("kit.json");
         test->ok = checkKitLoading (kitFile, test->temp, test->report) && test->ok;
         test->ok = checkKitOffline (kitFile, test->report) && test->ok;
+        test->ok = checkQuietPads (test->temp, test->report) && test->ok;
         test->ok = checkDocuments (options.dataRoot, test->temp, test->report) && test->ok;
         test->ok = checkBackups (test->temp, test->report) && test->ok;
         test->ok = checkChartLibrary (test->temp, test->report) && test->ok;
