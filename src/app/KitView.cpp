@@ -955,18 +955,21 @@ void KitView::mouseDrag (const juce::MouseEvent& event)
 
 void KitView::mouseUp (const juce::MouseEvent&)
 {
-    if (editing && dragged >= 0 && onItemChanged)
-        onItemChanged (dragged);
-
-    if (editing)
+    // 연주 중의 클릭은 다시 그릴 것이 없다. 번쩍임과 멈춤은 flash(), damp()가 제자리만 다시 그린다.
+    if (! editing)
     {
-        // 옮긴 뒤에는 멀고 가까운 순서가 달라졌을 수 있다.
-        std::stable_sort (drawOrder.begin(), drawOrder.end(),
-                          [this] (int a, int b) { return items[static_cast<std::size_t> (a)].y < items[static_cast<std::size_t> (b)].y; });
-        labelsDirty = true;
-        stageDirty = true;
+        dragged = -1;
+        return;
     }
 
+    if (dragged >= 0 && onItemChanged)
+        onItemChanged (dragged);
+
+    // 옮긴 뒤에는 멀고 가까운 순서가 달라졌을 수 있다.
+    std::stable_sort (drawOrder.begin(), drawOrder.end(),
+                      [this] (int a, int b) { return items[static_cast<std::size_t> (a)].y < items[static_cast<std::size_t> (b)].y; });
+    labelsDirty = true;
+    stageDirty = true;
     dragged = -1;
     repaintAll();
 }
