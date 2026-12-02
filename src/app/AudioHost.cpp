@@ -162,7 +162,7 @@ juce::String AudioHost::start (bool rememberSettings)
 
     openError = error;
     lastWatchMs = juce::Time::getMillisecondCounter();
-    lastWatchCallbacks = callbackCount.load (std::memory_order_relaxed);
+    lastWatchCallbacks = callbackSerial.load (std::memory_order_relaxed);
     stalledChecks = failedReopens = 0;
     nextReopenMs = lastWatchMs;
     started = true;
@@ -343,7 +343,7 @@ void AudioHost::watchDevice (bool now)
         return;
 
     lastWatchMs = nowMs;
-    const auto callbacks = callbackCount.load (std::memory_order_relaxed);
+    const auto callbacks = callbackSerial.load (std::memory_order_relaxed);    // resetCounters()가 되돌리지 않는 수
     const auto done = callbacks - lastWatchCallbacks;
     lastWatchCallbacks = callbacks;
 
@@ -351,12 +351,12 @@ void AudioHost::watchDevice (bool now)
     const auto playing = device != nullptr && device->isPlaying();
 
     // 장치가 열려 있는데 콜백이 기대의 절반도 오지 않는 1초가 이어지면 멈춘 것이다. 독점 모드에서 스트림이 무효가 되면
-    // (잠자기 뒤, 드라이버 재시작) 장치는 열린 채 1초에 한 번만 돈다. 세는 값을 0으로 되돌렸으면(검사) 그 1초는 건너뛴다.
+    // (잠자기 뒤, 드라이버 재시작) 장치는 열린 채 1초에 한 번만 돈다.
     if (! playing)
     {
         stalledChecks = 0;
     }
-    else if (done >= 0 && elapsedMs >= 500)
+    else if (elapsedMs >= 500)
     {
         const auto perSecond = device->getCurrentSampleRate() / juce::jmax (1, device->getCurrentBufferSizeSamples());
         stalledChecks = done < perSecond * elapsedMs / 1000.0 * 0.5 ? stalledChecks + 1 : 0;
@@ -394,7 +394,7 @@ void AudioHost::reopen()
     manager.closeAudioDevice();
     openError = manager.initialise (0, 2, wanted.get(), true);
     stalledChecks = 0;
-    lastWatchCallbacks = callbackCount.load (std::memory_order_relaxed);
+    lastWatchCallbacks = callbackSerial.load (std::memory_order_relaxed);
     ++reopenCount;
 }
 

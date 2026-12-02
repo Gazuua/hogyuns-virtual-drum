@@ -185,7 +185,7 @@ private:
     bool choosing = false;                       // 설정 창이 열려 있다
     juce::String openError;                      // 마지막으로 장치를 열 때 난 오류
     juce::uint32 lastWatchMs = 0, nextReopenMs = 0;
-    int lastWatchCallbacks = 0;
+    std::uint32_t lastWatchCallbacks = 0;
     int stalledChecks = 0;                       // 콜백이 기대의 절반도 오지 않은 1초가 이어진 수
     int failedReopens = 0, reopenCount = 0;
 
@@ -195,7 +195,7 @@ private:
     std::atomic<bool> outputMuted { false };
     std::atomic<int> callbackCount { 0 };
     std::atomic<int> lateCallbacks { 0 };
-    std::atomic<std::uint32_t> callbackSerial { 0 };    // 녹음을 멈출 때 콜백이 한 바퀴 돌았는지 확인하는 데 쓴다
+    std::atomic<std::uint32_t> callbackSerial { 0 };    // 되돌리지 않는 콜백 수. 녹음을 멈출 때와 장치 살피기가 쓴다
 
     // 조각마다의 엔진 시계와 반주 위치의 짝. 오디오 스레드가 쓰고 화면 스레드가 읽는다.
     hvd::SyncRing<TrackSync, 1024> syncs;
