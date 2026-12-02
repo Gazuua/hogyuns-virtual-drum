@@ -332,7 +332,8 @@ MixerPage::MixerPage (Session& sessionToUse)
 
     // 이펙트 켜기/끄기: 값은 그대로 두고 잠깐 꺼서 견줘 듣는다 (파일에는 적지 않는다).
     ui::setupToggle (*this, fxToggle, ko ("이펙트"), [this] { setFxBypassed (! fxToggle.getToggleState()); }, true);
-    fxToggle.setTooltip (ko ("끄면 값은 두고 이펙트만 잠깐 뺀다"));
+    fxToggle.setTooltip (ko ("끄면 값은 두고 이펙트만 잠깐 뺀다. 믹서를 떠나면 다시 켜진다"));
+    fxToggle.setComponentID ("fxToggle");
 
     ui::setupButton (*this, resetFxButton, ko ("초기화"), [this] { resetFx(); });
     ui::setButtonKind (resetFxButton, ui::ButtonKind::danger);
@@ -349,6 +350,14 @@ MixerPage::~MixerPage()
     // 잠깐 꺼 둔 이펙트를 되살린다 (화면이 사라진 뒤에도 꺼진 채로 남지 않게).
     if (fxBypassed)
         session.getEngine().setFxSettings (session.getKitDocument().getFx());
+}
+
+void MixerPage::pageHidden()
+{
+    // 견줘 들으려고 잠깐 끈 이펙트는 믹서를 떠나면 되살린다. 잊고 꺼진 소리로 연주하지 않게.
+    // 뮤트·솔로는 일부러 남겨 둘 수 있어 그대로 두고, 상태 줄에 보인다.
+    if (fxBypassed)
+        setFxBypassed (false);
 }
 
 void MixerPage::paint (juce::Graphics& g)

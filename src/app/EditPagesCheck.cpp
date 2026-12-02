@@ -306,5 +306,43 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
         expect (std::abs (session.getKitDocument().getFx().eqLowDb - 15.0f) < 1.0e-4f, "moving the reverb keeps the EQ value");
     }
 
+    // 믹서에서 잠깐 끈 이펙트는 믹서를 떠나면 되살아난다. 뮤트·솔로는 남지만 상태 줄에 보인다.
+    {
+        main.showPage (mixerIndex);
+
+        if (auto* fxToggle = findById<juce::Button> (mixerPage, "fxToggle"))
+            fxToggle->setToggleState (false, juce::sendNotificationSync);
+
+        const auto bypassed = session.getFx() == hvd::FxSettings {};
+        main.showPage (0);
+        expect (bypassed && session.getFx() == session.getKitDocument().getFx() && ! (session.getFx() == hvd::FxSettings {}),
+                "effects turned off for a moment come back when leaving the mixer");
+
+        session.setPadSolo (0, true);
+        main.refreshStatus();
+        auto soloShown = false;
+
+        for (auto* child : main.getChildren())
+            if (auto* label = dynamic_cast<juce::Label*> (child); label != nullptr && label->getText().contains (ko ("솔로")))
+                soloShown = true;
+
+        expect (soloShown, "a solo left on in the mixer shows in the status line");
+
+        // 킷 화면에서 고른 패드(킥이 아닌 패드)가 솔로 때문에 조용하면 들어 보기 옆에 알린다.
+        main.showPage (kitIndex);
+
+        if (auto* list = findFirst<juce::ListBox> (kitPage))
+            list->selectRow (1);
+
+        auto noteShown = false;
+
+        for (auto* child : kitPage.getChildren())
+            if (auto* label = dynamic_cast<juce::Label*> (child); label != nullptr && label->getText() == ko ("다른 패드 솔로"))
+                noteShown = true;
+
+        expect (noteShown, "the kit page tells that the pad is silent because of a solo");
+        session.setPadSolo (0, false);
+    }
+
     return ok;
 }

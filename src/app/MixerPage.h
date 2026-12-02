@@ -31,6 +31,7 @@ public:
 
     void tick() override;
     void pageShown() override    { rebuild(); }    // 킷 화면에서 바꾼 음량 등을 다시 읽는다
+    void pageHidden() override;
     void resized() override;
     void paint (juce::Graphics&) override;
 

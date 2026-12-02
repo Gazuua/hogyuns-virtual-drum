@@ -635,6 +635,21 @@ void MainComponent::refreshStatus()
     {
         const auto mapping = session.getMapping();
         text << fromUtf8 (kit->name) << ui::separator() << (mapping != nullptr ? fromUtf8 (mapping->name) : ko ("키 배열 없음"));
+
+        // 믹서에서 건 뮤트·솔로는 화면을 떠나도 남는다. 소리가 안 나는 까닭을 여기서 볼 수 있게 한다.
+        auto mutedPads = 0, soloPads = 0;
+
+        for (int pad = 0; pad < static_cast<int> (kit->pads.size()); ++pad)
+        {
+            mutedPads += session.isPadMuted (pad) ? 1 : 0;
+            soloPads += session.isPadSolo (pad) ? 1 : 0;
+        }
+
+        if (soloPads > 0)
+            text << ui::separator() << ko ("솔로 ") << soloPads;
+
+        if (mutedPads > 0)
+            text << ui::separator() << ko ("뮤트 ") << mutedPads;
     }
     else
     {

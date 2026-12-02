@@ -67,7 +67,7 @@ private:
     bool hasSamples = false;        // 고른 패드에 샘플이 있는지
     bool fileDragOver = false;      // 소리 파일을 끌고 들어와 있는지
 
-    juce::Label kitInfo, padTitle, previewCaption;
+    juce::Label kitInfo, padTitle, previewCaption, silencedNote;
     juce::Rectangle<int> listPanel, editorPanel, editorArea;    // paint가 칸 바탕을 그리는 자리, 편집 칸 안쪽
     juce::ListBox padList { {}, this };
     juce::TextButton addPadButton, removePadButton;

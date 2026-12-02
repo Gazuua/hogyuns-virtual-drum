@@ -62,6 +62,11 @@ KitPage::KitPage (Session& sessionToUse)
     softButton.setTooltip (ko ("약하게"));
     mediumButton.setTooltip (ko ("중간"));
     hardButton.setTooltip (ko ("세게"));
+    // 믹서에서 건 뮤트·솔로 때문에 이 패드가 들리지 않으면 들어 보기 옆에 알린다.
+    ui::setupLabel (*this, silencedNote, {}, ui::Text::warning);
+    silencedNote.setJustificationType (juce::Justification::centredRight);
+    silencedNote.setTooltip (ko ("믹서에서 풉니다"));
+
     softButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     mediumButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     hardButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
@@ -272,6 +277,12 @@ void KitPage::layoutEditor()
     previewCaption.setBounds (title.removeFromRight (ui::textWidth (previewCaption) + 4));
     title.removeFromRight (ui::space::large);
 
+    if (silencedNote.getText().isNotEmpty())
+    {
+        silencedNote.setBounds (title.removeFromRight (ui::textWidth (silencedNote) + 4));
+        title.removeFromRight (ui::space::large);
+    }
+
     padTitle.setBounds (title.removeFromLeft (juce::jmin (title.getWidth() - 96, ui::textWidth (padTitle) + ui::space::small)));
     renamePadButton.setBounds (title.removeFromLeft (92));
 
@@ -454,6 +465,17 @@ void KitPage::showPad()
     padTitle.setText (hasPad && kit != nullptr ? fromUtf8 (kit->pads[static_cast<std::size_t> (selectedPad)].name) : ko ("패드 없음"),
                       juce::dontSendNotification);
     padTitle.setTooltip (hasPad ? id : juce::String());
+
+    // 뮤트했거나 다른 패드를 솔로로 둔 패드는 들어 봐도 조용하다.
+    auto anySolo = false;
+
+    for (int pad = 0; pad < getNumRows(); ++pad)
+        anySolo = anySolo || session.isPadSolo (pad);
+
+    silencedNote.setText (! hasPad ? juce::String()
+                                   : session.isPadMuted (selectedPad) ? ko ("믹서에서 뮤트")
+                                   : anySolo && ! session.isPadSolo (selectedPad) ? ko ("다른 패드 솔로") : juce::String(),
+                          juce::dontSendNotification);
 
     for (auto& field : fields)
     {
