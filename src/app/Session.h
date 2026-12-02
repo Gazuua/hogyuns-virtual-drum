@@ -175,6 +175,11 @@ public:
     juce::String restoreKitBackup (const juce::File& backup);
     juce::String restoreKeymapBackup (const juce::File& backup);
 
+    /** 한 번에 많이 바꾸는 동작(기본 배치로, 이펙트 초기화, 패드 삭제, 샘플 교체, 키 동작 삭제) 바로 앞에 부른다.
+        미뤄 둔 편집을 먼저 저장하고, 지금 파일을 20초 규칙과 상관없이 백업으로 남긴다. */
+    void keepKitBackup();
+    void keepKeymapBackup();
+
     //==============================================================================
     // 키 배열
     juce::File getKeymapsFolder() const                      { return dataRoot.getChildFile ("keymaps"); }
@@ -381,6 +386,7 @@ private:
     };
 
     void noteContent (const juce::File& file, Remembered& remembered, bool evenIfRecent = false);
+    void keepBackupNow (const juce::File& file, Remembered& remembered);
     juce::String restoreBackup (const juce::File& backup, const juce::File& target, Remembered& remembered);
 
     juce::File dataRoot;

@@ -319,6 +319,7 @@ void PlayPage::confirmResetLayout()
 
 void PlayPage::resetLayout()
 {
+    session.keepKitBackup();
     kitlayout::clearAll (session.getKitDocument());
     session.saveKit (false);
     rebuild();

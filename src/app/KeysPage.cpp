@@ -860,6 +860,7 @@ void KeysPage::removeBinding()
 {
     if (const auto index = currentBindingIndex(); index >= 0)
     {
+        session.keepKeymapBackup();
         session.getKeymapDocument().removeBinding (index);
         selectedSlot = 0;
         commit();

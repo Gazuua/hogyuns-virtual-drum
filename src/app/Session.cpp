@@ -913,6 +913,31 @@ juce::String Session::restoreBackup (const juce::File& backup, const juce::File&
     return {};
 }
 
+void Session::keepKitBackup()
+{
+    if (kitEdited)
+        saveKit (false);
+
+    keepBackupNow (getKitFile(), rememberedKit);
+}
+
+void Session::keepKeymapBackup()
+{
+    if (std::exchange (keymapEdited, false))
+        saveKeymap();
+
+    keepBackupNow (keymapFile, rememberedKeymap);
+}
+
+void Session::keepBackupNow (const juce::File& file, Remembered& remembered)
+{
+    if (! backups.isEnabled() || ! file.existsAsFile())
+        return;
+
+    noteContent (file, remembered);    // 밖에서 고친 것이 있으면 그 앞의 내용은 보통 규칙대로 남긴다
+    backups.keep (file, remembered.text, true);
+}
+
 juce::String Session::restoreKitBackup (const juce::File& backup)
 {
     const auto error = restoreBackup (backup, getKitFile(), rememberedKit);

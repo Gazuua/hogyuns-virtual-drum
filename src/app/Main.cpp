@@ -830,9 +830,10 @@ bool checkBackupRoundTrip (Session& session, juce::String& report)
     return ok;
 }
 
-/** 킷이나 키 배열 파일을 읽지 못할 때: 그 킷은 고르지 않고, 화면에서 고쳐도 읽지 못한 파일을 예전 내용으로 덮지 않고,
-    킷을 다시 읽어도 키가 죽지 않는다. 작은 킷과 키 배열을 임시 폴더에 만들어 세션을 따로 연다. */
-bool checkUnreadableFiles (const juce::File& temp, juce::String& report)
+/** 작은 킷과 키 배열을 임시 폴더에 만들어 세션을 따로 열고, 사용자의 파일을 지키는 일들을 본다.
+    - 읽지 못하는 킷은 고르지 않고, 읽지 못한 파일을 화면에서 고쳐도 예전 내용으로 덮지 않고, 킷을 다시 읽어도 키가 죽지 않는다.
+    - 한 번에 많이 바꾸는 동작 바로 앞의 상태는 20초 규칙과 상관없이 백업으로 남는다. */
+bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
 {
     report << "\n[unreadable kit and keymap]\n";
     auto ok = true;
@@ -869,6 +870,7 @@ bool checkUnreadableFiles (const juce::File& temp, juce::String& report)
     options.startKeyboard = false;
     options.musicFolder = root;
     options.chartsFolder = root.getChildFile ("charts");
+    options.backupsFolder = root.getChildFile ("backups");
 
     Session session (options);
     expect (session.getKit() != nullptr && session.getMapping() != nullptr, "the small kit and the keymap are in use");
@@ -910,6 +912,42 @@ bool checkUnreadableFiles (const juce::File& temp, juce::String& report)
     session.reloadKit();
     session.setPadValue (0, "volume", 0.25);
     expect (session.saveKit (false) && kitFile.loadFileAsString().contains ("0.25"), "an edit is saved again once the kit file reads");
+
+    // 4. 한 번에 많이 바꾸는 동작(여기서는 이펙트 초기화) 바로 앞의 상태는, 바로 전 백업과 20초 안이라도 남는다.
+    report << "\n[backup before a big change]\n";
+    const auto& backups = session.getBackups();
+    const auto isRecent = [] (const std::vector<FileBackups::Entry>& entries)
+    {
+        return ! entries.empty() && (juce::Time::getCurrentTime() - entries.front().time).inSeconds() < 20.0;
+    };
+
+    session.setPadValue (0, "volume", 0.5);
+    session.saveKit (false);
+    session.setPadValue (0, "volume", 0.75);
+    session.saveKit (false);
+    const auto beforeReset = kitFile.loadFileAsString();
+    expect (isRecent (backups.list (kitFile)) && backups.list (kitFile).front().file.loadFileAsString() != beforeReset,
+            "the last kit edit has no backup yet (a backup was kept less than 20 seconds ago)");
+
+    session.keepKitBackup();
+    session.setFx ({});
+    session.saveKit (false);
+    expect (kitFile.loadFileAsString() != beforeReset && backups.list (kitFile).front().file.loadFileAsString() == beforeReset,
+            "the kit right before a reset is kept");
+
+    // 키 배열: 아직 저장하지 않은 편집까지 남는다 (편집하고 바로 키 동작을 지운 경우).
+    session.getKeymapDocument().setBindingProperty (0, "note", "edited right before removal");
+    session.markKeymapEdited();
+    expect (isRecent (backups.list (keymapFile)), "a keymap backup was kept less than 20 seconds ago");
+
+    session.keepKeymapBackup();
+    session.getKeymapDocument().removeBinding (0);
+    session.markKeymapEdited();
+    session.poll();
+    const auto keymapBackups = backups.list (keymapFile);
+    expect (! keymapFile.loadFileAsString().contains ("Space") && ! keymapBackups.empty()
+                && keymapBackups.front().file.loadFileAsString().contains ("edited right before removal"),
+            "the keymap right before a removal is kept, with the edit not yet saved");
 
     return ok;
 }
@@ -2329,8 +2367,8 @@ private:
         test->earlyLog = nullptr;    // 세션을 읽으므로 세션보다 먼저
         headless = nullptr;
 
-        // 16. 읽지 못하는 킷과 키 배열. 세션을 따로 열므로 화면 세션을 닫은 뒤에 한다 (오디오 장치를 겹쳐 열지 않게).
-        test->ok = checkUnreadableFiles (test->temp, test->report) && test->ok;
+        // 16. 읽지 못하는 킷과 키 배열, 큰 변경 앞의 백업. 세션을 따로 열므로 화면 세션을 닫은 뒤에 한다 (오디오 장치를 겹쳐 열지 않게).
+        test->ok = checkSmallKitFiles (test->temp, test->report) && test->ok;
 
         test->report << "\nresult: " << (test->ok ? "ALL OK" : "FAILED") << "\n";
         writeReport (test->reportPath, test->report);

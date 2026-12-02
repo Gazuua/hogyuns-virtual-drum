@@ -534,6 +534,7 @@ void MixerPage::resetFx()
 {
     ui::confirm (this, ko ("이펙트 초기화"), ko ("EQ, 컴프레서, 리버브를 처음 값으로 되돌립니다."), ko ("초기화"), [this]
     {
+        session.keepKitBackup();
         session.setFx ({});
         session.markKitEdited();
 

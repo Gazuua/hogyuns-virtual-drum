@@ -567,6 +567,9 @@ void KitPage::applySamples (const juce::Array<juce::File>& files, bool append)
     if (id.isEmpty() || files.isEmpty())
         return;
 
+    if (! append)
+        session.keepKitBackup();    // 교체는 패드의 레이어를 통째로 바꾼다
+
     if (const auto error = session.getKitDocument().setPadSamples (id, files, append); error.isNotEmpty())
     {
         ui::showMessage (ko ("샘플을 바꾸지 못했습니다"), error);
@@ -640,6 +643,7 @@ void KitPage::removePad()
                  padTitle.getText() + ko (" 패드를 킷에서 지울까요? 샘플 파일은 지우지 않습니다."), ko ("삭제"),
                  [this, id]
                  {
+                     session.keepKitBackup();
                      session.getKitDocument().removePad (id);
                      session.saveKit (true);
                  },
