@@ -2532,6 +2532,7 @@ private:
         {
             s.poll();
             s.stopTake();
+            const auto readWhileOpen = measureAudioFile (test->temp.getChildFile ("recording.wav")).first;    // 녹음 중에도 머리의 길이를 고쳐 둔다
             s.getAudio().stopRecording();
 
             auto& audio = s.getAudio();
@@ -2561,6 +2562,9 @@ private:
             test->report << "recorded " << juce::String (seconds, 2) << " s, peak "
                          << juce::String (juce::Decibels::gainToDecibels (recordedPeak), 1) << " dB\n";
             test->expect (seconds > 1.5 && recordedPeak > 0.01f, "WAV recording contains the drums");
+            test->report << "read while recording: " << juce::String (readWhileOpen, 2) << " s\n";
+            test->expect (readWhileOpen >= 1.0 && readWhileOpen <= seconds, "a recording in progress reads back up to the last second");
+            test->expect (s.getAudio().getDroppedSeconds() == 0.0, "nothing was dropped from the recording");
             test->expect (test->takeHits == hits, "take recorded every hit");
 
             // 7. 반주: 사인파 파일을 만들어 열고 재생한다.

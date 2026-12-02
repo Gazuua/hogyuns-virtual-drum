@@ -419,7 +419,7 @@ private:
     std::optional<hvd::MappingSpec> keymapSpec;    // 마지막으로 읽은 키 배열. 파일을 못 읽는 동안 킷이 바뀌면 이것을 새 킷에 붙인다
 
     juce::Time kitFileTime, keymapFileTime;
-    juce::StringArray kitMessages, keymapMessages, messages;
+    juce::StringArray kitMessages, keymapMessages, recordingMessages, messages;
     int pollCount = 0;
 
     // 마우스를 놓은 뒤에 저장할 것 (화면 스레드)

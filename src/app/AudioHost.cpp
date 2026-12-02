@@ -13,7 +13,99 @@ constexpr int scratchFrames = 4096;    // 이보다 큰 장치 버퍼는 나눠�
 
 using hvd::softClip;
 
+constexpr int recordFifoFrames = 131072;    // 48kHz에서 2.7초. 디스크가 그보다 오래 밀리면 그 조각은 빠진다
+
 } // namespace
+
+/** 녹음 파일 쓰기. 오디오 스레드는 잠금 없는 버퍼(AbstractFifo)에 넣기만 하고, 기록 스레드가 5ms마다 꺼내 디스크에 쓴다.
+    JUCE의 ThreadedWriter는 넣을 때마다 기록 스레드를 깨우느라 뮤텍스를 잡아서 쓰지 않는다. */
+class AudioHost::Recorder final : private juce::TimeSliceClient
+{
+public:
+    Recorder (std::unique_ptr<juce::AudioFormatWriter> fileWriter, juce::TimeSliceThread& threadToUse, int flushEveryFrames)
+        : fifo (recordFifoFrames),
+          buffer (2, recordFifoFrames),
+          writer (std::move (fileWriter)),
+          thread (threadToUse),
+          flushInterval (flushEveryFrames)
+    {
+        thread.addTimeSliceClient (this);
+    }
+
+    ~Recorder() override
+    {
+        thread.removeTimeSliceClient (this);    // 하던 쓰기가 끝날 때까지 기다린다
+
+        while (drain() > 0)
+        {
+        }
+
+        writer.reset();    // 머리에 길이를 적고 파일을 닫는다
+    }
+
+    /** 오디오 스레드. 자리가 모자라면 넣지 않고 false. */
+    bool write (const float* left, const float* right, int numFrames) noexcept
+    {
+        if (fifo.getFreeSpace() < numFrames)
+            return false;
+
+        const auto scope = fifo.write (numFrames);
+        const auto copy = [this, left, right] (int start, int size, int from)
+        {
+            if (size > 0)
+            {
+                buffer.copyFrom (0, start, left + from, size);
+                buffer.copyFrom (1, start, right + from, size);
+            }
+        };
+
+        copy (scope.startIndex1, scope.blockSize1, 0);
+        copy (scope.startIndex2, scope.blockSize2, scope.blockSize1);
+        return true;
+    }
+
+private:
+    int useTimeSlice() override
+    {
+        drain();
+        return 5;    // 깨우지 않아도 5ms 뒤에 다시 부른다
+    }
+
+    /** 버퍼에 든 것을 파일에 쓴다. 쓴 프레임 수. 기록 스레드(멈춘 뒤에는 화면 스레드)만 부른다. */
+    int drain()
+    {
+        const auto ready = fifo.getNumReady();
+
+        if (ready <= 0)
+            return 0;
+
+        {
+            const auto scope = fifo.read (ready);
+
+            if (scope.blockSize1 > 0)
+                writer->writeFromAudioSampleBuffer (buffer, scope.startIndex1, scope.blockSize1);
+
+            if (scope.blockSize2 > 0)
+                writer->writeFromAudioSampleBuffer (buffer, scope.startIndex2, scope.blockSize2);
+        }
+
+        // 머리의 길이를 고쳐 둔다. 녹음 중에 프로그램이 죽어도 그때까지의 소리가 빈 파일로 보이지 않게.
+        if ((sinceFlush += ready) >= flushInterval)
+        {
+            writer->flush();
+            sinceFlush = 0;
+        }
+
+        return ready;
+    }
+
+    juce::AbstractFifo fifo;
+    juce::AudioBuffer<float> buffer;
+    std::unique_ptr<juce::AudioFormatWriter> writer;
+    juce::TimeSliceThread& thread;
+    const int flushInterval;
+    int sinceFlush = 0;
+};
 
 AudioHost::AudioHost (hvd::Engine& engineToUse, hvd::TrackPlayer& trackToUse)
     : engine (engineToUse),
@@ -221,21 +313,23 @@ juce::String AudioHost::startRecording (const juce::File& file, bool includeTrac
         writerThread.startThread();
 
     // 디스크에는 따로 둔 스레드가 쓴다. 오디오 스레드는 잠금 없는 버퍼에 넣기만 한다.
-    writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (fileWriter.release(), writerThread, 131072);
+    recorder = std::make_unique<Recorder> (std::move (fileWriter), writerThread, juce::roundToInt (status.sampleRate));
     recordingFile = file;
     recordingSampleRate = status.sampleRate;
     recordedFrames.store (0, std::memory_order_relaxed);
+    droppedFrames.store (0, std::memory_order_relaxed);
+    recordingCut.store (false, std::memory_order_relaxed);
     recordIncludesTrack.store (includeTrack, std::memory_order_relaxed);
-    activeWriter.store (writer.get(), std::memory_order_release);
+    activeRecorder.store (recorder.get(), std::memory_order_release);
     return {};
 }
 
 void AudioHost::stopRecording()
 {
-    if (writer == nullptr)
+    if (recorder == nullptr)
         return;
 
-    activeWriter.store (nullptr, std::memory_order_release);
+    activeRecorder.store (nullptr, std::memory_order_release);
 
     // 오디오 콜백이 이 기록기를 쓰고 있을 수 있으므로, 콜백이 두 번 지나갈 때까지 기다린 뒤에 닫는다.
     if (manager.getCurrentAudioDevice() != nullptr)
@@ -246,7 +340,12 @@ void AudioHost::stopRecording()
             juce::Thread::sleep (2);
     }
 
-    writer.reset();    // 남은 내용을 디스크에 쓰고 파일을 닫는다
+    recorder.reset();    // 남은 내용을 디스크에 쓰고 파일을 닫는다
+}
+
+double AudioHost::getDroppedSeconds() const noexcept
+{
+    return static_cast<double> (droppedFrames.load (std::memory_order_relaxed)) / recordingSampleRate;
 }
 
 AudioHost::TrackSync AudioHost::getTrackSync() const noexcept
@@ -272,6 +371,14 @@ void AudioHost::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
     const auto sampleRate = device != nullptr ? device->getCurrentSampleRate() : 48000.0;
     const auto bufferSize = device != nullptr ? device->getCurrentBufferSizeSamples() : 0;
+
+    // 녹음 중에 장치가 다른 샘플레이트로 다시 열리면 녹음을 끊는다. 파일 머리의 샘플레이트는 바꿀 수 없다.
+    // 콜백이 다시 돌기 전이라 새 레이트의 소리는 한 조각도 들어가지 않는다. 파일은 Session이 닫고 알린다.
+    if (activeRecorder.load (std::memory_order_relaxed) != nullptr && sampleRate != recordingSampleRate)
+    {
+        activeRecorder.store (nullptr, std::memory_order_release);
+        recordingCut.store (true, std::memory_order_relaxed);
+    }
 
     engine.prepare (sampleRate);
     track.prepare (sampleRate);
@@ -342,10 +449,10 @@ void AudioHost::processChunk (float* const* outputs, int numOutputChannels, int 
     // 곡의 음량이 출렁이므로 드럼에만 건다. 미리 보기가 없어서 지연은 늘지 않는다.
     drumLimiter.process (left, right, numSamples);
 
-    auto* recorder = activeWriter.load (std::memory_order_acquire);
+    auto* writing = activeRecorder.load (std::memory_order_acquire);
     const auto withTrack = recordIncludesTrack.load (std::memory_order_relaxed);
 
-    const auto record = [this, recorder, left, right, count, numSamples]() noexcept
+    const auto record = [this, writing, left, right, count, numSamples]() noexcept
     {
         for (std::size_t i = 0; i < count; ++i)
         {
@@ -353,12 +460,14 @@ void AudioHost::processChunk (float* const* outputs, int numOutputChannels, int 
             recordRight[i] = softClip (right[i]);
         }
 
-        const float* const channels[] = { recordLeft.data(), recordRight.data() };
-        recorder->write (channels, numSamples);
-        recordedFrames.fetch_add (numSamples, std::memory_order_relaxed);
+        // 버퍼가 차서 넣지 못한 조각은 녹음 시간에 세지 않고 따로 센다.
+        if (writing->write (recordLeft.data(), recordRight.data(), numSamples))
+            recordedFrames.fetch_add (numSamples, std::memory_order_relaxed);
+        else
+            droppedFrames.fetch_add (numSamples, std::memory_order_relaxed);
     };
 
-    if (recorder != nullptr && ! withTrack)
+    if (writing != nullptr && ! withTrack)
         record();
 
     // 2. 반주
@@ -379,7 +488,7 @@ void AudioHost::processChunk (float* const* outputs, int numOutputChannels, int 
     sync.lapClock = lastLapClock;
     syncs.push (sync);
 
-    if (recorder != nullptr && withTrack)
+    if (writing != nullptr && withTrack)
         record();
 
     // 3. 메트로놈을 더하고, 넘치는 부분을 부드럽게 누른다.

@@ -107,13 +107,21 @@ public:
 
     //==============================================================================
     /** 내보내는 소리를 WAV(24비트)로 녹음하기 시작한다. 메트로놈 소리는 녹음하지 않는다.
-        includeTrack이 false이면 반주를 빼고 드럼만 녹음한다. 실패하면 이유를 돌려준다. */
+        includeTrack이 false이면 반주를 빼고 드럼만 녹음한다. 실패하면 이유를 돌려준다.
+        녹음하는 동안 1초마다 파일 머리의 길이를 고쳐 둔다. 프로그램이 죽어도 그때까지의 소리는 읽힌다. */
     juce::String startRecording (const juce::File& file, bool includeTrack);
     void stopRecording();
 
-    bool isRecording() const noexcept            { return activeWriter.load (std::memory_order_relaxed) != nullptr; }
+    bool isRecording() const noexcept            { return recorder != nullptr; }
     double getRecordedSeconds() const noexcept;
     juce::File getRecordingFile() const          { return recordingFile; }
+
+    /** 디스크가 밀려 녹음에서 빠진 길이(초). 녹음을 시작하면 0이 된다. */
+    double getDroppedSeconds() const noexcept;
+
+    /** 녹음 중에 장치가 다른 샘플레이트로 다시 열려 녹음을 끊었으면 true를 한 번 돌려준다. 파일은 stopRecording()으로 닫는다.
+        그대로 이어 쓰면 그 뒤가 빠르거나 느리게 들리는 파일이 된다. */
+    bool takeRecordingCut() noexcept             { return recordingCut.exchange (false, std::memory_order_relaxed); }
 
 private:
     void audioDeviceIOCallbackWithContext (const float* const* inputChannelData,
@@ -151,12 +159,15 @@ private:
     hvd::SyncRing<TrackSync, 1024> syncs;
     std::uint64_t lastLapClock = 0;    // 마지막 이음매의 엔진 시계 (오디오 스레드만)
 
-    // 녹음
+    // 녹음. recorder는 writerThread보다 먼저 사라져야 하므로 뒤에 둔다.
+    class Recorder;
     juce::TimeSliceThread writerThread { "HVD recording" };
-    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
-    std::atomic<juce::AudioFormatWriter::ThreadedWriter*> activeWriter { nullptr };
+    std::unique_ptr<Recorder> recorder;
+    std::atomic<Recorder*> activeRecorder { nullptr };    // 오디오 스레드가 쓰는 것. 멈출 때 먼저 비운다
     std::atomic<bool> recordIncludesTrack { true };
     std::atomic<juce::int64> recordedFrames { 0 };
+    std::atomic<juce::int64> droppedFrames { 0 };
+    std::atomic<bool> recordingCut { false };
     double recordingSampleRate = 48000.0;
     juce::File recordingFile;
 

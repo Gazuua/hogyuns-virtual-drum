@@ -211,6 +211,7 @@ void Session::updateMessages()
 
     messages.addArray (kitMessages);
     messages.addArray (keymapMessages);
+    messages.addArray (recordingMessages);
 }
 
 //==============================================================================
@@ -231,6 +232,14 @@ void Session::poll()
 
     charts.poll();
     outputPeak = audio.takePeak();
+
+    // 녹음 중에 장치가 다른 샘플레이트로 다시 열렸다. 그때까지 녹음한 것으로 파일을 닫는다.
+    if (audio.takeRecordingCut())
+    {
+        recordingMessages.add (ko ("녹음: 장치가 다른 샘플레이트로 다시 열려 멈췄습니다 (") + audio.getRecordingFile().getFileName() + ")");
+        stopRecording();
+        updateMessages();
+    }
 
     // 키 지정용으로 잡아 둔 키가 있으면 화면 쪽에 넘긴다.
     if (const auto key = capturedKey.exchange (-1, std::memory_order_relaxed); key >= 0 && captureCallback != nullptr)
@@ -1271,13 +1280,29 @@ juce::String Session::startRecording (bool includeTrack)
 {
     const auto name = "hvd-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S") + ".wav";
     const auto error = audio.startRecording (getRecordingsFolder().getChildFile (name), includeTrack);
+
+    // 지난 녹음의 알림은 새 녹음을 시작하면 지운다.
+    if (! recordingMessages.isEmpty())
+    {
+        recordingMessages.clear();
+        updateMessages();
+    }
+
     sendChangeMessage();
     return error;
 }
 
 void Session::stopRecording()
 {
+    const auto wasRecording = audio.isRecording();
     audio.stopRecording();
+
+    if (const auto dropped = audio.getDroppedSeconds(); wasRecording && dropped > 0.0)
+    {
+        recordingMessages.add (ko ("녹음: 디스크가 밀려 ") + juce::String (dropped, 1) + ko ("초가 빠졌습니다 (") + audio.getRecordingFile().getFileName() + ")");
+        updateMessages();
+    }
+
     sendChangeMessage();
 }
 
