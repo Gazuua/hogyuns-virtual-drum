@@ -2433,11 +2433,13 @@ public:
             return;
         }
 
-        // --selftest <보고서 파일>: 창 없이 킷, 키 처리, 편집, 오디오 장치, 녹음, 반주, 리플레이를 검사하고 끝낸다.
-        // 장치는 실제로 돌리지만 무음을 내보내므로 소리는 나지 않는다.
+        // --selftest <보고서 파일> [--pretend-no-device]: 창 없이 킷, 키 처리, 편집, 오디오 장치, 녹음, 반주, 리플레이를 검사하고 끝낸다.
+        // 장치는 실제로 돌리지만 무음을 내보내므로 소리는 나지 않는다. 종료 코드: 0 통과, 1 실패,
+        // 3 장치를 열지 못해(다른 프로그램이 독점 모드로 쓰는 중 등) 장치가 있어야 하는 검사를 건너뛰고 나머지는 통과.
+        // --pretend-no-device는 장치를 연 뒤 바로 닫아 그 건너뛰는 길을 검사한다.
         if (const auto index = args.indexOf ("--selftest"); index >= 0)
         {
-            runSelfTest (args[index + 1]);
+            runSelfTest (args[index + 1], args.contains ("--pretend-no-device"));
             return;
         }
 
@@ -2639,6 +2641,7 @@ private:
         std::deque<Step> steps;                // 아직 돌지 않은 단계
         bool stepsRunning = false;
         bool finished = false;                 // finishSelfTest를 불렀는지 (시간 제한과 겹치지 않게)
+        bool deviceSkipped = false;            // 장치를 열지 못해 장치가 있어야 하는 검사를 건너뛰었는지
         int videoWaits = 0;                    // 지금 만드는 영상을 기다린 횟수 (50ms마다)
 
         void expect (bool condition, const juce::String& what)
@@ -2692,7 +2695,7 @@ private:
         return hits;
     }
 
-    void runSelfTest (const juce::String& reportPath)
+    void runSelfTest (const juce::String& reportPath, bool pretendNoDevice)
     {
         auto test = std::make_shared<SelfTest>();
         test->reportPath = reportPath;
@@ -2770,6 +2773,9 @@ private:
         // 4. 실제 화면 구성 요소로 킷, 키 배열, 오디오 장치를 연다
         headless = std::make_unique<MainComponent> (options);
         auto& session = headless->getSession();
+
+        if (pretendNoDevice)
+            session.getAudio().getDeviceManager().closeAudioDevice();
 
         // 켜지는 시간 기록: 세션이 구간을 순서대로 적었는지 (오디오 → 킷 → 화면)
         {
@@ -2875,6 +2881,17 @@ private:
             test->expect (off, "accessibility shortcuts are off while the drum window is in front");
             test->expect (savedWhileOff == saved, "turning them off is not written to the user's settings");
             test->expect (accessibilitykeys::currentFlags() == before, "they come back as they were");
+        }
+
+        // 장치를 열지 못했으면(다른 프로그램이 독점 모드로 쓰는 중 등) 소리가 나야 하는 6~15단계는 돌리지 않는다.
+        // 코드의 실패와 섞이지 않게 건너뛴 것으로 따로 적고 종료 코드도 3으로 가른다.
+        if (! session.getAudio().getStatus().open)
+        {
+            test->deviceSkipped = true;
+            test->report << "\n[audio device]\nSKIPPED: the output device is not open"
+                         << (session.getAudioError().isNotEmpty() ? " (" + session.getAudioError() + ")" : juce::String()) << "\n";
+            finishSelfTest (test);
+            return;
         }
 
         // 6. 실제 장치로 키 → 소리. 장치에는 무음을 내보내고, 그 앞 단계의 소리 크기를 잰다.
@@ -3678,11 +3695,16 @@ private:
         test->report << "\n[user files]\n";
         test->expect (untouched, "kits/default/kit.json and keymaps/default.json are as they were");
 
-        test->report << "\nresult: " << (test->ok ? "ALL OK" : "FAILED") << "\n";
+        if (test->deviceSkipped)
+            test->report = "DEVICE CHECKS SKIPPED: the output device could not be opened (another program may be using it in exclusive mode).\n"
+                           "Sound, recording, backing track, replay, rhythm game, play log and video were not checked.\n\n"
+                         + test->report;
+
+        test->report << "\nresult: " << (! test->ok ? "FAILED" : (test->deviceSkipped ? "DEVICE CHECKS SKIPPED (the rest passed)" : "ALL OK")) << "\n";
         writeReport (test->reportPath, test->report);
         test->temp.deleteRecursively();
 
-        setApplicationReturnValue (test->ok ? 0 : 1);
+        setApplicationReturnValue (! test->ok ? 1 : (test->deviceSkipped ? 3 : 0));
         quit();
     }
 
