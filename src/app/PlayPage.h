@@ -24,7 +24,13 @@ public:
     void resized() override;
 
 private:
-    void changeListenerCallback (juce::ChangeBroadcaster*) override    { rebuild(); }
+    /** 킷이나 키 배열이 바뀌었을 때만 다시 만든다. 반주 열기, 녹음, 영상 알림에 그림을 새로 만들면 흔들리던 심벌이 멈춘다.
+        반주 줄은 tick이 따라간다. */
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        if (session.getDocumentsSerial() != shownDocuments)
+            rebuild();
+    }
 
     void rebuild();
     void setShowingSet (bool shouldShowSet);
@@ -42,6 +48,7 @@ private:
     void playClick (const MouseRouter::Click& click);
 
     Session& session;
+    std::uint32_t shownDocuments = 0;    // 마지막으로 다시 만든 때의 Session::getDocumentsSerial()
 
     PadGrid padGrid;
     KitView kitView;

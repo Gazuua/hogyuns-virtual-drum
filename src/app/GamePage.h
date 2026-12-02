@@ -87,6 +87,7 @@ private:
     Session& session;
     ChartLibrary& library;
     GameRunner runner;
+    std::uint32_t shownDocuments = 0;    // 레인을 마지막으로 만든 때의 Session::getDocumentsSerial()
     GameHighway highway;
 
     // 곡 고르기

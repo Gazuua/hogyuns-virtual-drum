@@ -1303,6 +1303,80 @@ bool checkGameSongIdentity (GamePage& page, ChartLibrary& charts, const juce::Fi
     return ok;
 }
 
+/** 킷·키 배열과 상관없는 알림(반주 열기, 연주 기록)에는 연주 화면이 드럼 그림을 다시 만들지 않아 흔들리던 심벌이 멈추지 않는다.
+    킷이나 키 배열을 다시 읽으면 다시 만든다. */
+bool checkPageRebuilds (MainComponent& main, const juce::File& temp, juce::String& report)
+{
+    report << "\n[page rebuilds]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const char* what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    auto& session = main.getSession();
+    const auto playIndex = MainComponent::pageIndexFromName ("play");
+    main.showPage (playIndex);
+
+    KitView* view = nullptr;
+
+    for (auto* child : main.getPage (playIndex).getChildren())
+        if (auto* found = dynamic_cast<KitView*> (child))
+            view = found;
+
+    expect (view != nullptr && ! view->getItems().empty(), "the play page has a drum picture");
+
+    if (view == nullptr || view->getItems().empty())
+        return false;
+
+    session.dispatchPendingMessages();    // 앞에서 쌓인 알림을 먼저 보낸다
+
+    // 심벌 하나를 친 것처럼 흔든다.
+    const auto* items = view->getItems().data();
+    auto pad = view->getItems().front().pad;
+
+    for (const auto& item : view->getItems())
+    {
+        if (kitart::isCymbalKind (KitView::kindOf (item.id)))
+        {
+            pad = item.pad;
+            break;
+        }
+    }
+
+    view->flash (pad, 1.0f);
+    view->fade();
+
+    // 킷·키 배열과 상관없는 알림. 화면 타이머가 돌지 않는 사이에 열고 닫으므로 연주 로그에는 남지 않는다.
+    const auto serial = session.getDocumentsSerial();
+    const auto song = temp.getChildFile ("rebuild-check.wav");
+    expect (writeSineWav (song, 1.0, 48000.0) && session.loadTrack (song).isEmpty(), "a track opens");
+    session.startTake();
+    session.stopTake();
+    session.dispatchPendingMessages();
+    expect (view->getItems().data() == items && view->fade(), "opening a track or recording a take keeps the drum picture and its swing");
+
+    session.unloadTrack();
+    session.dispatchPendingMessages();
+    expect (session.getDocumentsSerial() == serial, "those notices do not count as a kit or keymap change");
+
+    // 킷이나 키 배열을 다시 읽으면 다시 만든다 (자리 목록이 새로 생기고 움직임은 멈춘다).
+    session.reloadKit();
+    session.dispatchPendingMessages();
+    expect (session.getDocumentsSerial() != serial && view->getItems().data() != items && ! view->fade(),
+            "reloading the kit rebuilds the drum picture");
+
+    const auto afterKitSerial = session.getDocumentsSerial();
+    const auto* afterKit = view->getItems().data();
+    session.reloadKeymap();
+    session.dispatchPendingMessages();
+    expect (session.getDocumentsSerial() != afterKitSerial && view->getItems().data() != afterKit, "reloading the keymap rebuilds it too");
+
+    return ok;
+}
+
 /** 작은 킷과 키 배열을 임시 폴더에 만들어 세션을 따로 열고, 사용자의 파일을 지키는 일들을 본다.
     - 읽지 못하는 킷은 고르지 않고, 읽지 못한 파일을 화면에서 고쳐도 예전 내용으로 덮지 않고, 킷을 다시 읽어도 키가 죽지 않는다.
     - 한 번에 많이 바꾸는 동작 바로 앞의 상태는 20초 규칙과 상관없이 백업으로 남는다. */
@@ -2889,6 +2963,7 @@ private:
         headless->showPage (0);
         test->expect (! session.isKeyCaptureArmed(), "leaving the keys page stops waiting for a key");
         session.cancelKeyCapture();
+        test->ok = checkPageRebuilds (*headless, test->temp, test->report) && test->ok;
 
         // 5. Raw Input 등록이 되는지 (받은 키는 버린다)
         const auto registered = session.getKeyboard().start ([] (hvd::KeyCode, bool) {});

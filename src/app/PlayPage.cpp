@@ -168,6 +168,7 @@ void PlayPage::resized()
 
 void PlayPage::rebuild()
 {
+    shownDocuments = session.getDocumentsSerial();
     const auto* kit = session.getKit();
     const auto mapping = session.getMapping();
 

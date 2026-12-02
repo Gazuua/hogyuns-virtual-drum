@@ -267,6 +267,7 @@ GamePage::GamePage (Session& sessionToUse)
     setSettingsOpen (static_cast<bool> (session.getSetting ("gameSettingsOpen", false)));
     setPlayView (false);
     rebuildRows();
+    shownDocuments = session.getDocumentsSerial();
     updateLanes();
 }
 
@@ -350,9 +351,10 @@ void GamePage::changeListenerCallback (juce::ChangeBroadcaster* source)
             }
         }
     }
-    else
+    else if (session.getDocumentsSerial() != shownDocuments)
     {
-        // 킷이나 키 배열이 바뀌었다: 레인의 키 표시를 다시 만든다.
+        // 킷이나 키 배열이 바뀌었다: 레인의 키 표시를 다시 만든다. 반주·녹음·영상 알림에는 할 일이 없다.
+        shownDocuments = session.getDocumentsSerial();
         runner.refreshPads();
         updateLanes();
     }

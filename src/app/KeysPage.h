@@ -53,7 +53,13 @@ public:
     void visibilityChanged() override;
 
 private:
-    void changeListenerCallback (juce::ChangeBroadcaster*) override    { rebuild(); }
+    /** 킷이나 키 배열이 바뀌었을 때만 다시 채운다. 반주·녹음·영상 알림은 이 화면과 상관없다.
+        다시 채워도 커서가 있는 패턴 칸의 글은 showBinding이 덮지 않는다. */
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        if (session.getDocumentsSerial() != shownDocuments)
+            rebuild();
+    }
 
     DocumentBar::Source makeDocumentSource();
 
@@ -117,6 +123,7 @@ private:
     Row& row (RowId id)    { return rows[static_cast<std::size_t> (id)]; }
 
     Session& session;
+    std::uint32_t shownDocuments = 0;    // 마지막으로 다시 채운 때의 Session::getDocumentsSerial()
     DocumentBar documents;
     KeyboardView keyboard;
     std::vector<std::vector<int>> bindingsByKey;    // 키 코드 → 키 배열 문서의 줄 번호들

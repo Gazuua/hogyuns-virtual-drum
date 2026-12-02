@@ -39,7 +39,12 @@ private:
     class Strip;
     class StripHolder;
 
-    void changeListenerCallback (juce::ChangeBroadcaster*) override    { rebuild(); }
+    /** 킷이 바뀌었을 때만 다시 읽는다. 반주·녹음·영상 알림은 이 화면과 상관없다. */
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        if (session.getDocumentsSerial() != shownDocuments)
+            rebuild();
+    }
 
     void rebuild();
     void layoutStrips();
@@ -49,6 +54,7 @@ private:
     void resetFx();
 
     Session& session;
+    std::uint32_t shownDocuments = 0;    // 마지막으로 다시 읽은 때의 Session::getDocumentsSerial()
     juce::StringArray stripIds;
     std::vector<std::unique_ptr<Strip>> strips;    // 악기별로 묶은 순서
     juce::Viewport viewport;

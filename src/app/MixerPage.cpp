@@ -459,6 +459,7 @@ void MixerPage::layoutStrips()
 
 void MixerPage::rebuild()
 {
+    shownDocuments = session.getDocumentsSerial();
     const auto* kit = session.getKit();
     juce::StringArray ids;
 

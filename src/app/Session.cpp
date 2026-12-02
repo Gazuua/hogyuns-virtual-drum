@@ -666,6 +666,7 @@ bool Session::saveKit (bool reload)
     {
         kitMessages.addIfNotAlreadyThere (kitDocument.hasReadError() ? ko ("킷 파일을 읽지 못해 바꾼 것을 저장하지 않았습니다")
                                                                      : ko ("킷 파일을 저장하지 못했습니다: ") + kitFolder.getFileName());
+        ++documentsSerial;    // 화면은 전처럼 문서를 다시 읽는다 (패드 더하기가 실패하면 고른 줄을 목록 안으로 되돌린다)
         updateMessages();
         sendChangeMessage();
         return false;
@@ -926,6 +927,8 @@ void Session::reloadKeymap()
 
     noteContent (keymapFile, rememberedKeymap);
 
+    // 킷을 읽을 때도 여기를 지나므로 킷과 키 배열 모두 이 번호 하나로 알린다.
+    ++documentsSerial;
     updateMessages();
     sendChangeMessage();
 }

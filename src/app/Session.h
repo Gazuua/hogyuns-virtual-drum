@@ -73,6 +73,10 @@ public:
     KitDocument& getKitDocument() noexcept                   { return kitDocument; }
     KeymapDocument& getKeymapDocument() noexcept             { return keymapDocument; }
 
+    /** 킷이나 키 배열을 다시 읽을 때(고르기, 다시 읽기, 밖에서 고친 파일, 화면에서 고쳐 저장)와 고친 킷을 저장하지 못했을 때 오르는 번호.
+        알림은 반주 열기, 녹음, 영상 같은 다른 일에도 오므로, 화면은 이 번호가 바뀌었을 때만 패드와 키로 만든 것을 다시 만든다. */
+    std::uint32_t getDocumentsSerial() const noexcept        { return documentsSerial; }
+
     const juce::StringArray& getMessages() const noexcept    { return messages; }
 
     /** 오디오 장치의 지금 문제 (장치를 잃음, 다른 장치로 내는 중 등). 없으면 빈 글. */
@@ -427,6 +431,7 @@ private:
 
     std::shared_ptr<const hvd::Mapping> shownMapping;
     KeymapDocument keymapDocument;
+    std::uint32_t documentsSerial = 0;    // getDocumentsSerial()
     float loadedTempo = 0.0f;    // 키 배열 파일에서 마지막으로 읽은 템포
     std::optional<hvd::MappingSpec> keymapSpec;    // 마지막으로 읽은 키 배열. 파일을 못 읽는 동안 킷이 바뀌면 이것을 새 킷에 붙인다
 

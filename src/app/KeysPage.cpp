@@ -663,6 +663,7 @@ void KeysPage::rebuild()
 {
     {
         const juce::ScopedValueSetter<bool> guard (updating, true);
+        shownDocuments = session.getDocumentsSerial();
 
         documents.refresh();
 

@@ -448,6 +448,7 @@ juce::String KitPage::selectedPadId() const
 void KitPage::rebuild()
 {
     const juce::ScopedValueSetter<bool> guard (updating, true);
+    shownDocuments = session.getDocumentsSerial();
 
     documents.refresh();
 
