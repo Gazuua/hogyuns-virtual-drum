@@ -180,7 +180,16 @@ private:
     int numKnownHandles = 0;
     int nextHandleSlot = 0;
 
-    // 페달 (화면 스레드가 정하고 입력 스레드가 읽는다)
+    // 페달 (화면 스레드가 정하고 입력 스레드가 읽는다). 장치와 키 표는 순번 잠금으로 함께 바꾸고 함께 읽는다.
+    struct PedalTable
+    {
+        DeviceId device = 0;
+        std::array<KeyCode, maxPedalKeys> keys {};
+    };
+
+    PedalTable readPedalTable() const noexcept;
+
+    std::atomic<std::uint32_t> pedalVersion { 0 };    // 홀수면 화면 스레드가 표를 바꾸는 중
     std::atomic<DeviceId> pedalDevice { 0 };
     std::array<std::atomic<KeyCode>, maxPedalKeys> pedalSourceKeys {};
     std::atomic<bool> pedalChanged { false };

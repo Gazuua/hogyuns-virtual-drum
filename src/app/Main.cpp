@@ -216,6 +216,33 @@ bool checkKeyboardRules (juce::String& report)
     report << "missed releases: " << (missedOk ? "ok" : "FAILED") << "\n";
     ok = ok && missedOk;
 
+    // 7. 화면 스레드가 페달을 다시 등록하는 동안 들어온 키가 예전 장치와 새 키 표가 섞인 것으로 바뀌지 않는다.
+    //    표 A는 풋스위치의 A → Pedal1, 표 B는 키보드의 B, A. 섞이면 풋스위치의 A가 Pedal2가 된다.
+    {
+        hvd::RawKeyboard racing;
+        auto mixed = 0;
+        racing.setHandlerForTesting ([&mixed] (hvd::KeyCode key, bool) { mixed += key == hvd::pedalKey (1) ? 1 : 0; });
+
+        const std::vector<hvd::KeyCode> tableA { scanA, scanB }, tableB { scanB, scanA };
+        std::atomic<bool> stopWriting { false };
+        std::thread writer ([&]
+        {
+            for (auto i = 0; ! stopWriting.load(); ++i)
+                racing.setPedal (i % 2 == 0 ? footSwitch : mainKeyboard, i % 2 == 0 ? tableA : tableB);
+        });
+
+        for (std::int64_t i = 0; i < 100000; ++i)
+        {
+            racing.processRawKey (scanA, 0, footSwitch, 30'000'000 + i * 2);
+            racing.processRawKey (scanA, released, footSwitch, 30'000'000 + i * 2 + 1);
+        }
+
+        stopWriting.store (true);
+        writer.join();
+        report << "pedal table while it changes: " << (mixed == 0 ? "ok" : "FAILED") << " (" << mixed << " mixed)\n";
+        ok = ok && mixed == 0;
+    }
+
     // 장치 이름이 같으면 같은 값, 다르면 다른 값
     pedalOk = pedalOk && hvd::RawKeyboard::deviceIdOf ("") == 0
                 && hvd::RawKeyboard::deviceIdOf ("VID_046D&PID_C31C") == hvd::RawKeyboard::deviceIdOf ("VID_046D&PID_C31C")

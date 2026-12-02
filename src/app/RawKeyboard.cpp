@@ -339,16 +339,45 @@ RawKeyboard::DeviceId RawKeyboard::deviceIdOf (std::string_view identity) noexce
 
 void RawKeyboard::setPedal (DeviceId device, std::span<const KeyCode> keys) noexcept
 {
-    // 장치를 먼저 지워 두고 키를 바꾼다. 입력 스레드가 반쯤 바뀐 표로 키를 바꾸지 않게 한다.
-    pedalDevice.store (0, std::memory_order_relaxed);
+    // 순번을 홀수로 두고 장치와 키 표를 바꾼 뒤 짝수로 둔다. 입력 스레드는 두 순번이 같고 짝수일 때만 표를 쓴다.
+    // 그래서 예전 장치와 새 표가 섞인 것으로 키를 바꾸지 않는다.
+    const auto version = pedalVersion.load (std::memory_order_relaxed);
+    pedalVersion.store (version + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence (std::memory_order_release);
+
+    pedalDevice.store (device, std::memory_order_relaxed);
 
     for (std::size_t i = 0; i < pedalSourceKeys.size(); ++i)
         pedalSourceKeys[i].store (i < keys.size() ? keys[i] : invalidKey, std::memory_order_relaxed);
 
-    pedalDevice.store (device, std::memory_order_relaxed);
+    pedalVersion.store (version + 2, std::memory_order_release);
 
     // 눌린 채로 남은 페달 키는 입력 스레드가 다음 키를 받을 때 뗀다. 예전 페달의 보고 시각도 그때 버린다.
-    pedalChanged.store (true, std::memory_order_relaxed);
+    pedalChanged.store (true, std::memory_order_release);
+}
+
+RawKeyboard::PedalTable RawKeyboard::readPedalTable() const noexcept
+{
+    PedalTable table;
+
+    for (int attempt = 0; attempt < 1000; ++attempt)
+    {
+        const auto before = pedalVersion.load (std::memory_order_acquire);
+        table.device = pedalDevice.load (std::memory_order_relaxed);
+
+        for (std::size_t i = 0; i < table.keys.size(); ++i)
+            table.keys[i] = pedalSourceKeys[i].load (std::memory_order_relaxed);
+
+        // 표 읽기가 아래 순번 확인보다 뒤로 밀리지 않게 한다.
+        std::atomic_thread_fence (std::memory_order_acquire);
+
+        if ((before & 1u) == 0 && pedalVersion.load (std::memory_order_relaxed) == before)
+            return table;
+
+        std::this_thread::yield();    // 화면 스레드가 표를 바꾸는 중이다 (명령 몇 개 길이)
+    }
+
+    return {};    // 끝내 못 읽었으면 페달이 없는 것으로 본다
 }
 
 void RawKeyboard::beginPedalLearning() noexcept
@@ -356,16 +385,17 @@ void RawKeyboard::beginPedalLearning() noexcept
     learnDevice.store (0, std::memory_order_relaxed);
     learnCount.store (0, std::memory_order_relaxed);
     learnCancelled.store (false, std::memory_order_relaxed);
-    learning.store (true, std::memory_order_relaxed);
+    learning.store (true, std::memory_order_release);    // 위의 초기화가 입력 스레드에 먼저 보이게
 }
 
 RawKeyboard::Learned RawKeyboard::getPedalLearning() const
 {
+    // 개수를 먼저 읽는다. 입력 스레드는 장치와 키를 적은 뒤에 개수를 늘린다 (release).
+    const auto count = std::min (learnCount.load (std::memory_order_acquire), maxPedalKeys);
+
     Learned result;
     result.device = learnDevice.load (std::memory_order_relaxed);
     result.cancelled = learnCancelled.load (std::memory_order_relaxed);
-
-    const auto count = std::min (learnCount.load (std::memory_order_relaxed), maxPedalKeys);
 
     for (int i = 0; i < count; ++i)
         result.keys.push_back (learnKeys[static_cast<std::size_t> (i)].load (std::memory_order_relaxed));
@@ -429,7 +459,7 @@ void RawKeyboard::learn (KeyCode rawKey, DeviceId device) noexcept
     if (count < maxPedalKeys)
     {
         learnKeys[static_cast<std::size_t> (count)].store (rawKey, std::memory_order_relaxed);
-        learnCount.store (count + 1, std::memory_order_relaxed);
+        learnCount.store (count + 1, std::memory_order_release);    // 장치와 키를 적은 뒤에 늘린다 (getPedalLearning)
     }
 }
 
@@ -574,7 +604,7 @@ void RawKeyboard::processRawKey (unsigned makeCode, unsigned flags, DeviceId dev
         return;
 
     // 페달이 바뀌었으면, 예전 페달에서 눌린 채로 남은 키를 뗀다. (그 키의 뗌은 이제 다른 번호로 온다)
-    if (pedalChanged.exchange (false, std::memory_order_relaxed))
+    if (pedalChanged.exchange (false, std::memory_order_acquire))
     {
         for (int i = 0; i < maxPedalKeys; ++i)
         {
@@ -602,14 +632,15 @@ void RawKeyboard::processRawKey (unsigned makeCode, unsigned flags, DeviceId dev
     }
 
     // 페달로 등록한 장치의 스위치는 키보드의 같은 키와 섞이지 않게 페달 키로 바꾼다.
-    const auto fromPedal = device != 0 && device == pedalDevice.load (std::memory_order_relaxed);
+    const auto pedal = device != 0 ? readPedalTable() : PedalTable();
+    const auto fromPedal = device != 0 && device == pedal.device;
     auto key = rawKey;
 
     if (fromPedal)
     {
         for (int i = 0; i < maxPedalKeys; ++i)
         {
-            if (pedalSourceKeys[static_cast<std::size_t> (i)].load (std::memory_order_relaxed) == rawKey)
+            if (pedal.keys[static_cast<std::size_t> (i)] == rawKey)
             {
                 key = pedalKey (i);
                 break;
@@ -654,7 +685,7 @@ void RawKeyboard::processRawKey (unsigned makeCode, unsigned flags, DeviceId dev
     if (! isInFront())
         return;
 
-    if (learning.load (std::memory_order_relaxed))
+    if (learning.load (std::memory_order_acquire))
     {
         swallowed[rawKey] = true;
         learn (rawKey, device);
