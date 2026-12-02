@@ -26,7 +26,7 @@ public:
         juce::String noun;                                              // "킷", "키 배열": 창 제목과 알림에 쓴다
         std::function<juce::StringArray()> names;                       // 목록에 보일 이름들
         std::function<juce::String()> current;                          // 지금 고른 것 (목록의 이름)
-        std::function<void (const juce::String&)> select;
+        std::function<juce::String (const juce::String&)> select;       // 실패하면 이유
 
         std::function<juce::String()> copyName;                         // 복제 창의 처음 이름
         std::function<juce::String (const juce::String&)> duplicate;    // 실패하면 이유

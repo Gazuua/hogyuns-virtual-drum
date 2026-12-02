@@ -177,7 +177,7 @@ DocumentBar::Source KitPage::makeDocumentSource()
     source.noun = ko ("킷");
     source.names = [this] { return session.getKitFolderNames(); };
     source.current = [this] { return session.getKitFolderName(); };
-    source.select = [this] (const juce::String& name) { session.selectKit (name); };
+    source.select = [this] (const juce::String& name) { return session.selectKit (name); };
     source.copyName = [this] { return session.getKitDocument().getName() + ko (" 사본"); };
     source.duplicate = [this] (const juce::String& name) { return session.duplicateKit (name); };
     source.displayName = [this] { return session.getKitDocument().getName(); };
@@ -678,7 +678,11 @@ void KitPage::importSfzKit()
                             return;
                         }
 
-                        session.selectKit (result.kitFolderName);
+                        if (const auto error = session.selectKit (result.kitFolderName); error.isNotEmpty())
+                        {
+                            ui::showMessage (ko ("킷을 읽지 못했습니다"), error);
+                            return;
+                        }
 
                         juce::String summary;
                         summary << ko ("패드 ") << result.numPads << ko ("개, 샘플 ") << result.numSamples << ko ("개를 가져왔습니다.");

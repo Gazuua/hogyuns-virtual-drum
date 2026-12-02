@@ -36,8 +36,14 @@ DocumentBar::DocumentBar (Source sourceToUse)
 {
     ui::setupCombo (*this, combo, [this]
     {
-        if (! updating && combo.getSelectedItemIndex() >= 0 && source.select != nullptr)
-            source.select (combo.getText());
+        if (updating || combo.getSelectedItemIndex() < 0 || source.select == nullptr)
+            return;
+
+        if (const auto error = source.select (combo.getText()); error.isNotEmpty())
+        {
+            refresh();    // 목록을 지금 쓰는 것으로 되돌린다
+            ui::showMessage (source.noun + ko ("을 읽지 못했습니다"), error);
+        }
     });
 
     ui::setupButton (*this, duplicateButton, ko ("복제"), [this] { duplicate(); });

@@ -94,8 +94,8 @@ public:
     juce::StringArray getKitFolderNames() const;
     juce::String getKitFolderName() const                    { return kitFolder.getFileName(); }
 
-    /** 다른 킷으로 바꾼다. */
-    void selectKit (const juce::String& folderName);
+    /** 다른 킷으로 바꾼다. 읽지 못하면 지금 킷을 그대로 두고 이유를 돌려준다. */
+    juce::String selectKit (const juce::String& folderName);
 
     /** 지금 킷을 통째로 복사해 새 킷을 만들고 그 킷으로 바꾼다. 실패하면 이유를 돌려준다. */
     juce::String duplicateKit (const juce::String& newName);
@@ -187,7 +187,8 @@ public:
     juce::StringArray getKeymapNames() const;
     juce::String getKeymapName() const                       { return keymapFile.getFileNameWithoutExtension(); }
 
-    void selectKeymap (const juce::String& name);
+    /** 다른 키 배열로 바꾼다. 읽지 못하면 지금 것을 그대로 두고 이유를 돌려준다. */
+    juce::String selectKeymap (const juce::String& name);
     juce::String duplicateKeymap (const juce::String& newName);
 
     /** 고친 키 배열 문서를 저장하고 바로 적용한다. */

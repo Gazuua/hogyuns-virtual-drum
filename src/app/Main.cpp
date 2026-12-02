@@ -849,6 +849,7 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
     const auto kitFile = kitFolder.getChildFile ("kit.json");
     const auto brokenKitFile = root.getChildFile ("kits").getChildFile ("broken").getChildFile ("kit.json");
     const auto keymapFile = root.getChildFile ("keymaps").getChildFile ("test.json");
+    const auto brokenKeymapFile = root.getChildFile ("keymaps").getChildFile ("broken.json");
 
     const juce::String kitText (R"({"name": "small", "pads": [{"id": "kick", "name": "Kick", "samples": ["samples/kick.wav"]}]})");
     const juce::String brokenKitText (R"({"name": "broken", "pads": [)");
@@ -860,8 +861,9 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
     brokenKitFile.getParentDirectory().createDirectory();
     keymapFile.getParentDirectory().createDirectory();
     expect (writeSineWav (kitFolder.getChildFile ("samples").getChildFile ("kick.wav"), 0.2, 48000.0)
-                && kitFile.replaceWithText (kitText) && brokenKitFile.replaceWithText (brokenKitText) && keymapFile.replaceWithText (keymapText),
-            "a small kit, a broken kit and a keymap are written");
+                && kitFile.replaceWithText (kitText) && brokenKitFile.replaceWithText (brokenKitText) && keymapFile.replaceWithText (keymapText)
+                && brokenKeymapFile.replaceWithText (brokenKeymapText),
+            "a small kit and a keymap, and a broken one of each, are written");
 
     Session::Options options;
     options.dataRoot = root;
@@ -894,12 +896,22 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
     session.poll();
     expect (keymapFile.loadFileAsString().contains ("edited after the file was fixed"), "an edit is saved again once the keymap file reads");
 
-    // 2. 읽지 못하는 킷을 고르면 지금 킷을 그대로 쓴다. 설정도 바꾸지 않는다 (다음에 킷 없이 켜지지 않게).
-    session.selectKit ("broken");
+    // 2. 읽지 못하는 킷·키 배열을 고르면 지금 것을 그대로 쓴다. 설정도 바꾸지 않는다 (다음에 킷 없이 켜지지 않게).
+    //    실패는 부른 쪽에 돌려주고, 지금 킷의 경고 띠에는 남기지 않는다.
+    const auto mentionsBroken = [&session] { return session.getMessages().joinIntoString ("\n").contains ("broken"); };
+
+    const auto kitError = session.selectKit ("broken");
     expect (session.getKitFolderName() == "default" && session.getSetting ("kit", "default").toString() == "default",
             "a kit that cannot be read is not selected");
-    expect (session.getKit() != nullptr && session.getMapping() != nullptr && ! session.getMessages().isEmpty(),
-            "the kit in use keeps playing and the failure is shown");
+    expect (session.getKit() != nullptr && session.getMapping() != nullptr && kitError.contains ("broken") && ! mentionsBroken(),
+            "the kit in use keeps playing and the failure is reported once");
+
+    const auto keymapSetting = session.getSetting ("keymap", {}).toString();
+    const auto keymapError = session.selectKeymap ("broken");
+    expect (session.getKeymapFile() == keymapFile && session.getSetting ("keymap", {}).toString() == keymapSetting,
+            "a keymap that cannot be read is not selected");
+    expect (space && session.getMapping() != nullptr && ! session.getMapping()->onPress[*space].empty() && keymapError.contains ("broken") && ! mentionsBroken(),
+            "the keymap in use keeps playing and the failure is reported once");
 
     // 3. 지금 킷 파일이 밖에서 깨지면, 화면에서 고쳐도 그 파일을 덮지 않는다. 고쳐 놓으면 다시 저장된다.
     kitFile.replaceWithText (brokenOwnKitText);

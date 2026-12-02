@@ -384,7 +384,7 @@ DocumentBar::Source KeysPage::makeDocumentSource()
     source.noun = ko ("키 배열");
     source.names = [this] { return session.getKeymapNames(); };
     source.current = [this] { return session.getKeymapName(); };
-    source.select = [this] (const juce::String& name) { session.selectKeymap (name); };
+    source.select = [this] (const juce::String& name) { return session.selectKeymap (name); };
     source.copyName = [this] { return session.getKeymapName() + "-2"; };
     source.duplicate = [this] (const juce::String& name) { return session.duplicateKeymap (name); };
     source.displayName = [this] { return session.getKeymapDocument().getName(); };

@@ -309,31 +309,27 @@ juce::StringArray Session::getKitFolderNames() const
     return listDocuments (getKitsFolder(), true);
 }
 
-void Session::selectKit (const juce::String& folderName)
+juce::String Session::selectKit (const juce::String& folderName)
 {
     const auto folder = getKitsFolder().getChildFile (folderName);
 
     if (! folder.getChildFile ("kit.json").existsAsFile() || folder == kitFolder)
-        return;
+        return {};
 
     // 읽은 뒤에 바꾼다. 못 읽으면 지금 킷을 그대로 쓰고 설정도 두어, 화면에서 고친 것이 엉뚱한 킷에 저장되거나
-    // 다음에 킷 없이 켜지지 않게 한다.
+    // 다음에 킷 없이 켜지지 않게 한다. 실패는 부른 쪽이 한 번 알린다 (지금 킷의 경고 띠에 남기지 않는다).
     stopTakePlayback();
     auto result = loadKit (folder.getChildFile ("kit.json"));
 
     if (result.kit == nullptr)
-    {
-        kitMessages.addIfNotAlreadyThere (ko ("킷을 읽지 못했습니다: ") + folderName + ", " + result.error);
-        updateMessages();
-        sendChangeMessage();
-        return;
-    }
+        return folderName + ": " + result.error;
 
     kitFolder = folder;
     setSetting ("kit", folderName);
     muted.clear();
     solo.clear();
     useLoadedKit (std::move (result));
+    return {};
 }
 
 juce::String Session::duplicateKit (const juce::String& newName)
@@ -351,8 +347,7 @@ juce::String Session::duplicateKit (const juce::String& newName)
     if (! copyDocument<KitDocument> (kitFolder, target, target.getChildFile ("kit.json"), newName))
         return ko ("킷 폴더를 복사하지 못했습니다");
 
-    selectKit (folderName);
-    return {};
+    return selectKit (folderName);
 }
 
 juce::String Session::exportKit (const juce::File& zipFile) const
@@ -418,8 +413,7 @@ juce::String Session::importKit (const juce::File& zipFile)
     if (! moved)
         return ko ("킷 폴더를 옮기지 못했습니다");
 
-    selectKit (target.getFileName());
-    return {};
+    return selectKit (target.getFileName());
 }
 
 void Session::reloadKit()
@@ -767,25 +761,21 @@ juce::StringArray Session::getKeymapNames() const
     return listDocuments (getKeymapsFolder(), false);
 }
 
-void Session::selectKeymap (const juce::String& name)
+juce::String Session::selectKeymap (const juce::String& name)
 {
     const auto file = getKeymapsFolder().getChildFile (name + ".json");
 
     if (! file.existsAsFile() || file == keymapFile)
-        return;
+        return {};
 
     // 읽을 수 있을 때만 바꾼다. 못 읽으면 지금 키 배열을 그대로 쓰고 설정도 둔다.
     if (const auto check = loadKeymap (file); ! check.ok)
-    {
-        keymapMessages.addIfNotAlreadyThere (ko ("키 배열을 읽지 못했습니다: ") + check.error);
-        updateMessages();
-        sendChangeMessage();
-        return;
-    }
+        return check.error;
 
     keymapFile = file;
     setSetting ("keymap", name);
     reloadKeymap();
+    return {};
 }
 
 juce::String Session::duplicateKeymap (const juce::String& newName)
@@ -803,8 +793,7 @@ juce::String Session::duplicateKeymap (const juce::String& newName)
     if (! copyDocument<KeymapDocument> (keymapFile, target, target, newName))
         return ko ("키 배열 파일을 복사하지 못했습니다");
 
-    selectKeymap (fileName);
-    return {};
+    return selectKeymap (fileName);
 }
 
 bool Session::saveKeymap()
