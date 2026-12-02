@@ -1274,6 +1274,13 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
     session.setPadValue (0, "volume", 0.25);
     expect (session.saveKit (false) && kitFile.loadFileAsString().contains ("0.25"), "an edit is saved again once the kit file reads");
 
+    // 킷을 읽은 뒤(읽는 사이 포함) 밖에서 바뀐 파일에 화면의 편집을 저장하면, 저장한 파일을 다시 읽어 소리도 파일과 맞춘다.
+    const auto* kitBefore = session.getKit();
+    kitFile.setLastModificationTime (kitFile.getLastModificationTime() + juce::RelativeTime::seconds (2.0));
+    session.setPadValue (0, "volume", 0.3);
+    expect (session.saveKit (false) && session.getKit() != kitBefore && kitFile.loadFileAsString().contains ("0.3"),
+            "an edit saved over a kit file changed from outside is read again");
+
     // 4. 한 번에 많이 바꾸는 동작(여기서는 이펙트 초기화) 바로 앞의 상태는, 바로 전 백업과 20초 안이라도 남는다.
     report << "\n[backup before a big change]\n";
     const auto& backups = session.getBackups();

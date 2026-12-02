@@ -12,6 +12,7 @@ struct KitLoadResult
 {
     std::unique_ptr<hvd::Kit> kit;      // 킷을 전혀 못 읽었으면 비어 있다
     juce::String error;                 // 못 읽은 이유
+    juce::Time fileTime;                // 읽기 직전의 kit.json 수정 시각. 읽는 사이에 바뀌면 파일의 시각과 달라진다
     juce::StringArray warnings;         // 건너뛴 항목들
     double totalSeconds = 0.0;          // 샘플 길이의 합
     double averageTrimMs = 0.0;         // 샘플 앞에서 잘라 낸 무음의 평균 길이

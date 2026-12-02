@@ -69,6 +69,7 @@ std::future<KitLoadResult> takePreloadedKit (const juce::File& kitFile)
 KitLoadResult loadKit (const juce::File& kitFile)
 {
     KitLoadResult result;
+    result.fileTime = kitFile.getLastModificationTime();
 
     // 경고와 오류는 화면에 그대로 나온다. 전체 경로 대신 폴더와 파일 이름만 적는다.
     if (! kitFile.existsAsFile())

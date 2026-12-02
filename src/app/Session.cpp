@@ -519,7 +519,9 @@ void Session::useLoadedKit (KitLoadResult result)
         kitDocument.load (kitFile);    // 깨진 파일이면 문서가 저장을 막는다 (예전 내용으로 덮지 않게)
     }
 
-    kitFileTime = kitFile.getLastModificationTime();
+    // 읽기 직전의 시각을 적는다. 킷을 읽는 사이(켤 때는 창을 만드는 내내)에 밖에서 파일이 바뀌었으면 시각이 달라
+    // poll이 다시 읽는다. 엔진의 킷은 옛 내용, 문서는 새 내용인 채로 남지 않게 한다.
+    kitFileTime = result.fileTime;
     noteContent (kitFile, rememberedKit);
     reloadKeymap();
 }
@@ -647,6 +649,9 @@ bool Session::saveKit (bool reload)
 {
     kitEdited = false;
 
+    // 마지막으로 읽은 뒤 밖에서 바뀐 파일이면(읽는 사이에 바뀐 것 포함) 저장한 뒤 다시 읽어 소리도 파일과 맞춘다.
+    const auto changedOutside = getKitFile().getLastModificationTime() != kitFileTime;
+
     if (! kitDocument.save())
     {
         kitMessages.addIfNotAlreadyThere (kitDocument.hasReadError() ? ko ("킷 파일을 읽지 못해 바꾼 것을 저장하지 않았습니다")
@@ -656,7 +661,7 @@ bool Session::saveKit (bool reload)
         return false;
     }
 
-    if (reload)
+    if (reload || changedOutside)
     {
         reloadKit();
     }
