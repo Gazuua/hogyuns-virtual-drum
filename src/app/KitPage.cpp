@@ -79,8 +79,14 @@ KitPage::KitPage (Session& sessionToUse)
         if (! updating && soundCombo.getSelectedItemIndex() >= 0)
             chooseSound (soundCombo.getSelectedItemIndex());
     });
-    ui::setupButton (*this, previousSoundButton, "<", [this] { chooseSound (session.getKitDocument().getPadSoundIndex (selectedPadId()) - 1); });
+    // 직접 고른 샘플(번호 -1)에서는 [<]가 마지막 소리로, [>]가 첫 소리로 간다.
+    ui::setupButton (*this, previousSoundButton, "<", [this]
+    {
+        const auto index = session.getKitDocument().getPadSoundIndex (selectedPadId());
+        chooseSound (index < 0 ? -1 : index - 1);
+    });
     ui::setupButton (*this, nextSoundButton, ">", [this] { chooseSound (session.getKitDocument().getPadSoundIndex (selectedPadId()) + 1); });
+    previousSoundButton.setComponentID ("previousSound");
     previousSoundButton.setTooltip (ko ("앞 소리"));
     nextSoundButton.setTooltip (ko ("다음 소리"));
     ui::setupLabel (*this, soundCount, {}, ui::Text::caption);

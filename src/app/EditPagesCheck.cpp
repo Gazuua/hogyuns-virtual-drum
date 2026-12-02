@@ -344,5 +344,24 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
         session.setPadSolo (0, false);
     }
 
+    // 직접 고른 샘플에서 [<]를 누르면 모아 둔 소리의 마지막으로 간다.
+    {
+        main.showPage (kitIndex);
+        auto* list = findFirst<juce::ListBox> (kitPage);
+        auto* previous = findById<juce::Button> (kitPage, "previousSound");
+
+        if (list != nullptr && previous != nullptr && previous->onClick != nullptr)
+        {
+            list->selectRow (1);    // 스네어
+            expect (session.getKitDocument().getPadSoundIndex ("snare") == -1, "the snare plays samples picked by hand");
+            previous->onClick();
+            expect (session.getKitDocument().getPadSoundIndex ("snare") == 2, "[<] from samples picked by hand goes to the last sound");
+        }
+        else
+        {
+            expect (false, "the pad list and the sound buttons are found");
+        }
+    }
+
     return ok;
 }
