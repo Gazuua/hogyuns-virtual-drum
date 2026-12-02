@@ -3301,13 +3301,6 @@ void testTrackSpeedPosition()
     // 들리는 소리도 그 위치에 있다: 0.25초마다 딸깍이 있는 곡을 0.7배로 틀어, 가장 크게 들린 자리를 위치로 바꿔 본다.
     // 속도를 바꾸는 창(약 46ms) 때문에 딸깍이 몇 번 겹쳐 나고, 맞춤 탐색 때문에 창 절반(약 11ms)까지 흔들린다.
     const auto clicks = makeClickTrack (0.25, 6.0, 48000.0);
-}
-
-/** 재생 중에 곡을 바꾸거나 닫으면 이전 곡을 짧게 줄인 뒤 바꾼다. 한 번에 끊으면 딸깍 소리가 난다. */
-void testTrackSwapFades()
-{
-    const auto track = makeSineTrack (440.0, 2.0, 48000.0);
-    const auto other = makeSineTrack (220.0, 3.0, 48000.0);
 
     hvd::TrackPlayer player;
     player.prepare (48000.0);
@@ -3522,6 +3515,17 @@ void testTrackPrepareAgain()
 
     renderTrack (player, 256);
     CHECK (std::abs (player.getRenderStartPosition() - (next + 5056.0 / 48000.0)) < 1.0e-9);
+}
+
+/** 재생 중에 곡을 바꾸거나 닫으면 이전 곡을 짧게 줄인 뒤 바꾼다. 한 번에 끊으면 딸깍 소리가 난다. */
+void testTrackSwapFades()
+{
+    const auto track = makeSineTrack (440.0, 2.0, 48000.0);
+    const auto other = makeSineTrack (220.0, 3.0, 48000.0);
+
+    hvd::TrackPlayer player;
+    player.prepare (48000.0);
+    player.setGain (1.0f);
     CHECK (player.setTrack (&track));
     player.setPlaying (true);
     renderTrack (player, 4800);
