@@ -57,7 +57,9 @@ public:
 
 private:
     bool sync();
-    float modified (float velocity) const noexcept;
+    float heldScale() const noexcept;                  // 누르고 있는 세기 보조 키의 배율
+    float modified (float velocity) const noexcept;    // velocity에 heldScale()을 곱해 0 ~ 1로 묶는다
+    void noteHit (std::uint16_t pad, KeyCode key, std::uint64_t timeNs) noexcept;    // 동시 누름 악센트와 follow가 쓰는 마지막 타격
     std::uint16_t swapped (std::uint16_t pad) const noexcept;
     std::uint32_t toSamples (const Interval& interval) const noexcept;
     bool makeRunner (const Stroke& stroke, std::uint16_t pad, std::uint64_t timeNs, RunnerParams& params) const noexcept;

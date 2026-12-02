@@ -53,14 +53,33 @@ bool Performer::sync()
     return active != nullptr;
 }
 
+float Performer::heldScale() const noexcept
+{
+    // 악센트만 누르면 올리고, 고스트만 누르면 내린다. 둘 다 누르면 서로 지워 1배다.
+    if (active == nullptr)
+        return 1.0f;
+
+    if (accentHeld > 0 && ghostHeld == 0)
+        return active->accentScale;
+
+    if (ghostHeld > 0 && accentHeld == 0)
+        return active->ghostScale;
+
+    return 1.0f;
+}
+
 float Performer::modified (float velocity) const noexcept
 {
-    if (accentHeld > 0 && ghostHeld == 0)
-        velocity *= active->accentScale;
-    else if (ghostHeld > 0 && accentHeld == 0)
-        velocity *= active->ghostScale;
+    return std::clamp (velocity * heldScale(), 0.0f, 1.0f);
+}
 
-    return std::clamp (velocity, 0.0f, 1.0f);
+void Performer::noteHit (std::uint16_t pad, KeyCode key, std::uint64_t timeNs) noexcept
+{
+    if (pad < lastHitTime.size())
+    {
+        lastHitTime[pad] = timeNs;
+        lastHitKey[pad] = key;
+    }
 }
 
 namespace
@@ -244,20 +263,15 @@ void Performer::postHit (std::uint16_t pad, float velocity, std::uint32_t delayS
     command.origin = { HitSource::key, key };
     engine.postFromInput (command);
 
-    if (delaySamples == 0 && pad < lastHitTime.size())
-    {
-        lastHitTime[pad] = timeNs;
-        lastHitKey[pad] = key;
-    }
+    if (delaySamples == 0)
+        noteHit (pad, key, timeNs);
 }
 
 void Performer::postLiveScale()
 {
     EngineCommand command;
     command.type = EngineCommand::Type::setLiveVelocityScale;
-    command.velocity = accentHeld > 0 && ghostHeld == 0 ? active->accentScale
-                     : ghostHeld > 0 && accentHeld == 0 ? active->ghostScale
-                                                        : 1.0f;
+    command.velocity = heldScale();
     engine.postFromInput (command);
 }
 
@@ -397,12 +411,7 @@ void Performer::keyDown (KeyCode key, std::uint64_t timeNs)
                             command.velocity = velocity;
                             command.origin = { HitSource::key, key };
                             engine.postFromInput (command);
-
-                            if (pad < lastHitTime.size())
-                            {
-                                lastHitTime[pad] = timeNs;
-                                lastHitKey[pad] = key;
-                            }
+                            noteHit (pad, key, timeNs);
                         }
                         else
                         {
