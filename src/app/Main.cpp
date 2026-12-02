@@ -1,3 +1,4 @@
+#include "AccessibilityKeys.h"
 #include "ChartTools.h"
 #include "Documents.h"
 #include "GamePage.h"
@@ -1481,6 +1482,8 @@ public:
 
         ~MainWindow() override
         {
+            accessibilitykeys::suppressShortcuts (false);
+
             if (auto* main = dynamic_cast<MainComponent*> (getContentComponent()))
                 main->saveWindowState (*this);
         }
@@ -1488,6 +1491,12 @@ public:
         void closeButtonPressed() override
         {
             juce::JUCEApplication::getInstance()->systemRequestedQuit();
+        }
+
+        void activeWindowStatusChanged() override
+        {
+            // Shift를 페달로 거듭 누르면 Windows가 고정 키 창을 띄워 이 창이 뒤로 간다. 앞에 있는 동안만 그 단축키를 끈다.
+            accessibilitykeys::suppressShortcuts (isActiveWindow());
         }
 
     private:
@@ -1707,6 +1716,21 @@ private:
         session.getKeyboard().stop();
         test->ok = registered && test->ok;
         test->report << "\n[raw input]\nregistration: " << (registered ? "ok" : "FAILED") << "\n";
+
+        // Windows 접근성 단축키(고정 키 등)를 드럼 창이 앞에 있는 동안 끄고 되돌린다. 사용자 설정에는 적지 않는다.
+        {
+            const auto before = accessibilitykeys::currentFlags();
+            const auto saved = accessibilitykeys::savedFlags();
+            accessibilitykeys::suppressShortcuts (true);
+            accessibilitykeys::suppressShortcuts (true);    // 두 번 불러도 끄기 전 값을 잃지 않는다
+            const auto off = accessibilitykeys::areShortcutsOff();
+            const auto savedWhileOff = accessibilitykeys::savedFlags();
+            accessibilitykeys::suppressShortcuts (false);
+
+            test->expect (off, "accessibility shortcuts are off while the drum window is in front");
+            test->expect (savedWhileOff == saved, "turning them off is not written to the user's settings");
+            test->expect (accessibilitykeys::currentFlags() == before, "they come back as they were");
+        }
 
         // 6. 실제 장치로 키 → 소리. 장치에는 무음을 내보내고, 그 앞 단계의 소리 크기를 잰다.
         //    동시에 WAV 녹음과 연주 기록도 돌린다.
