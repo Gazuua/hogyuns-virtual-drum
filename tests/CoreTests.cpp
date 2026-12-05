@@ -29,6 +29,7 @@
 #include "core/PracticeStats.h"
 #include "core/Replay.h"
 #include "core/Score.h"
+#include "core/ScoreEdit.h"
 #include "core/ScoreLayout.h"
 #include "core/ScoreQuantize.h"
 #include "core/SpeedTrainer.h"
@@ -5614,6 +5615,117 @@ void testLayoutBars()
     }
 }
 
+/** 박 격자 고치기: 박과 마디를 세는 법만 바뀌고 음표가 울리는 시각은 그대로다. */
+void testScoreEdit()
+{
+    using hvd::ScoreNote;
+
+    const auto makeScore = []
+    {
+        hvd::Score score;
+        score.tempo = hvd::TempoMap (120.0, 2.0);    // 2초가 첫 박
+        score.numBars = 4;
+        score.marks = { { 0, "A" }, { 2, "B" } };
+
+        for (const auto tick : { 0, 240, 320, 960, 3840, 3840 * 3 + 2880 })
+            score.notes.push_back ({ tick, tick % 480 == 0 ? "kick" : "snare", 0.9f, 0, {} });
+
+        return score;
+    };
+
+    const auto timesOf = [] (const hvd::Score& score)
+    {
+        std::vector<double> times;
+
+        for (const auto& note : score.notes)
+            times.push_back (score.secondsOfTick (static_cast<double> (note.tick)));
+
+        return times;
+    };
+
+    const auto sameTimes = [] (const std::vector<double>& a, const std::vector<double>& b)
+    {
+        auto same = a.size() == b.size();
+
+        for (std::size_t i = 0; i < a.size() && same; ++i)
+            same = std::abs (a[i] - b[i]) < 1.0e-9;
+
+        return same;
+    };
+
+    const auto original = makeScore();
+    const auto times = timesOf (original);
+    CHECK (isNear (static_cast<float> (times[0]), 2.0f) && isNear (static_cast<float> (times[3]), 2.5f));
+
+    // 템포를 두 배로 보면 틱과 마디가 두 배가 된다. 절반으로 되돌리면 처음 그대로다.
+    {
+        auto score = makeScore();
+        hvd::scaleTempo (score, 2.0);
+        CHECK (isNear (static_cast<float> (score.tempo.bpmAt (0.0)), 240.0f) && score.notes[1].tick == 480 && score.notes[2].tick == 640
+                   && score.numBars == 8 && score.marks[1].bar == 4 && score.tempo.beatsPerBar == 4);
+        CHECK (sameTimes (timesOf (score), times));
+
+        hvd::scaleTempo (score, 0.5);
+        CHECK (isNear (static_cast<float> (score.tempo.bpmAt (0.0)), 120.0f) && score.notes[1].tick == 240 && score.notes[2].tick == 320
+                   && score.numBars == 4 && score.marks[1].bar == 2);
+        CHECK (sameTimes (timesOf (score), times));
+
+        // 절반: 16분음표 자리는 32분음표 자리가 되고, 마디는 올림해 음표를 다 담는다
+        hvd::scaleTempo (score, 0.5);
+        CHECK (isNear (static_cast<float> (score.tempo.bpmAt (0.0)), 60.0f) && score.notes[1].tick == 120 && score.notes[2].tick == 160
+                   && score.numBars == 2 && score.barCount() == 2 && sameTimes (timesOf (score), times));
+
+        // 0이나 음수 배율은 아무것도 하지 않는다
+        const auto before = score.notes[1].tick;
+        hvd::scaleTempo (score, 0.0);
+        hvd::scaleTempo (score, -2.0);
+        CHECK (score.notes[1].tick == before && isNear (static_cast<float> (score.tempo.bpmAt (0.0)), 60.0f));
+    }
+
+    // 마디줄을 한 박 뒤로: 음표는 제 마디에서 한 박 앞이 된다. 첫 마디의 첫 박에 있던 음표는 앞 마디로 넘어가므로
+    // 마디 하나가 앞에 생긴다 (틱은 음수가 되지 않는다).
+    {
+        auto score = makeScore();
+        hvd::shiftBarLines (score, 1);
+        CHECK (score.notes[0].tick == 3840 - 960 && score.notes[3].tick == 3840 && score.notes[4].tick == 3840 + 2880
+                   && score.numBars == 5 && score.marks[0].bar == 1 && score.marks[1].bar == 3);
+        CHECK (sameTimes (timesOf (score), times));
+        CHECK (isNear (static_cast<float> (score.secondsOfTick (0.0)), 0.5f));    // 새 첫 마디는 0.5초에서 시작한다
+
+        // 한 박 앞으로 되돌리면 음표는 처음의 자리에서 한 마디 뒤다 (앞에 생긴 마디는 남는다)
+        hvd::shiftBarLines (score, -1);
+        CHECK (score.notes[0].tick == 3840 && score.notes[3].tick == 3840 + 960 && score.numBars == 5 && sameTimes (timesOf (score), times));
+    }
+
+    // 음표가 첫 마디의 첫 박에 없으면 마디가 늘지 않는다
+    {
+        auto score = makeScore();
+        score.notes.erase (score.notes.begin(), score.notes.begin() + 3);    // 960부터
+        hvd::shiftBarLines (score, 1);
+        CHECK (score.notes[0].tick == 0 && score.numBars == 4 && score.marks[0].bar == 0);
+    }
+
+    // 첫 마디 앞에서 친 것(음수 틱)은 마디째 앞당겨 악보 안에 넣는다
+    {
+        auto score = makeScore();
+        score.notes.push_back ({ -4000, "crash1", 1.0f, 0, {} });
+        const auto before = timesOf (score);
+
+        CHECK (hvd::keepNotesInBars (score) == 2);
+        CHECK (score.notes.back().tick == -4000 + 2 * 3840 && score.notes[0].tick == 2 * 3840 && score.numBars == 6 && score.marks[0].bar == 2);
+        CHECK (sameTimes (timesOf (score), before));
+        CHECK (hvd::keepNotesInBars (score) == 0);
+    }
+
+    // 박을 다시 세기: 3/4에서도 마디 단위로 당긴다
+    {
+        auto score = makeScore();
+        score.tempo.beatsPerBar = 3;
+        score.notes.push_back ({ -100, "crash1", 1.0f, 0, {} });
+        CHECK (hvd::keepNotesInBars (score) == 1 && score.notes.back().tick == -100 + 2880 && score.tempo.beatsPerBar == 3);
+    }
+}
+
 } // namespace
 
 int hvd::runCoreTests (std::string& log)
@@ -5708,6 +5820,7 @@ int hvd::runCoreTests (std::string& log)
         testQuantize,
         testStaffPlaces,
         testLayoutBars,
+        testScoreEdit,
         testSpeedTrainer,
         testLoudness,
         testLayerSteps,
