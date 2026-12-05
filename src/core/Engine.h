@@ -61,6 +61,7 @@ struct EngineCommand
         hitAt,                   // pad를 엔진 시계가 time이 될 때 친다 (리플레이). 이미 지났으면 바로 친다
         chokePad,                // pad에서 울리고 있는 소리를 멈춘다
         allSoundOff,             // 모든 소리와 이어 치기를 멈춘다
+        cancelAutoplay,          // 예약해 둔 타격(hitAt) 가운데 프로그램이 대신 치는 것(autoplay)만 지운다. 울리던 소리는 둔다
         setKit,                  // 킷을 바꾼다. 이전 킷은 popRetiredKit()으로 돌려준다
         runnerStart,             // runner 설정대로 pad를 이어 치기 시작한다 (반복, 버즈 롤, 패턴)
         runnerStop,              // runnerId의 이어 치기를 멈춘다

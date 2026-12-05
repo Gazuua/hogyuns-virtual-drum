@@ -2323,6 +2323,28 @@ void testHitAtAndAux()
     float* channels[] = { mono.data() };
     engine.render (channels, 1, 64);
     CHECK (isNear (mono[0], 1.0f));
+
+    // 예약해 둔 타격 가운데 프로그램이 대신 치는 것(자동연주)만 지운다. 다른 예약(다시 치기 등)은 그대로 울린다.
+    render (engine, 256);
+    hvd::EngineCommand planned;
+    planned.type = hvd::EngineCommand::Type::hitAt;
+    planned.pad = 0;
+    planned.time = engine.getClock() + 300;
+    planned.origin.source = hvd::HitSource::autoplay;
+    engine.postFromControl (planned);
+    planned.time = engine.getClock() + 500;
+    engine.postFromControl (planned);
+    planned.pad = 1;
+    planned.time = engine.getClock() + 400;
+    planned.origin.source = hvd::HitSource::replay;
+    engine.postFromControl (planned);
+    render (engine, 64);    // 셋 다 예약됐다
+
+    hvd::EngineCommand cancel;
+    cancel.type = hvd::EngineCommand::Type::cancelAutoplay;
+    engine.postFromControl (cancel);
+    onsets = findOnsets (render (engine, 1024));
+    CHECK (onsets.size() == 1 && onsetIs (onsets, 0, 400 - 64, 0.5f));
 }
 
 void testHitOrigin()

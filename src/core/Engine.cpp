@@ -428,6 +428,18 @@ void Engine::handle (const EngineCommand& command) noexcept
             numScheduled = 0;
             break;
 
+        case EngineCommand::Type::cancelAutoplay:
+            // 악보의 자동연주가 미리 넘겨 둔 타격: 곡을 옮기거나 멈추면 옛 자리의 것이 울리지 않게 지운다.
+            for (int i = 0; i < numScheduled;)
+            {
+                if (scheduled[static_cast<std::size_t> (i)].origin.source == HitSource::autoplay)
+                    scheduled[static_cast<std::size_t> (i)] = scheduled[static_cast<std::size_t> (--numScheduled)];
+                else
+                    ++i;
+            }
+
+            break;
+
         case EngineCommand::Type::setKit:
         {
             // 울리던 소리는 짧게 줄여 끝낸다 (한 번에 끊으면 딸깍 소리가 난다). 옛 킷은 그 소리가 다 끝난 뒤에 내려놓는다.
