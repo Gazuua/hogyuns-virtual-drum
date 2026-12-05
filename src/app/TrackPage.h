@@ -46,6 +46,7 @@ private:
     void setLoop (double start, double end, bool enabled);
     void trainerSettingChanged (ui::NumberField& changed);
     void updateLoop();
+    void updateTrackName();
     void toggleRecording();
     void exportMidi();
     void importMidi();
@@ -60,7 +61,7 @@ private:
     // 반주
     juce::Label trackTitle, trackName, timeLabel, gainCaption, speedCaption, loopLabel, trainLabel, dropLabel;
     juce::TextButton openButton, playButton, rewindButton, unloadButton, loopStartButton, loopEndButton;
-    juce::ToggleButton loopToggle, trainToggle;    // 구간 반복, 속도 올리기
+    juce::ToggleButton loopToggle, trainToggle, drumlessToggle;    // 구간 반복, 속도 올리기, 드럼 빼기
     juce::Slider gainSlider, speedSlider;
     TrackBar bar;
 

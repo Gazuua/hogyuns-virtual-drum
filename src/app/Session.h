@@ -283,10 +283,27 @@ public:
 
     //==============================================================================
     // 반주
-    /** 음악 파일을 읽어 반주로 쓴다. 통째로 메모리에 올리므로 몇 초 걸릴 수 있다. 실패하면 이유를 돌려준다. */
+    /** 음악 파일을 읽어 반주로 쓴다. 통째로 메모리에 올리므로 몇 초 걸릴 수 있다. 실패하면 이유를 돌려준다.
+        드럼을 빼고 틀기로 해 두었으면(setDrumless) 그 곡의 드럼 뺀 반주를 열고, 아직 없으면 원곡을 열어 두고 만들기 시작한다. */
     juce::String loadTrack (const juce::File& file);
     void unloadTrack();
     juce::File getTrackFile() const                          { return trackFile; }
+
+    /** 지금 반주의 원곡 파일. 드럼 뺀 반주를 틀고 있어도 그 곡이다. 곡이 없으면 빈 File. */
+    juce::File getSongFile() const                           { return backings.getOriginalFile (trackFile); }
+
+    //==============================================================================
+    // 드럼 빼기: 원곡 대신 그 곡의 드럼 뺀 반주(BackingLibrary)를 튼다. 고른 것은 설정("drumless")에 남아 다음에 여는 곡에도 쓴다.
+    /** 켜면 지금 곡을 드럼 뺀 반주로, 끄면 원곡으로 바꾼다 (자리, 재생, 구간, 속도는 그대로).
+        켰는데 반주가 아직 없으면 만들기 시작하고, 다 되면 poll()이 바꿔 튼다. */
+    void setDrumless (bool shouldBeDrumless);
+    bool wantsDrumless() const noexcept                      { return drumless; }
+
+    /** 지금 틀고 있는 것이 드럼 뺀 반주인지. */
+    bool isTrackDrumless() const                             { return trackFile != juce::File() && getSongFile() != trackFile; }
+
+    /** 드럼 빼기가 되지 않은 까닭 (분리 도구가 없다, 분리에 실패했다, 원곡을 못 읽는다). 없으면 빈 글. */
+    juce::String getDrumlessProblem() const                  { return drumlessProblem; }
 
     /** 반주 음량 (0 ~ 1.5). 소리에는 바로 반영하고, settings.json에는 마우스를 놓은 뒤에 적는다. */
     void setTrackGain (float gain);
@@ -372,6 +389,11 @@ private:
     void savePendingEdits();
     void updateMessages();
 
+    /** file을 읽어 반주로 건다. keepPlace이면 자리, 재생, 구간을 그대로 둔다 (같은 곡의 원곡과 드럼 뺀 반주를 바꿀 때). */
+    juce::String setTrackFrom (const juce::File& file, bool keepPlace);
+    void startMakingBacking (const juce::File& song);
+    void backingMade (const juce::File& song, const juce::String& error);
+
     void applyKeymap();
     void applyPedal();
     void updatePedalConnection();
@@ -425,7 +447,7 @@ private:
     std::optional<hvd::MappingSpec> keymapSpec;    // 마지막으로 읽은 키 배열. 파일을 못 읽는 동안 킷이 바뀌면 이것을 새 킷에 붙인다
 
     juce::Time kitFileTime, keymapFileTime;
-    juce::StringArray kitMessages, keymapMessages, recordingMessages, messages;
+    juce::StringArray kitMessages, keymapMessages, recordingMessages, backingMessages, messages;
     int pollCount = 0;
 
     // 마우스를 놓은 뒤에 저장할 것 (화면 스레드)
@@ -461,6 +483,8 @@ private:
     // 반주
     std::vector<std::unique_ptr<const hvd::TrackData>> ownedTracks;
     juce::File trackFile;
+    bool drumless = false;           // 드럼 뺀 반주로 틀기로 했는지 (설정의 "drumless")
+    juce::String drumlessProblem;    // 지금 곡의 드럼 빼기가 되지 않은 까닭
 
     TakeRecorder takes { engine, track };
     VideoExport videoExport;

@@ -1265,6 +1265,102 @@ bool checkBackingLibrary (const juce::File& temp, juce::String& report)
     return ok;
 }
 
+/** 드럼 빼기: 드럼 뺀 반주가 있는 곡을 원곡과 반주로 오가며 틀어도 구간과 속도가 그대로인지, 드럼을 빼기로 해 두면
+    곡을 열 때 반주가 열리는지 본다. 분리 도구는 돌리지 않는다 (반주는 미리 만들어 둔다). */
+bool checkDrumless (const juce::File& temp, juce::String& report)
+{
+    report << "\n[drumless backing]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const char* what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    const auto root = temp.getChildFile ("drumless");
+    const auto kitFolder = root.getChildFile ("kits").getChildFile ("default");
+    const auto keymapFile = root.getChildFile ("keymaps").getChildFile ("test.json");
+    const auto song = root.getChildFile ("music").getChildFile ("song.wav");
+    const auto other = root.getChildFile ("music").getChildFile ("other.wav");
+    const auto backingsFolder = root.getChildFile ("backings");
+    const auto backing = backingsFolder.getChildFile (BackingLibrary::makeId (song) + ".backing.ogg");
+
+    kitFolder.getChildFile ("samples").createDirectory();
+    keymapFile.getParentDirectory().createDirectory();
+    song.getParentDirectory().createDirectory();
+    backingsFolder.createDirectory();
+
+    auto written = writeSineWav (kitFolder.getChildFile ("samples").getChildFile ("kick.wav"), 0.2, 48000.0)
+                && kitFolder.getChildFile ("kit.json").replaceWithText (R"({"name": "small", "pads": [{"id": "kick", "name": "Kick", "samples": ["samples/kick.wav"]}]})")
+                && keymapFile.replaceWithText (R"({"name": "test", "tempo": 120, "bindings": [{"key": "Space", "pad": "kick", "velocity": 1.0}]})")
+                && writeSineWav (song, 12.0, 44100.0) && writeSineWav (other, 6.0, 44100.0) && writeAsOgg (song, backing);
+
+    // 색인: 반주의 원곡이 어느 파일인지
+    {
+        auto* entry = new juce::DynamicObject();
+        entry->setProperty ("file", song.getFullPathName());
+        entry->setProperty ("size", song.getSize());
+        auto* index = new juce::DynamicObject();
+        index->setProperty (BackingLibrary::makeId (song), juce::var (entry));
+        written = written && backingsFolder.getChildFile ("index.json").replaceWithText (juce::JSON::toString (juce::var (index)));
+    }
+
+    expect (written, "a song with a drumless backing, and a song without one, are written");
+
+    Session::Options options;
+    options.dataRoot = root;
+    options.keymapFile = keymapFile;
+    options.rememberSettings = false;
+    options.startKeyboard = false;
+    options.backingsFolder = backingsFolder;
+
+    Session session (options);
+    auto& track = session.getTrack();
+
+    expect (session.loadTrack (song).isEmpty() && session.getTrackFile() == song && ! session.isTrackDrumless() && ! session.wantsDrumless(),
+            "the song opens as it is");
+
+    // 켜면 같은 곡의 반주로 바뀌고, 구간과 속도는 그대로다. 속도 올리기도 이어진다 (같은 곡이다).
+    track.setSpeed (0.8f);
+    track.setLoop (2.0, 4.0, true);
+    const auto training = session.getLoopTrainer().start (session.getSongFile());
+    const auto trainedSpeed = track.getSpeed();
+
+    session.setDrumless (true);
+    session.poll();
+    expect (session.getTrackFile() == backing && session.isTrackDrumless() && session.getSongFile() == song && session.wantsDrumless(),
+            "turning drumless on swaps to the backing of the same song");
+    expect (std::abs (track.getSpeed() - trainedSpeed) < 0.001f && track.isLoopEnabled()
+                && std::abs (track.getLoopStart() - 2.0) < 1.0e-6 && std::abs (track.getLoopEnd() - 4.0) < 1.0e-6,
+            "speed and loop stay through the swap");
+    expect (training && session.getLoopTrainer().isOn(), "the speed trainer keeps going through the swap");
+    session.getLoopTrainer().stop();
+
+    // 드럼을 빼기로 해 둔 동안에는 곡을 열면 반주가 열린다.
+    expect (session.loadTrack (song).isEmpty() && session.getTrackFile() == backing && session.getDrumlessProblem().isEmpty(),
+            "with drumless on, opening the song opens its backing");
+
+    // 반주가 없는 곡: 여기에는 분리 도구가 없으므로 원곡이 열리고 까닭이 남는다.
+    expect (session.loadTrack (other).isEmpty() && session.getTrackFile() == other && ! session.isTrackDrumless()
+                && session.getDrumlessProblem().isNotEmpty(),
+            "a song with no backing opens as it is and says why");
+
+    // 끄면 원곡으로 돌아간다.
+    session.loadTrack (song);
+    track.setLoop (1.0, 3.0, true);
+    session.setDrumless (false);
+    expect (session.getTrackFile() == song && ! session.isTrackDrumless() && ! session.wantsDrumless()
+                && track.isLoopEnabled() && std::abs (track.getLoopStart() - 1.0) < 1.0e-6,
+            "turning drumless off swaps back to the song, loop kept");
+
+    // 반주 파일을 바로 열면 그대로 열린다 (옛 연주의 구간 연습).
+    expect (session.loadTrack (backing).isEmpty() && session.isTrackDrumless() && session.getSongFile() == song,
+            "a backing file opened directly plays as it is");
+
+    return ok;
+}
+
 /** 프로그램에 물려 있는 키 배열 파일을 밖에서 고쳐 보고, 고치기 전의 내용이 남는지와 그것으로 되돌아가는지 본다.
     (자체 검사의 키 배열은 임시 폴더에 따로 만든 것이나 --keymap 파일의 사본이라 사용자의 파일은 건드리지 않는다.) */
 bool checkBackupRoundTrip (Session& session, juce::String& report)
@@ -2759,6 +2855,7 @@ private:
         test->ok = checkDocuments (options.dataRoot, test->temp, test->report) && test->ok;
         test->ok = checkBackups (test->temp, test->report) && test->ok;
         test->ok = checkBackingLibrary (test->temp, test->report) && test->ok;
+        test->ok = checkDrumless (test->temp, test->report) && test->ok;
 
         // 4. 실제 화면 구성 요소로 킷, 키 배열, 오디오 장치를 연다
         headless = std::make_unique<MainComponent> (options);
@@ -3455,41 +3552,45 @@ private:
             return audio.getCallbackCount() - before >= 5;
         };
 
-        // 1. 장치가 닫혔다 (빠짐, 세션 만료). 알리고, 살피면 고른 장치로 다시 연다. 같은 레이트로 열리면 녹음은 이어진다.
-        //    장치가 멈춘 동안 지시 큐가 차서 넘기지 못한 킷은 장치가 돌아온 뒤에 넘긴다.
-        const auto reopens = audio.getReopenCount();
-        test.expect (audio.startRecording (test.temp.getChildFile ("across a reopen.wav"), false).isEmpty(), "recording before losing the device");
-        manager.closeAudioDevice();
-        const auto lost = session.getAudioError();
+        // 장치가 열리지 않았으면(다른 프로그램이 독점 모드로 쓰는 중) 장치를 닫았다 여는 검사는 건너뛴다.
+        if (! test.deviceSkipped)
+        {
+            // 1. 장치가 닫혔다 (빠짐, 세션 만료). 알리고, 살피면 고른 장치로 다시 연다. 같은 레이트로 열리면 녹음은 이어진다.
+            //    장치가 멈춘 동안 지시 큐가 차서 넘기지 못한 킷은 장치가 돌아온 뒤에 넘긴다.
+            const auto reopens = audio.getReopenCount();
+            test.expect (audio.startRecording (test.temp.getChildFile ("across a reopen.wav"), false).isEmpty(), "recording before losing the device");
+            manager.closeAudioDevice();
+            const auto lost = session.getAudioError();
 
-        for (int i = 0; i < 300; ++i)
-            session.chokePads ({ 0 });
+            for (int i = 0; i < 300; ++i)
+                session.chokePads ({ 0 });
 
-        session.reloadKit();
-        const auto waiting = session.isKitWaitingForEngine();
-        audio.watchDevice (true);
-        const auto back = audio.getStatus().open && flowing();
-        session.poll();
+            session.reloadKit();
+            const auto waiting = session.isKitWaitingForEngine();
+            audio.watchDevice (true);
+            const auto back = audio.getStatus().open && flowing();
+            session.poll();
 
-        test.report << "while lost: " << lost << "\n";
-        test.expect (lost.isNotEmpty() && waiting, "a lost device is reported, and a kit changed meanwhile waits");
-        test.expect (back && audio.getReopenCount() == reopens + 1 && session.getAudioError().isEmpty(), "the chosen device opens again and the report clears");
-        test.expect (! session.isKitWaitingForEngine(), "the waiting kit reaches the engine");
-        test.expect (! audio.takeRecordingCut() && audio.isRecording(), "a recording goes on when the device comes back at the same rate");
-        audio.stopRecording();
+            test.report << "while lost: " << lost << "\n";
+            test.expect (lost.isNotEmpty() && waiting, "a lost device is reported, and a kit changed meanwhile waits");
+            test.expect (back && audio.getReopenCount() == reopens + 1 && session.getAudioError().isEmpty(), "the chosen device opens again and the report clears");
+            test.expect (! session.isKitWaitingForEngine(), "the waiting kit reaches the engine");
+            test.expect (! audio.takeRecordingCut() && audio.isRecording(), "a recording goes on when the device comes back at the same rate");
+            audio.stopRecording();
 
-        // 2. 고른 장치가 빠져 JUCE가 다른 장치로 옮겨 갔다 (고른 설정은 그대로). 고른 장치가 목록에 있으면 되돌아간다.
-        const auto chosenType = manager.getCurrentAudioDeviceType();
-        const juce::String otherType (chosenType == "Windows Audio" ? "Windows Audio (Low Latency Mode)" : "Windows Audio");
-        manager.setCurrentAudioDeviceType (otherType, false);
-        const auto moved = manager.getCurrentAudioDevice() != nullptr && manager.getCurrentAudioDeviceType() == otherType;
-        const auto elsewhere = session.getAudioError();
-        audio.watchDevice (true);
+            // 2. 고른 장치가 빠져 JUCE가 다른 장치로 옮겨 갔다 (고른 설정은 그대로). 고른 장치가 목록에 있으면 되돌아간다.
+            const auto chosenType = manager.getCurrentAudioDeviceType();
+            const juce::String otherType (chosenType == "Windows Audio" ? "Windows Audio (Low Latency Mode)" : "Windows Audio");
+            manager.setCurrentAudioDeviceType (otherType, false);
+            const auto moved = manager.getCurrentAudioDevice() != nullptr && manager.getCurrentAudioDeviceType() == otherType;
+            const auto elsewhere = session.getAudioError();
+            audio.watchDevice (true);
 
-        test.report << "on another device: " << elsewhere << "\n";
-        test.expect (moved && elsewhere.isNotEmpty(), "running on another device is reported");
-        test.expect (manager.getCurrentAudioDeviceType() == chosenType && audio.getStatus().open && flowing() && session.getAudioError().isEmpty(),
-                     "it moves back to the chosen device");
+            test.report << "on another device: " << elsewhere << "\n";
+            test.expect (moved && elsewhere.isNotEmpty(), "running on another device is reported");
+            test.expect (manager.getCurrentAudioDeviceType() == chosenType && audio.getStatus().open && flowing() && session.getAudioError().isEmpty(),
+                         "it moves back to the chosen device");
+        }
 
         // 3. 대체 장치로 옮겨 간 동안 MIDI 장치를 열면 JUCE가 대체 장치를 고른 장치로 적는다. 파일에는 고른 장치를 남기고 MIDI만 받는다.
         juce::XmlElement chosen ("DEVICESETUP"), fallback ("DEVICESETUP");

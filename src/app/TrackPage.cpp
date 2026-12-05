@@ -77,6 +77,14 @@ TrackPage::TrackPage (Session& sessionToUse)
     ui::setupButton (*this, rewindButton, ko ("처음으로"), [this] { transport::rewind (session); });
     ui::setupButton (*this, unloadButton, ko ("닫기"), [this] { session.unloadTrack(); });
 
+    // 드럼 빼기: 원곡 대신 드럼 뺀 반주로 튼다. 곡을 통째로 다시 읽으므로 잠깐 걸린다.
+    ui::setupToggle (*this, drumlessToggle, ko ("드럼 빼기"), [this]
+    {
+        const ui::WaitCursor wait;
+        session.setDrumless (drumlessToggle.getToggleState());
+    });
+    drumlessToggle.setTooltip (ko ("원곡의 드럼을 뺀 반주로 튼다. 처음 트는 곡은 반주를 만드는 동안 원곡이 나온다"));
+
     bar.onSeek = [this] (double seconds) { session.getTrack().seek (seconds); };
     addAndMakeVisible (bar);
 
@@ -120,7 +128,7 @@ TrackPage::TrackPage (Session& sessionToUse)
         auto& trainer = session.getLoopTrainer();
 
         if (trainToggle.getToggleState())
-            trainToggle.setToggleState (trainer.start (session.getTrackFile()), juce::dontSendNotification);
+            trainToggle.setToggleState (trainer.start (session.getSongFile()), juce::dontSendNotification);
         else
             trainer.stop();
 
@@ -273,6 +281,8 @@ void TrackPage::resized()
         row.removeFromLeft (ui::space::small);
         unloadButton.setBounds (row.removeFromLeft (56));
         row.removeFromLeft (ui::space::medium);
+        drumlessToggle.setBounds (row.removeFromLeft (104));
+        row.removeFromLeft (ui::space::small);
         timeLabel.setBounds (row.removeFromRight (150));
         trackName.setBounds (row);
 
@@ -380,7 +390,7 @@ void TrackPage::refresh()
     const auto nowHasTrack = transport::hasTrack (session);
 
     // 곡이 없으면 반주 칸에는 끌어 놓는 자리와 [열기]만 둔다.
-    for (auto* component : std::initializer_list<juce::Component*> { &trackName, &timeLabel, &playButton, &rewindButton, &unloadButton, &bar,
+    for (auto* component : std::initializer_list<juce::Component*> { &trackName, &timeLabel, &playButton, &rewindButton, &unloadButton, &drumlessToggle, &bar,
                                                                       &gainCaption, &gainSlider, &speedCaption, &speedSlider,
                                                                       &loopStartButton, &loopEndButton, &loopToggle, &loopLabel, &trainToggle, &trainLabel,
                                                                       &trainCaptions[0], &trainCaptions[1], &trainCaptions[2], &trainCaptions[3],
@@ -395,10 +405,8 @@ void TrackPage::refresh()
         resized();
     }
 
-    // 드럼 뺀 반주는 파일 이름이 16진수라 원곡의 이름을 보인다.
-    const auto file = session.getTrackFile();
-    const auto original = session.getBackings().getOriginalFile (file);
-    trackName.setText (original.getFileName() + (original != file ? ui::separator() + ko ("드럼 뺀 반주") : juce::String()), juce::dontSendNotification);
+    updateTrackName();
+    drumlessToggle.setToggleState (session.wantsDrumless() || session.isTrackDrumless(), juce::dontSendNotification);
     playButton.setButtonText (transport::playText (session));
     updateLoop();
 
@@ -424,6 +432,28 @@ void TrackPage::refresh()
     takePlayButton.setButtonText (takePlaying ? ko ("정지") : ko ("다시 듣기"));
     takePlayButton.setEnabled (session.hasTake() || takeRecording);
     takeExportButton.setEnabled (session.hasTake());
+}
+
+void TrackPage::updateTrackName()
+{
+    // 드럼 뺀 반주는 파일 이름이 16진수라 원곡의 이름을 보인다. 드럼 빼기가 아직 안 됐으면 그 까닭을 뒤에 적는다.
+    const auto song = session.getSongFile();
+    auto text = song.getFileName();
+
+    if (const auto progress = session.getBackings().getProgress(); progress.running && progress.song == song)
+    {
+        text << ui::separator() << ko ("드럼 빼는 중");
+
+        if (progress.fraction > 0.0f)
+            text << " " << ui::formatPercent (progress.fraction * 100.0f);
+    }
+    else if (const auto problem = session.getDrumlessProblem(); problem.isNotEmpty())
+    {
+        text << ui::separator() << problem;
+    }
+
+    if (trackName.getText() != text)
+        trackName.setText (text, juce::dontSendNotification);
 }
 
 void TrackPage::setLoop (double start, double end, bool enabled)
@@ -570,6 +600,7 @@ void TrackPage::tick()
         playButton.setButtonText (playText);
 
     updateLoop();
+    updateTrackName();    // 드럼 빼는 중이면 진행이 바뀐다
 
     // 녹음: 파일 이름만 적고, 전체 경로는 툴팁으로
     auto& audio = session.getAudio();
