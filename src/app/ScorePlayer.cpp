@@ -33,18 +33,11 @@ void ScorePlayer::setParts (const std::array<bool, hvd::numDrumParts>& partsToPl
     }
 }
 
-void ScorePlayer::rebuildEvents (const Context& context)
+std::vector<ScorePlayer::Event> ScorePlayer::eventsOf (const hvd::Score& score, const hvd::Kit& kit, const std::array<bool, hvd::numDrumParts>& parts)
 {
-    events.clear();
-    eventsBuilt = true;
-    eventsStale = false;
-    eventsScoreSerial = context.scoreSerial;
-    eventsKitSerial = context.kit != nullptr ? context.kit->serial : 0;
+    std::vector<Event> events;
+    const auto& pads = kit.pads;
 
-    if (context.score == nullptr || context.kit == nullptr)
-        return;
-
-    const auto& pads = context.kit->pads;
     const auto padNamed = [&pads] (std::string_view id)
     {
         for (std::size_t i = 0; i < pads.size(); ++i)
@@ -54,7 +47,7 @@ void ScorePlayer::rebuildEvents (const Context& context)
         return -1;
     };
 
-    for (const auto& note : context.score->notes)
+    for (const auto& note : score.notes)
     {
         hvd::DrumPart part;
         const auto hasPart = hvd::drumPartOfPad (note.pad, part);
@@ -71,7 +64,7 @@ void ScorePlayer::rebuildEvents (const Context& context)
         if (pad < 0)
             continue;
 
-        const auto seconds = context.score->secondsOfTick (static_cast<double> (note.tick));
+        const auto seconds = score.secondsOfTick (static_cast<double> (note.tick));
         events.push_back ({ seconds, static_cast<std::uint16_t> (pad), note.velocity });
 
         if ((note.flags & hvd::ScoreNote::flam) != 0)
@@ -82,6 +75,19 @@ void ScorePlayer::rebuildEvents (const Context& context)
     }
 
     std::stable_sort (events.begin(), events.end(), [] (const Event& a, const Event& b) { return a.seconds < b.seconds; });
+    return events;
+}
+
+void ScorePlayer::rebuildEvents (const Context& context)
+{
+    events.clear();
+    eventsBuilt = true;
+    eventsStale = false;
+    eventsScoreSerial = context.scoreSerial;
+    eventsKitSerial = context.kit != nullptr ? context.kit->serial : 0;
+
+    if (context.score != nullptr && context.kit != nullptr)
+        events = eventsOf (*context.score, *context.kit, parts);
 }
 
 double ScorePlayer::post (double from, double to, double aheadSeconds, double speed, std::uint64_t clock, double sampleRate)

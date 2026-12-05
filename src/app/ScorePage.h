@@ -56,6 +56,9 @@ public:
     /** 한 마디 앞뒤로 간다 (좌우 방향키). 간 마디가 보이게 줄도 넘긴다. */
     void stepBar (int direction);
 
+    /** [영상 만들기]: 드럼이 악보대로 치는 영상을 만든다. 마디를 골라 두었으면 그 마디만. 만드는 중이면 그만둔다. */
+    void toggleVideo();
+
     //==============================================================================
     // 편집
     void setEditing (bool shouldEdit);
@@ -90,9 +93,10 @@ private:
     Session& session;
     std::unique_ptr<DocumentBar> documents;
 
-    // 도구 줄: [자동연주] [연주 가져오기] [편집] ... 템포 [절반] [두 배]  마디줄 [◀] [▶]
-    juce::TextButton playButton, importButton, editButton, halveButton, doubleButton, earlierButton, laterButton;
-    juce::Label tempoCaption, barCaption, infoLabel, emptyLabel;
+    // 도구 줄: [자동연주] [연주 가져오기] [편집] [영상 만들기] [세로] 진행 ... 템포 [절반] [두 배]  마디줄 [◀] [▶]
+    juce::TextButton playButton, importButton, editButton, videoButton, halveButton, doubleButton, earlierButton, laterButton;
+    juce::ToggleButton portraitToggle;
+    juce::Label tempoCaption, barCaption, infoLabel, emptyLabel, videoLabel;
 
     // 편집 막대: [자동연주]  칸 [8분 | 16분 | 셋잇단 | 32분]  [되돌리기] [다시]  [복사] [붙이기] [되풀이] [비우기] ... [완료]
     juce::Label gridCaption;
@@ -110,6 +114,7 @@ private:
     bool hasShown = false;
     double cursorTick = 0.0;                // 악보의 곡이 열려 있지 않을 때 [자동연주]가 시작할 자리 (누른 마디)
     double shownTick = -1.0e9;              // 지난 tick에 보인 재생선의 자리
+    int tickCount = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ScorePage)
 };

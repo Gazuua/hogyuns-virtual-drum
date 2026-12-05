@@ -31,6 +31,9 @@ public:
     /** 재생선의 자리(틱). 음수면 숨긴다. follow이면 재생선이 든 줄이 맨 위에 오게 넘긴다 (다음 줄이 미리 보인다). */
     void setPlayhead (double tick, bool follow);
 
+    /** 재생선이 그려지는 곳 (이 부품 안의 좌표: 가운데가 선이다). 보이지 않으면 false. 영상에서는 재생선을 따로 그린다. */
+    bool getPlayheadArea (juce::Rectangle<float>& area) const;
+
     /** 한 줄의 마디 수 (1 ~ 8). */
     void setBarsPerRow (int bars);
     int getBarsPerRow() const noexcept                { return barsPerRow; }
@@ -54,7 +57,8 @@ public:
     //==============================================================================
     // 고치기
 
-    /** 켜면 악보를 눌러 고친다. 끄면 누른 마디를 알리기만 한다 (onBarClicked). 고른 마디는 풀린다. */
+    /** 켜면 악보를 눌러 고친다. 끄면 누른 마디를 알리기만 한다 (onBarClicked).
+        줄 위쪽의 마디 번호 띠는 어느 때나 마디를 고른다 (누르거나 끌어서). */
     void setEditing (bool shouldEdit);
     bool isEditing() const noexcept                   { return editing; }
 

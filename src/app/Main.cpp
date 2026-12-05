@@ -21,6 +21,8 @@
 #include "VideoExport.h"
 #include "WindowIcon.h"
 
+#include "core/ScoreEdit.h"
+
 #include "../../tests/CoreTests.h"
 
 // 킷·키 배열·믹서 화면을 작은 킷으로 열어 보는 검사 (EditPagesCheck.cpp)
@@ -63,7 +65,7 @@ juce::File findDataRoot (bool* found = nullptr)
 }
 
 /** 창 없이(--mousecheck는 작은 검사 창으로) 한 가지 일만 하고 끝나는 도구·검사 옵션. */
-constexpr const char* toolOptions[] = { "--loudness", "--video", "--makescore", "--coretests", "--mousecheck", "--selftest", "--screenshot" };
+constexpr const char* toolOptions[] = { "--loudness", "--video", "--makescore", "--scorevideo", "--coretests", "--mousecheck", "--selftest", "--screenshot" };
 
 /** 평소처럼 켤 때도 쓰는 옵션. */
 constexpr const char* windowOptions[] = { "--theme", "--keymap" };
@@ -2377,6 +2379,21 @@ public:
             return;
         }
 
+        // --scorevideo <보고서> --out <MP4> [--score <demo|악보 파일>] [--track <곡>] [--bars <첫 마디>-<끝 마디>] [--portrait]:
+        // 악보를 영상으로 만든다 (악보 화면의 [영상 만들기]와 같은 길: 드럼이 악보대로 치고 그림 위쪽에 악보가 지나간다).
+        // --score를 주지 않으면 보기 악보이고 --track의 곡에 이어진다. 마디는 1부터, 주지 않으면 전체. 사용자의 악보 폴더는 읽지 않는다.
+        if (const auto index = args.indexOf ("--scorevideo"); index >= 0)
+        {
+            const auto valueOf = [&args] (const char* name) { const auto at = args.indexOf (name); return at >= 0 ? args[at + 1] : juce::String(); };
+            const auto bars = juce::StringArray::fromTokens (valueOf ("--bars"), "-", {});
+            const auto firstBar = juce::jmax (1, bars[0].getIntValue());
+            const auto lastBar = bars.size() > 1 ? bars[1].getIntValue() : 0;
+
+            makeScoreVideo (args[index + 1], resolvePath (valueOf ("--out")), valueOf ("--score"), resolvePath (valueOf ("--track")),
+                            firstBar - 1, lastBar >= firstBar ? lastBar - firstBar + 1 : 0, args.contains ("--portrait"));
+            return;
+        }
+
         // --video <보고서> --out <MP4> [--log <연주 로그>] [--take <번호>] [--from <초>] [--to <초>] [--size <가로x세로>] [--fps <30|60>]:
         // 연주 로그의 한 구간을 영상으로 만든다 (VideoExport.h). --take는 그 로그에서 곡에 맞춰 친 연주의 번호(1부터, 오래된 것부터),
         // --from과 --to는 로그의 시각(t)이다. 로그를 주지 않으면 가장 최근 것.
@@ -3429,10 +3446,10 @@ private:
                 stream.read (head, 8);
 
             const char* const names[] = { "video export finished", "portrait video export finished", "video of an old log finished",
-                                          "video of a new log finished" };
+                                          "video of a new log finished", "video of a score finished" };
             test->report << "video: " << (session.didVideoFail() ? session.getVideoMessage() : juce::String ("made")) << ", "
                          << videoFile.getSize() / 1024 << " KB\n";
-            test->expect (! session.didVideoFail() && session.getVideoMessage().isNotEmpty(), names[juce::jlimit (0, 3, stage)]);
+            test->expect (! session.didVideoFail() && session.getVideoMessage().isNotEmpty(), names[juce::jlimit (0, 4, stage)]);
             test->expect (videoFile.getSize() > 20 * 1024 && juce::String (head + 4, 4) == "ftyp", "the video is an MP4 file");
 
             // 드럼 그림은 화면 배율처럼 키워 그린다 (이름표가 영상 크기에 맞게 커진다). 세로 영상은 드럼이 높이의 38% 넘게 찬다
@@ -3464,7 +3481,7 @@ private:
             if (stage == 1)
                 session.setSetting ("videoPortrait", test->portraitBefore);    // 검사가 바꾼 설정을 되돌린다
 
-            if (stage >= 2)
+            if (stage == 2 || stage == 3)
             {
                 // 보고서의 "track sync within 0.01 ms", "backing played 2.11 s"를 읽는다.
                 const auto videoReport = session.getVideoReport();
@@ -3515,6 +3532,42 @@ private:
                               old ? "video of an old log started" : "video of a new log started");
                 waitForVideo (test, clip, stage + 1);
                 return;
+            }
+
+            if (stage == 3)
+            {
+                // 악보 영상: 보기 악보의 첫 두 마디(곡의 2초 ~ 6초)를 곡과 함께. 앞에 1.5초, 뒤에 1초가 붙어 6.5초다.
+                // 드럼은 악보의 음표대로 치고, 그림 위쪽에 악보 두 줄이 놓인다.
+                const auto clip = test->temp.getChildFile ("score.mp4");
+
+                // 지난 실행이 남긴 임시 로그가 있으면 치워 둔다 (아래에서 이번 것이 지워졌는지 본다).
+                for (const auto& stale : juce::File::getSpecialLocation (juce::File::tempDirectory).findChildFiles (juce::File::findFiles, false, "hvd-score-video-*.jsonl"))
+                    stale.deleteFile();
+
+                test->expect (session.addScore (makeDemoScore (test->song), "video").isEmpty()
+                                  && session.startScoreVideo (0, 2, clip).isEmpty() && session.isMakingVideo(),
+                              "video of a score started");
+                waitForVideo (test, clip, 4);
+                return;
+            }
+
+            if (stage == 4)
+            {
+                const auto videoReport = session.getVideoReport();
+                const auto hits = videoReport.fromFirstOccurrenceOf ("hits ", false, false).getIntValue();
+                const auto length = videoReport.fromFirstOccurrenceOf ("length ", false, false).getDoubleValue();
+                const auto backing = videoReport.fromFirstOccurrenceOf ("backing played ", false, false).getDoubleValue();
+                const auto syncMs = videoReport.fromFirstOccurrenceOf ("track sync within ", false, false).getDoubleValue();
+                const auto expectedHits = static_cast<int> (hvd::copyBars (*session.getScores().getCurrent(), 0, 2).notes.size());
+
+                test->report << "score video: " << hits << " hits of " << expectedHits << " notes, " << juce::String (length, 2) << " s, backing "
+                             << juce::String (backing, 2) << " s, track sync within " << juce::String (syncMs, 2) << " ms, "
+                             << videoReport.fromFirstOccurrenceOf ("score drawn at ", true, false).upToFirstOccurrenceOf ("\n", false, false) << "\n";
+                test->expect (hits == expectedHits && std::abs (length - 6.5) < 0.01, "the drums of the score video play the notes of the chosen bars");
+                test->expect (std::abs (backing - 6.5) < 0.1 && syncMs < 5.0, "the song of the score runs under them in its place");
+                test->expect (videoReport.contains ("score drawn at "), "the score is drawn above the kit");
+                test->expect (juce::File::getSpecialLocation (juce::File::tempDirectory).findChildFiles (juce::File::findFiles, false, "hvd-score-video-*.jsonl").isEmpty(),
+                              "the notes written out for the video are cleaned up");
             }
 
             finishSelfTest (test);
@@ -3980,6 +4033,80 @@ private:
             screenshotScores.deleteRecursively();
             quit();
         });
+    }
+
+    /** --scorevideo: 창 없이 세션을 열어 악보 하나를 영상으로 만들고 끝낸다. 악보는 임시 폴더에 둔다. */
+    void makeScoreVideo (const juce::String& reportPath, const juce::File& output, const juce::String& scoreArgument, const juce::File& trackFile,
+                         int firstBar, int numBars, bool portrait)
+    {
+        auto options = headlessOptions();
+        screenshotScores = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                               .getChildFile ("hvd-score-video-scores-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()));
+        options.scoresFolder = screenshotScores;
+
+        headless = std::make_unique<MainComponent> (options);
+        auto& session = headless->getSession();
+        session.getAudio().setOutputMuted (true);
+        session.setSetting ("videoPortrait", portrait);
+
+        hvd::Score score;
+        juce::String failure;
+
+        if (scoreArgument.isEmpty() || scoreArgument == "demo")
+            score = makeDemoScore (trackFile);
+        else if (! readScoreFile (resolvePath (scoreArgument), score))
+            failure = "score not read: " + scoreArgument;
+
+        if (failure.isEmpty())
+            failure = session.addScore (std::move (score), "video");
+
+        if (failure.isEmpty())
+            failure = session.startScoreVideo (firstBar, numBars, output);
+
+        if (failure.isNotEmpty())
+        {
+            writeReport (reportPath, "FAILED: " + failure + "\n");
+            finishScoreVideo (1);
+            return;
+        }
+
+        waitForScoreVideo (reportPath, juce::Time::getMillisecondCounterHiRes());
+    }
+
+    void waitForScoreVideo (const juce::String& reportPath, double startedAt)
+    {
+        juce::Timer::callAfterDelay (100, [this, reportPath, startedAt]
+        {
+            if (headless == nullptr)
+                return;
+
+            auto& session = headless->getSession();
+            const auto seconds = (juce::Time::getMillisecondCounterHiRes() - startedAt) / 1000.0;
+
+            if (session.isMakingVideo() && seconds < 1800.0)
+            {
+                waitForScoreVideo (reportPath, startedAt);
+                return;
+            }
+
+            const auto timedOut = session.isMakingVideo();
+
+            if (timedOut)
+                session.cancelVideo();
+
+            const auto failed = timedOut || session.didVideoFail();
+            writeReport (reportPath, (failed ? "FAILED: " + (timedOut ? juce::String ("TIMEOUT") : session.getVideoMessage()) + "\n" : juce::String())
+                                         + session.getVideoReport() + "made in " + juce::String (seconds, 1) + " s\n");
+            finishScoreVideo (failed ? 1 : 0);
+        });
+    }
+
+    void finishScoreVideo (int exitCode)
+    {
+        headless = nullptr;
+        screenshotScores.deleteRecursively();
+        setApplicationReturnValue (exitCode);
+        quit();
     }
 
     /** --screenshot --state의 상태를 만든다. 화면의 단추를 누른 것과 같은 길이다. 못 만든 것이 있으면 종료 코드가 1이다. */

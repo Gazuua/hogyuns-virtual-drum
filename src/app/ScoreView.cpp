@@ -228,27 +228,31 @@ void ScoreView::resized()
     updatePlayhead();
 }
 
-void ScoreView::updatePlayhead()
+bool ScoreView::getPlayheadArea (juce::Rectangle<float>& area) const
 {
     if (! hasScore || playheadTick < 0.0 || bars.empty())
-    {
-        playhead.setVisible (false);
-        return;
-    }
+        return false;
 
     const auto bar = juce::jlimit (0, static_cast<int> (bars.size()) - 1, static_cast<int> (std::floor (playheadTick / ticksPerBar)));
     const auto row = bar / barsPerRow;
 
     if (row < firstRow || row >= firstRow + numVisibleRows())
-    {
-        playhead.setVisible (false);
-        return;
-    }
+        return false;
 
     const auto x = xOfTick (bar % barsPerRow, juce::jlimit (0.0, ticksPerBar, playheadTick - bar * ticksPerBar));
-    const auto top = rowTop (row) + 0.9f * metrics.space;
-    playhead.setBounds (juce::Rectangle<float> (x - 6.0f, top, 12.0f, metrics.rowHeight - 1.6f * metrics.space).toNearestInt());
-    playhead.setVisible (true);
+    area = { x - 6.0f, rowTop (row) + 0.9f * metrics.space, 12.0f, metrics.rowHeight - 1.6f * metrics.space };
+    return true;
+}
+
+void ScoreView::updatePlayhead()
+{
+    juce::Rectangle<float> area;
+    const auto shown = getPlayheadArea (area);
+
+    if (shown)
+        playhead.setBounds (area.toNearestInt());
+
+    playhead.setVisible (shown);
 }
 
 //==============================================================================
@@ -261,7 +265,6 @@ void ScoreView::setEditing (bool shouldEdit)
     press = Press::none;
     dragging = false;
     hoverMark.setVisible (false);
-    selectBars (-1, -1);
     setMouseCursor (editing ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
 }
 
@@ -450,19 +453,10 @@ void ScoreView::mouseDown (const juce::MouseEvent& event)
         return;
 
     const auto point = event.position;
-
-    if (! editing)
-    {
-        if (const auto bar = barAt (point); bar >= 0 && onBarClicked != nullptr)
-            onBarClicked (bar);
-
-        return;
-    }
-
     hoverMark.setVisible (false);
 
-    // 마디 번호 띠: 마디를 고른다. Shift를 누르고 있으면 고른 데서 잇는다.
-    if (isInNumberBand (point))
+    // 마디 번호 띠: 마디를 고른다 (편집 중이 아니어도). Shift를 누르고 있으면 고른 데서 잇는다.
+    if (isInNumberBand (point) && ! event.mods.isPopupMenu())
     {
         if (const auto bar = barAt (point); bar >= 0)
         {
@@ -473,6 +467,14 @@ void ScoreView::mouseDown (const juce::MouseEvent& event)
 
             selectBars (juce::jmin (selectionAnchor, bar), juce::jmax (selectionAnchor, bar));
         }
+
+        return;
+    }
+
+    if (! editing)
+    {
+        if (const auto bar = barAt (point); bar >= 0 && onBarClicked != nullptr)
+            onBarClicked (bar);
 
         return;
     }

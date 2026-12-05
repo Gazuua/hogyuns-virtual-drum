@@ -361,6 +361,11 @@ public:
     juce::String startVideo (const juce::File& logFile, double startSeconds, double endSeconds, const juce::String& title,
                              const juce::File& output = {});
     void cancelVideo();
+
+    /** 지금 악보를 영상으로 만든다: 드럼이 악보대로 치고(곡이 이어진 악보는 곡과 함께), 그림 위쪽에 악보가 재생선과 함께 지나간다.
+        firstBar부터 numBars마디 (numBars가 0이면 끝까지). 앞에 1.5초, 뒤에 심벌이 사라질 만큼을 둔다.
+        드럼을 빼고 틀기로 해 두었고 그 곡의 드럼 뺀 반주가 있으면 그 반주를 깐다. 실패하면 이유를 돌려준다. */
+    juce::String startScoreVideo (int firstBar = 0, int numBars = 0, const juce::File& output = {});
     bool isMakingVideo() const noexcept                      { return videoExport.isRunning(); }
     float getVideoProgress() const noexcept                  { return videoExport.getProgress(); }
     juce::File getVideoFile() const                          { return videoExport.getOutput(); }
@@ -534,6 +539,10 @@ private:
     TakeRecorder takes { engine, track };
     VideoExport videoExport;
     juce::String videoMessage;
+    juce::File scoreVideoLog;        // 악보 영상을 만드는 동안 쓰는 임시 로그 (악보의 음표를 타격으로 적은 것)
+
+    VideoExport::Request makeVideoRequest (const juce::String& title, const juce::File& output);
+    juce::String launchVideo (const VideoExport::Request& request);
     double videoMarkStart = -1.0;    // 녹화를 누른 때의 로그 시각. 녹화 중이 아니면 음수
     hvd::MetronomeTiming timing;
     float outputPeak = 0.0f;

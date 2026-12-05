@@ -44,6 +44,13 @@ ScorePage::ScorePage (Session& sessionToUse)
     ui::setupButton (*this, editButton, ko ("편집"), [this] { setEditing (true); });
     editButton.setTooltip (ko ("악보를 눌러 음표를 넣고 뺍니다"));
 
+    ui::setupButton (*this, videoButton, ko ("영상 만들기"), [this] { toggleVideo(); });
+    videoButton.setTooltip (ko ("드럼이 악보대로 치는 영상을 악보와 함께 녹음 폴더에 MP4로 저장. 줄 위쪽의 마디 번호를 끌어 고르면 그 마디만"));
+    ui::setupToggle (*this, portraitToggle, ko ("세로"), [this] { session.setSetting ("videoPortrait", portraitToggle.getToggleState()); },
+                     static_cast<bool> (session.getSetting ("videoPortrait", false)));
+    portraitToggle.setTooltip (ko ("세로로 긴 영상(1080 x 1920)으로 만든다"));
+    ui::setupLabel (*this, videoLabel, {}, ui::Text::caption);
+
     ui::setupLabel (*this, tempoCaption, ko ("템포"), ui::Text::caption);
     ui::setupButton (*this, halveButton, ko ("절반"), [this] { scaleTempo (0.5); });
     ui::setupButton (*this, doubleButton, ko ("두 배"), [this] { scaleTempo (2.0); });
@@ -273,9 +280,18 @@ void ScorePage::updateButtons()
     const auto bpm = has ? score->tempo.bpmAt (0.0) : 0.0;
     const auto editing = isEditing();
 
+    auto first = -1, last = -1;
+    const auto selected = scoreView.getSelectedBars (first, last);
+    const auto making = session.isMakingVideo();
+
     playButton.setButtonText (session.isScoreAutoplaying() ? ko ("멈춤") : ko ("자동연주"));
     playButton.setEnabled (has);
     editButton.setEnabled (has);
+    videoButton.setButtonText (making ? ko ("취소") : selected ? ko ("구간 영상") : ko ("영상 만들기"));
+    videoButton.setEnabled (has || making);
+    videoLabel.setText (making ? ko ("영상 만드는 중 ") + juce::String (juce::roundToInt (session.getVideoProgress() * 100.0f)) + "%"
+                               : session.getVideoMessage(),
+                        juce::dontSendNotification);
     halveButton.setEnabled (has && bpm * 0.5 >= slowestBpm);
     doubleButton.setEnabled (has && bpm * 2.0 <= fastestBpm);
     earlierButton.setEnabled (has);
@@ -285,8 +301,8 @@ void ScorePage::updateButtons()
     ui::setButtonKind (importButton, has ? ui::ButtonKind::secondary : ui::ButtonKind::primary);
 
     // 편집 막대와 평소의 도구 줄은 같은 자리를 나눠 쓴다.
-    for (auto* component : std::initializer_list<juce::Component*> { &importButton, &editButton, &tempoCaption, &halveButton, &doubleButton,
-                                                                      &barCaption, &earlierButton, &laterButton })
+    for (auto* component : std::initializer_list<juce::Component*> { &importButton, &editButton, &videoButton, &portraitToggle, &videoLabel,
+                                                                      &tempoCaption, &halveButton, &doubleButton, &barCaption, &earlierButton, &laterButton })
         component->setVisible (! editing);
 
     for (auto* component : std::initializer_list<juce::Component*> { &gridCaption, &gridButtons[0], &gridButtons[1], &gridButtons[2], &gridButtons[3],
@@ -294,8 +310,6 @@ void ScorePage::updateButtons()
                                                                       &doneButton })
         component->setVisible (editing);
 
-    auto first = -1, last = -1;
-    const auto selected = scoreView.getSelectedBars (first, last);
     undoButton.setEnabled (scores.canUndo());
     redoButton.setEnabled (scores.canRedo());
     copyButton.setEnabled (selected);
@@ -311,6 +325,15 @@ void ScorePage::tick()
     // 악보가 바뀌었으면 다시 그린다 (바뀌었다는 알림이 오기 전이어도, 알림 없이 골라졌어도).
     if (! hasShown || shownSerial != session.getScores().getSerial())
         refresh();
+
+    // 영상의 진행률, 다른 화면에서 바꾼 [세로]
+    if (++tickCount % 12 == 0)
+    {
+        if (session.isMakingVideo())
+            updateButtons();
+
+        portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
+    }
 
     const auto* score = session.getScores().getCurrent();
 
@@ -336,10 +359,10 @@ void ScorePage::togglePlay()
     }
 
     // 지금 재생선부터. 악보의 곡이 열려 있지 않으면 누른 마디부터.
-    // 고치는 중에 마디를 골라 두었으면 그 마디부터 (고친 것을 바로 들어 본다).
+    // 마디를 골라 두었으면 그 마디부터 (고친 것을 바로 들어 본다).
     auto from = session.isTrackOfScore() ? session.getScoreTick() : cursorTick;
 
-    if (auto first = -1, last = -1; isEditing() && scoreView.getSelectedBars (first, last))
+    if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
         if (const auto* score = session.getScores().getCurrent())
             from = static_cast<double> (first) * static_cast<double> (score->ticksPerBar());
 
@@ -381,6 +404,29 @@ void ScorePage::stepBar (int direction)
     }
 
     scoreView.showBar (bar);
+}
+
+void ScorePage::toggleVideo()
+{
+    if (session.isMakingVideo())
+    {
+        session.cancelVideo();
+        updateButtons();
+        return;
+    }
+
+    // 마디를 골라 두었으면 그 마디만, 아니면 악보 전체.
+    auto first = 0, count = 0;
+
+    if (auto last = -1; scoreView.getSelectedBars (first, last))
+        count = last - first + 1;
+    else
+        first = 0;
+
+    if (const auto error = session.startScoreVideo (first, count); error.isNotEmpty())
+        ui::showMessage (ko ("영상을 만들지 못했습니다"), error);
+
+    updateButtons();
 }
 
 void ScorePage::scaleTempo (double factor)
@@ -651,6 +697,10 @@ void ScorePage::resized()
     importButton.setBounds (tools.removeFromLeft (116));
     tools.removeFromLeft (ui::space::small);
     editButton.setBounds (tools.removeFromLeft (64));
+    tools.removeFromLeft (ui::space::large);
+    videoButton.setBounds (tools.removeFromLeft (104));
+    tools.removeFromLeft (ui::space::small);
+    portraitToggle.setBounds (tools.removeFromLeft (64));
 
     laterButton.setBounds (tools.removeFromRight (36));
     tools.removeFromRight (ui::space::tight);
@@ -661,6 +711,8 @@ void ScorePage::resized()
     tools.removeFromRight (ui::space::tight);
     halveButton.setBounds (tools.removeFromRight (60));
     tempoCaption.setBounds (tools.removeFromRight (ui::textWidth (tempoCaption) + ui::space::medium));
+    tools.removeFromRight (ui::space::small);
+    videoLabel.setBounds (tools.withTrimmedLeft (ui::space::small));    // 남는 자리: 영상의 진행과 결과
 
     auto editBar = row;
     doneButton.setBounds (editBar.removeFromRight (72));

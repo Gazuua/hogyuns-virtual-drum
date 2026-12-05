@@ -14,6 +14,7 @@
 #include "KitView.h"
 #include "Mp4Writer.h"
 #include "MusicFile.h"
+#include "ScoreView.h"
 #include "Text.h"
 #include "Theme.h"
 #include "core/Engine.h"
@@ -144,7 +145,15 @@ struct VideoExport::Drawing
 {
     KitView view;
     juce::Image canvas;
+    juce::Image kitCanvas;          // canvas에서 드럼 그림이 놓이는 부분 (같은 화소를 가리킨다)
     juce::Rectangle<int> stripArea;
+
+    // 악보 영상: 맨 위에 악보
+    std::unique_ptr<ScoreView> score;
+    juce::Image scoreImage;         // 지금 보이는 줄들 (재생선 없이). 줄이 넘어갈 때만 다시 그린다
+    juce::Point<float> scoreOrigin; // 악보의 왼쪽 위가 놓이는 화소
+    float scoreScale = 1.0f;
+    int scoreRowShown = -1;
     bool portrait = false;
     float scale = 1.0f;         // 드럼 그림을 키우는 배율 (view의 1이 영상의 몇 화소인지)
     std::vector<int> shownAs;
@@ -960,7 +969,37 @@ void VideoExport::beginDrawing()
     const auto unitsWide = juce::jmax (1, juce::roundToInt (width / juce::jmax (1.0f, wanted)));
     d.scale = width / static_cast<float> (unitsWide);
 
-    const auto unitsWanted = juce::roundToInt (static_cast<float> (request.height) * (1.0f - 0.085f) / d.scale);
+    // 악보 영상: 맨 위에 악보를 놓고 드럼 그림은 그 아래의 남는 자리에 놓는다.
+    // 악보는 화면에서처럼 놓은 뒤(오선의 줄 사이 10) 줄들이 화면 높이의 정한 몫을 차지하게 키워 그린다.
+    // 가로 영상은 네 마디씩 두 줄(높이의 3분의 1), 세로 영상은 폭이 좁아 두 마디씩 세 줄(높이의 30%).
+    auto scoreHeight = 0;
+
+    if (request.score != nullptr)
+    {
+        constexpr float padding = 8.0f;    // 악보 둘레의 여백 (키우기 전)
+        const auto barsPerRow = d.portrait ? 2 : 4;
+        const auto rows = d.portrait ? 3 : 2;
+        const auto share = d.portrait ? 0.30f : 0.33f;
+
+        const auto fullRow = static_cast<float> (ScoreView::rowHeightFor (100000, barsPerRow));
+        d.scoreScale = juce::jmax (1.0f, share * static_cast<float> (request.height) / (static_cast<float> (rows) * fullRow));
+
+        const auto unitsAcross = juce::roundToInt (width / d.scoreScale - 2.0f * padding);
+        const auto unitsDown = rows * ScoreView::rowHeightFor (unitsAcross, barsPerRow);
+
+        d.score = std::make_unique<ScoreView>();
+        d.score->setBufferedToImage (false);
+        d.score->setBarsPerRow (barsPerRow);
+        d.score->setFixedRows (rows);
+        d.score->setSize (unitsAcross, unitsDown);
+        d.score->setScore (request.score.get(), 1);
+
+        scoreHeight = (juce::roundToInt ((static_cast<float> (unitsDown) + 2.0f * padding) * d.scoreScale) + 1) & ~1;
+        d.scoreOrigin = { padding * d.scoreScale, padding * d.scoreScale };
+        d.scoreImage = juce::Image (juce::Image::ARGB, request.width, scoreHeight, true);
+    }
+
+    const auto unitsWanted = juce::roundToInt ((static_cast<float> (request.height) * (1.0f - 0.085f) - static_cast<float> (scoreHeight)) / d.scale);
     auto unitsHigh = unitsWanted;
 
     for (int step = 0; step < 16; ++step)
@@ -975,8 +1014,8 @@ void VideoExport::beginDrawing()
         }
     }
 
-    const auto viewPixels = juce::jmin (request.height - 2, juce::roundToInt (static_cast<float> (unitsHigh) * d.scale));
-    d.stripArea = { 0, viewPixels, request.width, request.height - viewPixels };
+    const auto viewPixels = juce::jmin (request.height - scoreHeight - 2, juce::roundToInt (static_cast<float> (unitsHigh) * d.scale));
+    d.stripArea = { 0, scoreHeight + viewPixels, request.width, request.height - scoreHeight - viewPixels };
 
     d.view.setShowingLabels (request.showLabels);
     d.view.setSize (unitsWide, unitsHigh);
@@ -993,11 +1032,15 @@ void VideoExport::beginDrawing()
                 + juce::String (juce::roundToInt (100.0f * content.getHeight() / static_cast<float> (unitsHigh))) + "% of its height\n";
 
     d.canvas = juce::Image (juce::Image::ARGB, request.width, request.height, true);
+    d.kitCanvas = d.canvas.getClippedImage ({ 0, scoreHeight, request.width, viewPixels });
 
     {
         juce::Graphics g (d.canvas);
         g.fillAll (ui::theme().background);
     }
+
+    if (d.score != nullptr)
+        drawingNote << "score drawn at " << juce::String (d.scoreScale, 2) << "x, " << scoreHeight << " of " << request.height << " rows of pixels\n";
 
     d.state = p.transport.front();
     d.nextTransport = 1;
@@ -1052,7 +1095,43 @@ void VideoExport::drawFrame (int frame)
     for (int step = 0; step < 60 / request.framesPerSecond; ++step)
         d.view.fade();
 
-    d.view.renderTo (d.canvas, d.scale);
+    d.view.renderTo (d.kitCanvas, d.scale);
+
+    // 3-1. 악보: 지금 줄이 맨 위에 오게 넘기고 재생선을 그린다. 줄들은 넘어갈 때만 다시 그려 두고, 프레임마다 그 그림에 재생선만 얹는다.
+    if (d.score != nullptr)
+    {
+        d.score->setPlayhead (request.score->tickOfSeconds (request.scoreSecondsAtStart + seconds), true);
+
+        if (d.score->getFirstRow() != d.scoreRowShown)
+        {
+            d.scoreRowShown = d.score->getFirstRow();
+
+            juce::Graphics g (d.scoreImage);
+            g.fillAll (t.background);
+            g.setColour (t.surfaceSunken);
+            g.fillRoundedRectangle (d.scoreImage.getBounds().toFloat().reduced (d.scoreOrigin.x * 0.5f, d.scoreOrigin.y * 0.5f), t.panelRadius * d.scoreScale);
+            g.addTransform (juce::AffineTransform::scale (d.scoreScale).translated (d.scoreOrigin));
+            d.score->paint (g);
+        }
+
+        juce::Graphics g (d.canvas);
+        g.drawImageAt (d.scoreImage, 0, 0);
+
+        if (juce::Rectangle<float> line; d.score->getPlayheadArea (line))
+        {
+            const auto x = line.getCentreX() * d.scoreScale + d.scoreOrigin.x;
+            const auto top = line.getY() * d.scoreScale + d.scoreOrigin.y;
+            const auto bottom = line.getBottom() * d.scoreScale + d.scoreOrigin.y;
+            const auto half = 1.2f * d.scoreScale;
+
+            g.setColour (t.accent);
+            g.fillRect (juce::Rectangle<float> (x - half, top + 6.0f * d.scoreScale, 2.0f * half, bottom - top - 6.0f * d.scoreScale));
+
+            juce::Path head;
+            head.addTriangle (x - 5.0f * d.scoreScale, top, x + 5.0f * d.scoreScale, top, x, top + 7.0f * d.scoreScale);
+            g.fillPath (head);
+        }
+    }
 
     // 4. 아래 줄: 곡 이름, 진행 막대, 시간. 달라졌을 때만 다시 그린다.
     while (d.nextTransport < p.transport.size() && p.transport[d.nextTransport].seconds <= seconds)

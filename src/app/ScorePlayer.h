@@ -54,8 +54,7 @@ public:
     /** 지금까지 넘긴 타격 수 (검사용). */
     int getNumPosted() const noexcept                 { return numPosted; }
 
-private:
-    /** 넘길 타격 하나: 악보의 시각(곡을 따르면 곡 안의 위치, 아니면 틱 0부터 흐른 초)과 킷의 패드. */
+    /** 칠 타격 하나: 악보의 시각(곡이 이어진 악보는 곡 안의 위치, 아니면 틱 0부터 흐른 초)과 킷의 패드. */
     struct Event
     {
         double seconds = 0.0;
@@ -63,6 +62,12 @@ private:
         float velocity = 1.0f;
     };
 
+    /** 악보를 그 킷으로 칠 때의 타격들 (시각 순). 음표마다 하나, 뒤따르는 타격(롤·스웰)은 친 간격 그대로,
+        플램 표시가 붙은 음표는 30ms 앞에 여린 꾸밈음 하나. 킷에 없는 패드는 그 악기 묶음을 대표하는 패드로 치고,
+        그것도 없으면 뺀다. parts에서 꺼 둔 악기 묶음은 뺀다. 자동연주와 악보 영상이 함께 쓴다. */
+    static std::vector<Event> eventsOf (const hvd::Score& score, const hvd::Kit& kit, const std::array<bool, hvd::numDrumParts>& parts);
+
+private:
     void rebuildEvents (const Context& context);
     void follow (const Context& context);
     void runFree (const Context& context);

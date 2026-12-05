@@ -1589,19 +1589,9 @@ void Session::backingMade (const juce::File& song, const juce::String& error)
     sendChangeMessage();
 }
 
-juce::String Session::startVideo (const juce::File& logFile, double startSeconds, double endSeconds, const juce::String& title,
-                                  const juce::File& output)
+VideoExport::Request Session::makeVideoRequest (const juce::String& title, const juce::File& output)
 {
-    if (videoExport.isRunning())
-        return ko ("이미 영상을 만들고 있습니다");
-
-    // 방금 친 것까지 파일에 넘겨 둔다 (로그는 1초에 한 번쯤만 쓴다).
-    sessionLog.flush();
-
     VideoExport::Request request;
-    request.logFile = logFile;
-    request.startSeconds = startSeconds;
-    request.endSeconds = endSeconds;
     request.dataRoot = dataRoot;
     request.fallbackKit = getKitFolderName();
     request.fallbackKeymap = getKeymapName();
@@ -1626,12 +1616,21 @@ juce::String Session::startVideo (const juce::File& logFile, double startSeconds
     const auto name = juce::File::createLegalFileName (title.trim()).substring (0, 80).trim();
     request.output = output != juce::File() ? output
                                             : getRecordingsFolder().getChildFile ((name.isNotEmpty() ? name + " " : juce::String ("hvd-")) + stamp + ".mp4");
+    return request;
+}
 
+juce::String Session::launchVideo (const VideoExport::Request& request)
+{
     videoMessage.clear();
     videoExport.onFinished = [this]
     {
         const auto failure = videoExport.getError();
         videoMessage = failure.isNotEmpty() ? failure : ko ("저장: ") + videoExport.getOutput().getFileName();
+
+        // 악보 영상의 임시 로그는 다 쓴 뒤에 지운다.
+        if (scoreVideoLog != juce::File())
+            std::exchange (scoreVideoLog, juce::File()).deleteFile();
+
         sendChangeMessage();
     };
 
@@ -1640,6 +1639,111 @@ juce::String Session::startVideo (const juce::File& logFile, double startSeconds
 
     sendChangeMessage();
     return {};
+}
+
+juce::String Session::startVideo (const juce::File& logFile, double startSeconds, double endSeconds, const juce::String& title,
+                                  const juce::File& output)
+{
+    if (videoExport.isRunning())
+        return ko ("이미 영상을 만들고 있습니다");
+
+    // 방금 친 것까지 파일에 넘겨 둔다 (로그는 1초에 한 번쯤만 쓴다).
+    sessionLog.flush();
+
+    auto request = makeVideoRequest (title, output);
+    request.logFile = logFile;
+    request.startSeconds = startSeconds;
+    request.endSeconds = endSeconds;
+    return launchVideo (request);
+}
+
+juce::String Session::startScoreVideo (int firstBar, int numBars, const juce::File& output)
+{
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr)
+        return ko ("고른 악보가 없습니다");
+
+    if (shownKit == nullptr)
+        return ko ("킷을 읽지 못해 영상을 만들 수 없습니다");
+
+    if (videoExport.isRunning())
+        return ko ("이미 영상을 만들고 있습니다");
+
+    // 구간: firstBar부터 numBars마디 (0이면 끝까지). 앞에 조금, 뒤에 심벌이 사라질 만큼 둔다.
+    const auto bars = score->barCount();
+    const auto first = juce::jlimit (0, bars - 1, firstBar);
+    const auto last = numBars > 0 ? juce::jmin (bars, first + numBars) : bars;
+    const auto perBar = static_cast<double> (score->ticksPerBar());
+    const auto from = score->secondsOfTick (first * perBar), to = score->secondsOfTick (last * perBar);
+    const auto start = from - VideoExport::leadSeconds;
+    const auto end = to + (last == bars ? VideoExport::tailSeconds : VideoExport::sectionTailSeconds);
+
+    // 깔 곡: 악보의 곡 (옮겼으면 지금 열려 있는 그 곡). 드럼을 빼고 틀기로 해 두었으면 그 곡의 드럼 뺀 반주.
+    juce::File song;
+
+    if (score->hasSong())
+    {
+        song = songFileOf (*score);
+
+        if (! song.existsAsFile() && isTrackOfScore())
+            song = getSongFile();
+
+        if (const auto backing = drumless ? backings.getBackingFile (song) : juce::File(); backing.existsAsFile())
+            song = backing;
+    }
+
+    // 악보의 음표를 타격으로 적은 로그를 만든다. 영상 만들기는 연주 로그를 읽어 그림과 소리를 다시 만든다.
+    constexpr double logStart = 10.0;    // 로그의 시각으로 영상이 시작하는 때
+    std::array<bool, hvd::numDrumParts> parts;
+    parts.fill (true);
+
+    juce::StringArray lines;
+    lines.add (PlayLog::Line (logStart, "start").integer ("version", 3).toString());
+    lines.add (PlayLog::Line (logStart, "kit").text ("folder", getKitFolderName()).toString());
+    lines.add (PlayLog::Line (logStart, "keymap").text ("name", getKeymapName()).toString());
+
+    if (song.existsAsFile())
+    {
+        lines.add (PlayLog::Line (logStart, "track").text ("file", song.getFullPathName()).toString());
+        lines.add (PlayLog::Line (logStart, "play").number ("song", start, 4).number ("speed", 1.0, 3).toString());
+    }
+
+    auto numHits = 0;
+
+    for (const auto& event : ScorePlayer::eventsOf (*score, *shownKit, parts))
+    {
+        if (event.seconds < from - 0.05 || event.seconds >= to)
+            continue;
+
+        lines.add (PlayLog::Line (logStart + event.seconds - start, "hit")
+                       .text ("pad", fromUtf8 (shownKit->pads[event.pad].id)).number ("v", event.velocity, 3).text ("src", "auto").toString());
+        ++numHits;
+    }
+
+    if (numHits == 0)
+        return ko ("그 구간에 음표가 없습니다");
+
+    scoreVideoLog = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                        .getChildFile ("hvd-score-video-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()) + ".jsonl");
+
+    if (! scoreVideoLog.replaceWithText (lines.joinIntoString ("\n") + "\n", false, false, "\n"))
+        return ko ("영상을 만들 준비를 하지 못했습니다");
+
+    const auto label = score->name.empty() ? scores.getCurrentName() : fromUtf8 (score->name);
+    auto request = makeVideoRequest (label + ko (" 악보"), output);
+    request.logFile = scoreVideoLog;
+    request.startSeconds = logStart;
+    request.endSeconds = logStart + (end - start);
+    request.score = std::make_shared<const hvd::Score> (*score);
+    request.scoreSecondsAtStart = start;
+
+    const auto error = launchVideo (request);
+
+    if (error.isNotEmpty())
+        std::exchange (scoreVideoLog, juce::File()).deleteFile();
+
+    return error;
 }
 
 juce::String Session::beginVideoMark()
