@@ -344,6 +344,11 @@ public:
     void stopScore();
     bool isScoreAutoplaying() const noexcept                 { return scoreArmed; }
 
+    /** 자동연주가 대신 칠 악기 (hvd::ScoreVoice의 비트들, 설정의 "autoplayVoices"). 기본은 전부.
+        킥만 고르면 킥은 드럼이 치고 나머지는 직접 친다. 받아 적는 동안의 자동연주도 따른다. 악보 영상은 늘 전부 친다. */
+    hvd::ScoreVoices getAutoplayVoices() const noexcept      { return scorePlayer.getVoices(); }
+    void setAutoplayVoices (hvd::ScoreVoices voices);
+
     /** 받아 적기: 친 것이 악보가 된다. 무엇을 하게 되는지는 그때의 곡과 악보로 정해진다 (getScoreRecordingTarget).
 
         - overdub: 고른 악보에 더한다. 악보의 곡이 열려 있을 때(곡과 함께), 곡 없는 악보에 음표가 있을 때(드럼만).

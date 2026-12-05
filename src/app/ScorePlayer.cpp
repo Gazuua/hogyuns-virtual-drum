@@ -21,19 +21,18 @@ ScorePlayer::ScorePlayer (hvd::Engine& engineToUse, hvd::TrackPlayer& trackToFol
       track (trackToFollow),
       audio (audioToUse)
 {
-    parts.fill (true);
 }
 
-void ScorePlayer::setParts (const std::array<bool, hvd::numDrumParts>& partsToPlay)
+void ScorePlayer::setVoices (hvd::ScoreVoices voicesToPlay)
 {
-    if (parts != partsToPlay)
+    if (voices != voicesToPlay)
     {
-        parts = partsToPlay;
-        eventsStale = true;
+        voices = voicesToPlay;
+        eventsStale = true;    // 다음 pump가 넘겨 둔 타격을 지우고 지금 자리부터 다시 넘긴다
     }
 }
 
-std::vector<ScorePlayer::Event> ScorePlayer::eventsOf (const hvd::Score& score, const hvd::Kit& kit, const std::array<bool, hvd::numDrumParts>& parts)
+std::vector<ScorePlayer::Event> ScorePlayer::eventsOf (const hvd::Score& score, const hvd::Kit& kit, hvd::ScoreVoices voices)
 {
     std::vector<Event> events;
     const auto& pads = kit.pads;
@@ -52,7 +51,7 @@ std::vector<ScorePlayer::Event> ScorePlayer::eventsOf (const hvd::Score& score, 
         hvd::DrumPart part;
         const auto hasPart = hvd::drumPartOfPad (note.pad, part);
 
-        if (hasPart && ! parts[static_cast<std::size_t> (part)])
+        if (hvd::ScoreVoice voice; hvd::scoreVoiceOfPad (note.pad, voice) && (voices & hvd::voiceBit (voice)) == 0)
             continue;
 
         // 킷에 그 패드가 없으면 같은 악기 묶음을 대표하는 패드로 친다. 그것도 없으면 건너뛴다.
@@ -87,7 +86,7 @@ void ScorePlayer::rebuildEvents (const Context& context)
     eventsKitSerial = context.kit != nullptr ? context.kit->serial : 0;
 
     if (context.score != nullptr && context.kit != nullptr)
-        events = eventsOf (*context.score, *context.kit, parts);
+        events = eventsOf (*context.score, *context.kit, voices);
 }
 
 double ScorePlayer::post (double from, double to, double aheadSeconds, double speed, std::uint64_t clock, double sampleRate)

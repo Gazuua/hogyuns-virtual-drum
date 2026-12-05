@@ -72,4 +72,29 @@ bool isCymbalPart (DrumPart part) noexcept
     return part == DrumPart::crash || part == DrumPart::hihat || part == DrumPart::ride;
 }
 
+bool scoreVoiceOfPad (std::string_view padId, ScoreVoice& voice) noexcept
+{
+    DrumPart part;
+
+    if (! drumPartOfPad (padId, part))
+        return false;
+
+    // 발로 내는 하이햇: 페달, 풋 스플래시.
+    const auto has = [padId] (std::string_view word) { return containsIgnoringCase (padId, word); };
+
+    switch (part)
+    {
+        case DrumPart::kick:        voice = ScoreVoice::kick;   break;
+        case DrumPart::snare:       voice = ScoreVoice::snare;  break;
+        case DrumPart::hihat:       voice = has ("pedal") || has ("foot") || has ("splash") ? ScoreVoice::hihatPedal : ScoreVoice::hihat; break;
+        case DrumPart::tomHigh:
+        case DrumPart::tomMid:
+        case DrumPart::tomFloor:    voice = ScoreVoice::tom;    break;
+        case DrumPart::ride:        voice = ScoreVoice::ride;   break;
+        case DrumPart::crash:       voice = ScoreVoice::crash;  break;
+    }
+
+    return true;
+}
+
 } // namespace hvd

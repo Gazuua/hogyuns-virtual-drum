@@ -68,6 +68,19 @@ PlayPage::PlayPage (Session& sessionToUse)
     }, static_cast<bool> (session.getSetting ("playScore", true)));
     scoreToggle.setTooltip (ko ("튼 곡에 악보가 있으면 지금 줄과 다음 줄을 보입니다"));
 
+    // 자동연주: 지금 곡의 자리부터 (곡 없는 악보는 처음부터). 대신 칠 악기는 악보 화면에서 고른다.
+    ui::setupButton (*this, autoplayButton, ko ("자동연주"), [this]
+    {
+        if (session.isScoreAutoplaying())
+            session.stopScore();
+        else if (const auto error = session.playScore (session.isTrackOfScore() ? session.getScoreTick() : 0.0); error.isNotEmpty())
+            ui::showMessage (ko ("자동연주를 시작하지 못했습니다"), error);
+
+        scorecontrols::updatePlayButton (autoplayButton, session);
+    });
+    autoplayButton.setTooltip (ko ("드럼이 악보대로 칩니다. 대신 칠 악기는 악보 화면에서 고릅니다 (킥만 맡길 수도 있습니다)"));
+    scorecontrols::updatePlayButton (autoplayButton, session);
+
     // 받아 적기: 악보에 더할 때는 지금 곡의 자리부터 (곡 없는 악보는 처음부터).
     scorecontrols::setupRecordButton (*this, recordButton, [this]
     {
@@ -140,6 +153,7 @@ void PlayPage::updateToolbar()
 
     labelsToggle.setVisible (showingSet && ! editing);
     scoreToggle.setVisible (! editing);
+    autoplayButton.setVisible (! editing);
     recordButton.setVisible (! editing);
     editButton.setVisible (showingSet && ! editing);
 
@@ -161,6 +175,8 @@ void PlayPage::resized()
     labelsToggle.setBounds (normal.removeFromLeft (96));
     normal.removeFromLeft (ui::space::small);
     scoreToggle.setBounds (normal.removeFromLeft (64));
+    normal.removeFromLeft (ui::space::small);
+    autoplayButton.setBounds (normal.removeFromLeft (92));
     normal.removeFromLeft (ui::space::small);
     recordButton.setBounds (normal.removeFromLeft (92));
     silenceButton.setBounds (normal.removeFromRight (92));
@@ -463,6 +479,7 @@ void PlayPage::tick()
 
     // 악보 줄이 나타나거나 사라지면 그림의 자리가 바뀐다. 마우스 자리를 넘기기 전에 정한다.
     updateScoreStrip();
+    scorecontrols::updatePlayButton (autoplayButton, session);
     scorecontrols::updateRecordButton (recordButton, session);
 
     publishMouseTargets();

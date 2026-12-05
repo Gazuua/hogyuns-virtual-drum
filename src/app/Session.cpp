@@ -118,6 +118,7 @@ Session::Session (const Options& options)
                                        static_cast<float> (numberOr (getSetting ("masterGain", {}), AudioHost::defaultMasterGain))));
     track.setGain (static_cast<float> (numberOr (getSetting ("trackGain", 0.7), 0.7)));
     drumless = static_cast<bool> (getSetting ("drumless", false));
+    scorePlayer.setVoices (static_cast<hvd::ScoreVoices> (static_cast<int> (getSetting ("autoplayVoices", static_cast<int> (hvd::allVoices)))) & hvd::allVoices);
 
     // 반주 화면의 속도 올리기 설정
     loopTrainer.setSettings (LoopTrainer::Settings::fromVar (getSetting ("speedTrainer", {})));
@@ -1379,6 +1380,18 @@ juce::String Session::playScore (double fromTick)
     return {};
 }
 
+void Session::setAutoplayVoices (hvd::ScoreVoices voices)
+{
+    voices &= hvd::allVoices;
+
+    if (voices == scorePlayer.getVoices())
+        return;
+
+    scorePlayer.setVoices (voices);
+    setSetting ("autoplayVoices", static_cast<int> (voices));
+    sendChangeMessage();
+}
+
 //==============================================================================
 Session::ScoreRecording Session::getScoreRecordingTarget() const
 {
@@ -1969,8 +1982,6 @@ juce::String Session::startScoreVideo (int firstBar, int numBars, const juce::Fi
 
     // 악보의 음표를 타격으로 적은 로그를 만든다. 영상 만들기는 연주 로그를 읽어 그림과 소리를 다시 만든다.
     constexpr double logStart = 10.0;    // 로그의 시각으로 영상이 시작하는 때
-    std::array<bool, hvd::numDrumParts> parts;
-    parts.fill (true);
 
     juce::StringArray lines;
     lines.add (PlayLog::Line (logStart, "start").integer ("version", 3).toString());
@@ -1985,7 +1996,7 @@ juce::String Session::startScoreVideo (int firstBar, int numBars, const juce::Fi
 
     auto numHits = 0;
 
-    for (const auto& event : ScorePlayer::eventsOf (*score, *shownKit, parts))
+    for (const auto& event : ScorePlayer::eventsOf (*score, *shownKit))
     {
         if (event.seconds < from - 0.05 || event.seconds >= to)
             continue;

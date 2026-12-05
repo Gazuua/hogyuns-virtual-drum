@@ -62,9 +62,9 @@ private:
     KitView kitView;
     bool showingSet = true;
 
-    // 툴바: [타일 | 드럼 세트] [이름 · 키] [악보] [받아 적기] ... [배치 편집] [소리 끄기]
+    // 툴바: [타일 | 드럼 세트] [이름 · 키] [악보] [자동연주] [받아 적기] ... [배치 편집] [소리 끄기]
     std::array<juce::TextButton, 2> viewButtons;    // 타일, 드럼 세트
-    juce::TextButton editButton, silenceButton, recordButton;
+    juce::TextButton editButton, silenceButton, autoplayButton, recordButton;
     juce::ToggleButton labelsToggle, scoreToggle;
 
     // 배치 편집 중의 툴바: 배치 편집 · 끌기 이동 · 휠 크기 ... [기본 배치로] [완료]

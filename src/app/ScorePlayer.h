@@ -28,9 +28,9 @@ public:
     void setEnabled (bool shouldPlay) noexcept        { enabled = shouldPlay; }
     bool isEnabled() const noexcept                   { return enabled; }
 
-    /** 대신 칠 악기 묶음 (hvd::DrumPart 순). 기본은 전부. 어느 묶음인지 모르는 패드는 늘 친다. */
-    void setParts (const std::array<bool, hvd::numDrumParts>& partsToPlay);
-    const std::array<bool, hvd::numDrumParts>& getParts() const noexcept    { return parts; }
+    /** 대신 칠 악기 (hvd::ScoreVoice의 비트들). 기본은 전부. 어느 악기인지 모르는 패드는 늘 친다. */
+    void setVoices (hvd::ScoreVoices voicesToPlay);
+    hvd::ScoreVoices getVoices() const noexcept       { return voices; }
 
     /** 곡 없이 fromTick부터 친다. speed는 템포에 곱하는 배율이다. 자동연주가 꺼져 있어도 재생선은 흐른다. */
     void startFree (double fromTick, double speed = 1.0);
@@ -71,8 +71,8 @@ public:
 
     /** 악보를 그 킷으로 칠 때의 타격들 (시각 순). 음표마다 하나, 뒤따르는 타격(롤·스웰)은 친 간격 그대로,
         플램 표시가 붙은 음표는 30ms 앞에 여린 꾸밈음 하나. 킷에 없는 패드는 그 악기 묶음을 대표하는 패드로 치고,
-        그것도 없으면 뺀다. parts에서 꺼 둔 악기 묶음은 뺀다. 자동연주와 악보 영상이 함께 쓴다. */
-    static std::vector<Event> eventsOf (const hvd::Score& score, const hvd::Kit& kit, const std::array<bool, hvd::numDrumParts>& parts);
+        그것도 없으면 뺀다. voices에 없는 악기는 뺀다. 자동연주와 악보 영상이 함께 쓴다. */
+    static std::vector<Event> eventsOf (const hvd::Score& score, const hvd::Kit& kit, hvd::ScoreVoices voices = hvd::allVoices);
 
 private:
     void rebuildEvents (const Context& context);
@@ -91,7 +91,7 @@ private:
 
     bool enabled = false;
     bool wasEnabled = false;                // 지난 runFree 때 켜져 있었는지
-    std::array<bool, hvd::numDrumParts> parts;
+    hvd::ScoreVoices voices = hvd::allVoices;
 
     std::vector<Event> events;              // seconds 순
     std::uint32_t eventsScoreSerial = 0, eventsKitSerial = 0;

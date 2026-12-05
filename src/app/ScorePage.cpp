@@ -39,6 +39,9 @@ ScorePage::ScorePage (Session& sessionToUse)
     ui::setButtonKind (playButton, ui::ButtonKind::primary);
     playButton.setTooltip (ko ("드럼이 악보대로 칩니다 (Enter). 마디를 누르면 거기서부터 칩니다"));
 
+    ui::setupButton (*this, voicesButton, {}, [this] { scorecontrols::showVoicesMenu (session, voicesButton); });
+    voicesButton.setTooltip (ko ("자동연주가 대신 칠 악기. 킥만 고르면 킥은 드럼이 치고 나머지는 직접 칩니다"));
+
     scorecontrols::setupRecordButton (*this, recordButton, [this] { toggleRecording(); });
 
     ui::setupButton (*this, importButton, ko ("연주 가져오기"), [this] { showTakeMenu(); });
@@ -296,6 +299,7 @@ void ScorePage::updateButtons()
 
     playButton.setButtonText (session.isScoreAutoplaying() && ! recording ? ko ("멈춤") : ko ("자동연주"));
     playButton.setEnabled (has && ! recording);
+    voicesButton.setButtonText (scorecontrols::voicesText (session.getAutoplayVoices()));
     scorecontrols::updateRecordButton (recordButton, session);
     importButton.setEnabled (! recording);
     editButton.setEnabled (has && ! recording);
@@ -736,6 +740,8 @@ void ScorePage::resized()
     area.removeFromTop (ui::space::small);
     auto row = area.removeFromTop (ui::space::control);
     playButton.setBounds (row.removeFromLeft (92));
+    row.removeFromLeft (ui::space::tight);
+    voicesButton.setBounds (row.removeFromLeft (68));
     row.removeFromLeft (ui::space::small);
 
     auto tools = row;

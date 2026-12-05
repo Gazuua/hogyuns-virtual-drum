@@ -3751,6 +3751,32 @@ void testSyncRing()
 //==============================================================================
 // 악기 묶음과 패드 종류, 박자 재기(메트로놈, 연습 통계, 박 격자), 소리 크기, 속도 올리기
 
+void testScoreVoices()
+{
+    // 자동연주가 대신 칠 악기: 탐 셋은 하나, 하이햇은 손과 발을 가른다.
+    hvd::ScoreVoice voice;
+    CHECK (hvd::scoreVoiceOfPad ("kick", voice) && voice == hvd::ScoreVoice::kick);
+    CHECK (hvd::scoreVoiceOfPad ("snare_rim", voice) && voice == hvd::ScoreVoice::snare);
+    CHECK (hvd::scoreVoiceOfPad ("sidestick", voice) && voice == hvd::ScoreVoice::snare);
+    CHECK (hvd::scoreVoiceOfPad ("hihat_closed", voice) && voice == hvd::ScoreVoice::hihat);
+    CHECK (hvd::scoreVoiceOfPad ("hihat_open", voice) && voice == hvd::ScoreVoice::hihat);
+    CHECK (hvd::scoreVoiceOfPad ("hihat_pedal", voice) && voice == hvd::ScoreVoice::hihatPedal);
+    CHECK (hvd::scoreVoiceOfPad ("hihat_splash", voice) && voice == hvd::ScoreVoice::hihatPedal);
+    CHECK (hvd::scoreVoiceOfPad ("HiHat_Foot", voice) && voice == hvd::ScoreVoice::hihatPedal);
+    CHECK (hvd::scoreVoiceOfPad ("tom_high", voice) && voice == hvd::ScoreVoice::tom);
+    CHECK (hvd::scoreVoiceOfPad ("tom_floor", voice) && voice == hvd::ScoreVoice::tom);
+    CHECK (hvd::scoreVoiceOfPad ("tom_low", voice) && voice == hvd::ScoreVoice::tom);
+    CHECK (hvd::scoreVoiceOfPad ("crash2", voice) && voice == hvd::ScoreVoice::crash);
+    CHECK (hvd::scoreVoiceOfPad ("china", voice) && voice == hvd::ScoreVoice::crash);
+    CHECK (hvd::scoreVoiceOfPad ("ride_bell", voice) && voice == hvd::ScoreVoice::ride);
+    CHECK (! hvd::scoreVoiceOfPad ("cowbell", voice));
+
+    CHECK (hvd::allVoices == 0x7fu);
+    CHECK ((hvd::feetVoices | hvd::handVoices) == hvd::allVoices && (hvd::feetVoices & hvd::handVoices) == 0u);
+    CHECK ((hvd::feetVoices & hvd::voiceBit (hvd::ScoreVoice::kick)) != 0u && (hvd::feetVoices & hvd::voiceBit (hvd::ScoreVoice::hihatPedal)) != 0u);
+    CHECK ((hvd::handVoices & hvd::voiceBit (hvd::ScoreVoice::snare)) != 0u && (hvd::handVoices & hvd::voiceBit (hvd::ScoreVoice::hihat)) != 0u);
+}
+
 void testDrumParts()
 {
     hvd::DrumPart part = hvd::DrumPart::crash;
@@ -5972,6 +5998,7 @@ int hvd::runCoreTests (std::string& log)
         testTrackSwapFades,
         testSyncRing,
         testDrumParts,
+        testScoreVoices,
         testPadKinds,
         testStandardPads,
         testMetronomeTiming,

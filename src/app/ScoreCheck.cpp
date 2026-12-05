@@ -11,6 +11,7 @@
 #include "PlayLog.h"
 #include "PlayPage.h"
 #include "PracticeLog.h"
+#include "ScoreControls.h"
 #include "ScoreFile.h"
 #include "ScoreImport.h"
 #include "ScorePage.h"
@@ -801,6 +802,39 @@ bool checkScores (const juce::File& temp, juce::String& report)
         }
 
         session.loadTrack (song);
+
+        // 연주 화면의 [자동연주]: 악보의 곡이 열려 있으면 켜지고, 누르면 지금 자리부터 친다. 다른 곡이 열려 있으면 꺼진다.
+        play.tick();
+        const auto autoplayText = juce::String::fromUTF8 ("자동연주"), stopText = juce::String::fromUTF8 ("멈춤");
+        auto* autoplay = findButton (play, autoplayText);
+        expect (autoplay != nullptr && autoplay->isEnabled() && session.isTrackOfScore(),
+                "the play page has the autoplay button, enabled while the song of the score is open");
+
+        if (autoplay != nullptr)
+        {
+            autoplay->onClick();
+            play.tick();
+            const auto started = session.isScoreAutoplaying() && autoplay->getButtonText() == stopText;
+            autoplay->onClick();
+            play.tick();
+            expect (started && ! session.isScoreAutoplaying() && autoplay->getButtonText() == autoplayText, "it starts and stops autoplay");
+
+            session.loadTrack (other);
+            play.tick();
+            expect (! autoplay->isEnabled(), "and is disabled while another song is open");
+            session.loadTrack (song);
+        }
+
+        // 대신 칠 악기: 처음에는 전부. 화면에는 짧은 이름으로 보인다.
+        const auto kickAndSnare = hvd::voiceBit (hvd::ScoreVoice::kick) | hvd::voiceBit (hvd::ScoreVoice::snare);
+        expect (session.getAutoplayVoices() == hvd::allVoices
+                    && scorecontrols::voicesText (hvd::allVoices) == juce::String::fromUTF8 ("전부")
+                    && scorecontrols::voicesText (hvd::feetVoices) == juce::String::fromUTF8 ("발만")
+                    && scorecontrols::voicesText (hvd::handVoices) == juce::String::fromUTF8 ("손만")
+                    && scorecontrols::voicesText (hvd::voiceBit (hvd::ScoreVoice::kick)) == juce::String::fromUTF8 ("킥")
+                    && scorecontrols::voicesText (kickAndSnare) == juce::String::fromUTF8 ("악기 2")
+                    && scorecontrols::voicesText (0) == juce::String::fromUTF8 ("없음"),
+                "the instruments autoplay plays for you are all of them to begin with, and are named shortly");
     }
 
     //==============================================================================
@@ -1107,6 +1141,38 @@ bool checkScores (const juce::File& temp, juce::String& report)
     run (500);
     expect (! session.isScoreAutoplaying() && played.empty() && session.getScoreTick() > 0.0, "pausing the song ends autoplay; playing the song again moves only the playhead");
     session.getTrack().setPlaying (false);
+
+    // 대신 칠 악기: 킥만 고르면 킥만 친다 (스네어는 직접 칠 몫이다). 듣는 중에 전부로 바꾸면 바로 스네어도 친다.
+    {
+        played.clear();
+        session.setAutoplayVoices (hvd::voiceBit (hvd::ScoreVoice::kick));
+        expect (session.playScore (0.0).isEmpty(), "autoplay starts with only the kick chosen");
+        run (1500);    // 곡의 0.75초에서 2.2초쯤까지: 킥 1.0, 1.5, 2.0초
+        const auto numKicks = static_cast<int> (played.size());
+        const auto kicksOnly = std::all_of (played.begin(), played.end(), [kick] (const Played& hit) { return hit.pad == kick; });
+
+        session.setAutoplayVoices (hvd::allVoices);
+        run (900);     // 3.1초쯤까지: 스네어 2.25, 2.75초가 들어온다
+        session.stopScore();
+        run (100);
+
+        auto others = 0;
+        auto closest = 1.0;    // 같은 패드를 잇달아 친 간격 가운데 가장 짧은 것: 악기를 바꿀 때 같은 음표를 두 번 치지 않는다
+
+        for (std::size_t i = 0; i < played.size(); ++i)
+        {
+            others += played[i].pad != kick ? 1 : 0;
+
+            for (std::size_t j = 0; j < i; ++j)
+                if (played[j].pad == played[i].pad)
+                    closest = std::min (closest, std::abs (played[i].song - played[j].song));
+        }
+
+        report << "autoplay of chosen instruments: " << numKicks << " kicks alone, then " << others << " other hits, closest repeat "
+               << juce::String (closest * 1000.0, 1) << " ms\n";
+        expect (kicksOnly && numKicks >= 3 && others >= 2 && closest > 0.2,
+                "with the kick chosen the drums play only the kick; choosing all brings the rest in at once, nothing played twice");
+    }
 
     // 곡 없는 악보: 템포 240으로 박마다 여덟 번. 엔진 시계로 0.25초 간격이고, 마지막 마디가 끝나면 스스로 멈춘다.
     hvd::Score free;
