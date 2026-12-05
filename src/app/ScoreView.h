@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include "core/Score.h"
@@ -157,6 +158,7 @@ private:
     int beatsPerBar = 4;
     double ticksPerBar = 3840.0;
     std::vector<hvd::ScoreMark> marks;    // 구간 이름표 (bar 순)
+    std::vector<std::pair<int, double>> tempoMarks;    // 템포가 바뀌는 마디와 그 템포 (bar 순). 템포가 하나뿐이면 비어 있다
     std::vector<hvd::LaidBar> bars;       // 악보 전체의 조판
 
     int barsPerRow = 4;

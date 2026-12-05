@@ -85,7 +85,17 @@ DocumentBar::DocumentBar (Source sourceToUse)
 
 void DocumentBar::addMenuItem (const juce::String& text, std::function<void()> action, bool separatorBefore)
 {
-    menuItems.push_back ({ text, std::move (action), separatorBefore });
+    menuItems.push_back ({ text, std::move (action), separatorBefore, {}, {} });
+}
+
+void DocumentBar::addToggleItem (const juce::String& text, std::function<bool()> isTicked, std::function<void()> action)
+{
+    menuItems.push_back ({ text, std::move (action), false, std::move (isTicked), {} });
+}
+
+void DocumentBar::addSubmenu (const juce::String& text, std::function<juce::PopupMenu()> build)
+{
+    menuItems.push_back ({ text, {}, false, {}, std::move (build) });
 }
 
 void DocumentBar::setInfo (const juce::String& text)
@@ -203,7 +213,12 @@ void DocumentBar::showMenu()
         if (item.separatorBefore)
             menu.addSeparator();
 
-        menu.addItem (item.text, item.action);
+        if (item.submenu != nullptr)
+            menu.addSubMenu (item.text, item.submenu());
+        else if (item.isTicked != nullptr)
+            menu.addItem (item.text, true, item.isTicked(), item.action);
+        else
+            menu.addItem (item.text, item.action);
     }
 
     menu.addSeparator();

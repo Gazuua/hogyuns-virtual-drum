@@ -88,12 +88,18 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
     hasScore = scoreToShow != nullptr;
     bars.clear();
     marks.clear();
+    tempoMarks.clear();
 
     if (hasScore)
     {
         beatsPerBar = scoreToShow->beatsPerBar();
         ticksPerBar = static_cast<double> (scoreToShow->ticksPerBar());
         marks = scoreToShow->marks;
+
+        // 템포가 바뀌는 악보: 기준점이 든 마디마다 그 템포를 적는다 (첫 마디에도).
+        if (const auto& anchors = scoreToShow->tempo.getAnchors(); anchors.size() > 1)
+            for (const auto& anchor : anchors)
+                tempoMarks.push_back ({ juce::jmax (0, static_cast<int> (std::floor ((anchor.beat + 1.0e-6) / beatsPerBar))), anchor.bpm });
         bars = hvd::layoutBars (*scoreToShow, 0, scoreToShow->barCount());
     }
 
@@ -947,17 +953,33 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
         while (mark < marks.size() && marks[mark].bar < index)
             ++mark;
 
+        auto labelX = x + 2.6f * s;    // 번호 뒤에 이름표, 그 뒤에 템포
+
         if (mark < marks.size() && marks[mark].bar == index)
         {
             const auto text = juce::String::fromUTF8 (marks[mark].text.c_str());
             const auto font = juce::FontOptions (juce::jmax (11.0f, 1.1f * s), juce::Font::bold);
             const auto width = juce::GlyphArrangement::getStringWidth (juce::Font (font), text) + 1.2f * s;
-            const auto box = juce::Rectangle<float> (x + 2.6f * s, mid - 8.4f * s, width, 1.5f * s);
+            const auto box = juce::Rectangle<float> (labelX, mid - 8.4f * s, width, 1.5f * s);
             g.setColour (t.textMuted);
             g.drawRoundedRectangle (box, 0.35f * s, 1.0f);
             g.setColour (t.text);
             g.setFont (font);
             g.drawText (text, box, juce::Justification::centred, false);
+            labelX = box.getRight() + 0.8f * s;
+        }
+
+        // 템포가 바뀌는 마디: 그 마디부터의 템포를 적는다.
+        for (const auto& [tempoBar, bpm] : tempoMarks)
+        {
+            if (tempoBar != index)
+                continue;
+
+            const auto rounded = std::round (bpm);
+            const auto text = (std::abs (bpm - rounded) < 0.05 ? juce::String (static_cast<int> (rounded)) : juce::String (bpm, 1)) + " BPM";
+            g.setColour (t.textMuted);
+            g.setFont (juce::FontOptions (juce::jmax (11.0f, 1.05f * s)));
+            g.drawText (text, juce::Rectangle<float> (labelX, mid - 8.4f * s, 8.0f * s, 1.5f * s), juce::Justification::centredLeft, false);
         }
 
         // 박마다

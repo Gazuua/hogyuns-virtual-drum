@@ -76,6 +76,15 @@ public:
     void pasteBars();
     void repeatBars();
     void clearBars();
+
+    /** 고른 첫 마디부터의 템포를 정한다 (템포가 중간에 바뀌는 곡). 0 이하이면 그 마디의 템포 바뀜을 지운다. */
+    void setTempoFromSelection (double bpm);
+
+    /** 고른 첫 마디의 구간 이름표를 정한다. 빈 글이면 지운다. */
+    void setMarkOfSelection (const juce::String& text);
+
+    /** 박자표: 한 마디의 박 수 (4분음표 박). */
+    void setBeatsPerBar (int beats);
     void undo();
     void redo();
 
@@ -89,6 +98,10 @@ private:
     void updateButtons();
     void showTakeMenu();
     void promptNewScore();
+    void promptTempo();
+    void promptMark();
+    void exportMidi();
+    void importMidi();
     void confirmRemove();
 
     /** 악보를 고친다. 실패하면 알린다. */
@@ -108,7 +121,7 @@ private:
     // 편집 막대: [자동연주]  칸 [8분 | 16분 | 셋잇단 | 32분]  [되돌리기] [다시]  [복사] [붙이기] [되풀이] [비우기] ... [완료]
     juce::Label gridCaption;
     std::array<juce::TextButton, 4> gridButtons;
-    juce::TextButton undoButton, redoButton, copyButton, pasteButton, repeatButton, clearButton, doneButton;
+    juce::TextButton undoButton, redoButton, copyButton, pasteButton, repeatButton, clearButton, markButton, tempoButton, doneButton;
 
     ScoreView scoreView;
     TrackStrip trackStrip { session };
@@ -119,6 +132,7 @@ private:
     std::uint32_t shownSerial = 0;
     juce::String shownName, shownLabel;     // 마지막으로 그린 악보의 파일 이름과 보이는 이름
     bool hasShown = false;
+    std::unique_ptr<juce::FileChooser> chooser;    // MIDI 파일 고르기 창 (떠 있는 동안 살아 있어야 한다)
     double cursorTick = 0.0;                // 악보의 곡이 열려 있지 않을 때 [자동연주]가 시작할 자리 (누른 마디)
     double shownTick = -1.0e9;              // 지난 tick에 보인 재생선의 자리
     int tickCount = 0;

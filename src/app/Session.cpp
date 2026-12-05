@@ -12,6 +12,7 @@
 #include "MusicFile.h"
 #include "SampleCache.h"
 #include "ScoreImport.h"
+#include "ScoreMidi.h"
 #include "StartupTrace.h"
 #include "Text.h"
 
@@ -1388,6 +1389,37 @@ juce::String Session::playScore (double fromTick)
     applyScoreTempo();
     sendChangeMessage();
     return {};
+}
+
+juce::String Session::exportScoreAsMidi (const juce::File& file, juce::String* note)
+{
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr)
+        return ko ("고른 악보가 없습니다");
+
+    auto skipped = 0;
+    const auto error = writeScoreMidi (*score, shownKit, file, &skipped);
+
+    if (error.isEmpty() && note != nullptr && skipped > 0)
+        *note = ko ("MIDI 번호를 모르는 패드의 음표 ") + juce::String (skipped) + ko ("개는 뺐습니다.");
+
+    return error;
+}
+
+juce::String Session::importScoreFromMidi (const juce::File& file, juce::String* note)
+{
+    hvd::Score score;
+    auto unknown = 0;
+
+    if (const auto error = readScoreMidi (file, shownKit, score, &unknown); error.isNotEmpty())
+        return error;
+
+    if (note != nullptr && unknown > 0)
+        *note = ko ("드럼 세트에 없는 음 ") + juce::String (unknown) + ko ("개는 뺐습니다.");
+
+    const auto name = file.getFileNameWithoutExtension();
+    return addScore (std::move (score), name);
 }
 
 void Session::setAutoplayVoices (hvd::ScoreVoices voices)

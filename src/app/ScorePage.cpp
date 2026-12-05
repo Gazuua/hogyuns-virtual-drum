@@ -32,6 +32,24 @@ ScorePage::ScorePage (Session& sessionToUse)
 {
     documents = std::make_unique<DocumentBar> (makeDocumentSource());
     documents->addMenuItem (ko ("새 악보"), [this] { promptNewScore(); });
+    documents->addMenuItem (ko ("MIDI 가져오기"), [this] { importMidi(); });
+    documents->addMenuItem (ko ("MIDI 내보내기"), [this] { exportMidi(); });
+    documents->addSubmenu (ko ("박자표"), [this]
+    {
+        juce::PopupMenu menu;
+        const auto* score = session.getScores().getCurrent();
+
+        for (int beats = 2; beats <= 7; ++beats)
+            menu.addItem (juce::String (beats) + "/4", score != nullptr, score != nullptr && score->beatsPerBar() == beats,
+                          [this, beats] { setBeatsPerBar (beats); });
+
+        return menu;
+    });
+    documents->addToggleItem (ko ("음표 색"), [this] { return static_cast<bool> (session.getSetting ("scoreColours", true)); }, [this]
+    {
+        session.setSetting ("scoreColours", ! static_cast<bool> (session.getSetting ("scoreColours", true)));
+        scoreView.setColoured (static_cast<bool> (session.getSetting ("scoreColours", true)));
+    });
     documents->addMenuItem (ko ("삭제"), [this] { confirmRemove(); }, true);
     addAndMakeVisible (*documents);
 
@@ -81,6 +99,8 @@ ScorePage::ScorePage (Session& sessionToUse)
     ui::setupButton (*this, pasteButton, ko ("붙이기"), [this] { pasteBars(); });
     ui::setupButton (*this, repeatButton, ko ("되풀이"), [this] { repeatBars(); });
     ui::setupButton (*this, clearButton, ko ("비우기"), [this] { clearBars(); });
+    ui::setupButton (*this, markButton, ko ("이름표"), [this] { promptMark(); });
+    ui::setupButton (*this, tempoButton, ko ("템포"), [this] { promptTempo(); });
     ui::setupButton (*this, doneButton, ko ("완료"), [this] { setEditing (false); });
     ui::setButtonKind (undoButton, ui::ButtonKind::quiet);
     ui::setButtonKind (redoButton, ui::ButtonKind::quiet);
@@ -90,6 +110,8 @@ ScorePage::ScorePage (Session& sessionToUse)
     pasteButton.setTooltip (ko ("복사한 마디를 고른 마디부터 넣습니다 (Ctrl+V)"));
     repeatButton.setTooltip (ko ("고른 마디를 바로 뒤에 한 번 더 넣습니다"));
     clearButton.setTooltip (ko ("고른 마디의 음표를 지웁니다 (Delete)"));
+    markButton.setTooltip (ko ("고른 마디에 구간 이름표를 답니다 (인트로, A, 사비)"));
+    tempoButton.setTooltip (ko ("고른 마디부터의 템포를 정합니다 (템포가 중간에 바뀌는 곡)"));
 
     ui::setupLabel (*this, infoLabel, {}, ui::Text::caption);
     infoLabel.setJustificationType (juce::Justification::centredRight);
@@ -98,6 +120,7 @@ ScorePage::ScorePage (Session& sessionToUse)
     emptyLabel.setJustificationType (juce::Justification::centred);
 
     addAndMakeVisible (scoreView);
+    scoreView.setColoured (static_cast<bool> (session.getSetting ("scoreColours", true)));
     scoreView.onBarClicked = [this] (int bar) { goToBar (bar); };
     scoreView.onSelectionChanged = [this] { updateButtons(); };
 
@@ -256,7 +279,22 @@ void ScorePage::refresh()
 
         if (score != nullptr)
         {
-            info = formatBpm (score->tempo.bpmAt (0.0)) + ui::separator() + juce::String (score->barCount()) + ko ("마디")
+            // 템포가 바뀌는 악보는 가장 느린 템포와 가장 빠른 템포를 적는다.
+            auto slowest = score->tempo.bpmAt (0.0), fastest = slowest;
+
+            for (const auto& anchor : score->tempo.getAnchors())
+            {
+                slowest = std::min (slowest, anchor.bpm);
+                fastest = std::max (fastest, anchor.bpm);
+            }
+
+            const auto tempoText = fastest - slowest < 0.05 ? formatBpm (slowest)
+                                                             : formatBpm (slowest).upToLastOccurrenceOf (" BPM", false, false) + " ~ " + formatBpm (fastest);
+
+            if (score->beatsPerBar() != 4)
+                info = juce::String (score->beatsPerBar()) + "/4" + ui::separator();
+
+            info << tempoText + ui::separator() + juce::String (score->barCount()) + ko ("마디")
                  + ui::separator() + ko ("음표 ") + ui::withCommas (static_cast<int> (score->notes.size()));
 
             const auto uncertain = static_cast<int> (std::count_if (score->notes.begin(), score->notes.end(),
@@ -326,7 +364,7 @@ void ScorePage::updateButtons()
 
     for (auto* component : std::initializer_list<juce::Component*> { &gridCaption, &gridButtons[0], &gridButtons[1], &gridButtons[2], &gridButtons[3],
                                                                       &undoButton, &redoButton, &copyButton, &pasteButton, &repeatButton, &clearButton,
-                                                                      &doneButton })
+                                                                      &markButton, &tempoButton, &doneButton })
         component->setVisible (editing);
 
     undoButton.setEnabled (scores.canUndo());
@@ -335,6 +373,8 @@ void ScorePage::updateButtons()
     pasteButton.setEnabled (selected && ! clip.isEmpty());
     repeatButton.setEnabled (selected);
     clearButton.setEnabled (selected);
+    markButton.setEnabled (selected);
+    tempoButton.setEnabled (selected);
 }
 
 void ScorePage::tick()
@@ -619,6 +659,68 @@ void ScorePage::clearBars()
         edit ([first, last] (hvd::Score& score) { hvd::clearBars (score, first, last - first + 1); });
 }
 
+void ScorePage::setTempoFromSelection (double bpm)
+{
+    if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
+    {
+        session.stopScore();    // 박 격자가 바뀌면 재생선의 자리도 달라진다
+        edit ([first, bpm] (hvd::Score& score) { hvd::setTempoFromBar (score, first, bpm); });
+    }
+}
+
+void ScorePage::setMarkOfSelection (const juce::String& text)
+{
+    if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
+        edit ([first, &text] (hvd::Score& score) { hvd::setMark (score, first, text.trim().toStdString()); });
+}
+
+void ScorePage::setBeatsPerBar (int beats)
+{
+    session.stopScore();
+    scoreView.selectBars (-1, -1);    // 마디가 다시 세어진다
+    edit ([beats] (hvd::Score& score) { hvd::setBeatsPerBar (score, beats); });
+}
+
+void ScorePage::promptTempo()
+{
+    const auto* score = session.getScores().getCurrent();
+    auto first = -1, last = -1;
+
+    if (score == nullptr || ! scoreView.getSelectedBars (first, last))
+        return;
+
+    const auto now = score->tempo.bpmAt (score->secondsOfTick (static_cast<double> (first) * score->ticksPerBar()) + 1.0e-6);
+    const auto rounded = std::round (now);
+
+    ui::promptForText (this, juce::String (first + 1) + ko ("마디부터의 템포"),
+                       ko ("이 마디부터 템포가 바뀌는 곡이면 새 템포(BPM)를 적으세요. 비워 두면 앞의 템포가 이어집니다."),
+                       std::abs (now - rounded) < 0.005 ? juce::String (static_cast<int> (rounded)) : juce::String (now, 2),
+                       [this] (juce::String text)
+                       {
+                           const auto value = text.trim().replaceCharacter (',', '.').getDoubleValue();
+                           setTempoFromSelection (text.trim().isEmpty() ? 0.0 : value);
+                       },
+                       ko ("정하기"));
+}
+
+void ScorePage::promptMark()
+{
+    const auto* score = session.getScores().getCurrent();
+    auto first = -1, last = -1;
+
+    if (score == nullptr || ! scoreView.getSelectedBars (first, last))
+        return;
+
+    juce::String current;
+
+    for (const auto& mark : score->marks)
+        if (mark.bar == first)
+            current = fromUtf8 (mark.text);
+
+    ui::promptForText (this, juce::String (first + 1) + ko ("마디의 이름표"), ko ("구간의 이름을 적으세요 (인트로, A, 사비). 비워 두면 지웁니다."), current,
+                       [this] (juce::String text) { setMarkOfSelection (text); }, ko ("달기"));
+}
+
 //==============================================================================
 void ScorePage::importTake (const PracticeTake& take)
 {
@@ -695,6 +797,50 @@ void ScorePage::promptNewScore()
                                setEditing (true);
                        },
                        ko ("만들기"));
+}
+
+void ScorePage::exportMidi()
+{
+    const auto* score = session.getScores().getCurrent();
+
+    if (score == nullptr)
+    {
+        ui::showMessage (ko ("MIDI 내보내기"), ko ("고른 악보가 없습니다."));
+        return;
+    }
+
+    // 파일 이름은 악보의 이름으로. 파일 이름에 쓸 수 없는 글자는 뺀다.
+    const auto label = score->name.empty() ? session.getScores().getCurrentName() : fromUtf8 (score->name);
+    const auto folder = session.getRecordingsFolder();
+    folder.createDirectory();
+
+    ui::chooseFile (chooser, ko ("악보를 MIDI 파일로 내보내기"), folder.getChildFile (juce::File::createLegalFileName (label) + ".mid"), "*.mid",
+                    juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                        | juce::FileBrowserComponent::warnAboutOverwriting,
+                    [this] (const juce::File& file)
+                    {
+                        juce::String note;
+
+                        if (const auto error = session.exportScoreAsMidi (file.withFileExtension ("mid"), &note); error.isNotEmpty())
+                            ui::showMessage (ko ("내보내지 못했습니다"), error);
+                        else if (note.isNotEmpty())
+                            ui::showMessage (ko ("MIDI 내보내기"), note);
+                    });
+}
+
+void ScorePage::importMidi()
+{
+    ui::chooseFile (chooser, ko ("악보로 들여올 드럼 MIDI 파일 고르기"), session.getRecordingsFolder(), "*.mid;*.midi",
+                    juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                    [this] (const juce::File& file)
+                    {
+                        juce::String note;
+
+                        if (const auto error = session.importScoreFromMidi (file, &note); error.isNotEmpty())
+                            ui::showMessage (ko ("들여오지 못했습니다"), error);
+                        else if (note.isNotEmpty())
+                            ui::showMessage (ko ("MIDI 가져오기"), note);
+                    });
 }
 
 void ScorePage::confirmRemove()
@@ -785,6 +931,11 @@ void ScorePage::resized()
         button->setBounds (editBar.removeFromLeft (64));
         editBar.removeFromLeft (ui::space::tight);
     }
+
+    editBar.removeFromLeft (ui::space::large - ui::space::tight);
+    markButton.setBounds (editBar.removeFromLeft (64));
+    editBar.removeFromLeft (ui::space::tight);
+    tempoButton.setBounds (editBar.removeFromLeft (56));
 
     // 아래 줄: 반주 (연주 화면과 같은 자리)
     trackStrip.setBounds (area.removeFromBottom (48).removeFromTop (ui::space::control));

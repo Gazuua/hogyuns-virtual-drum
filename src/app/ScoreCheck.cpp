@@ -14,6 +14,7 @@
 #include "ScoreControls.h"
 #include "ScoreFile.h"
 #include "ScoreImport.h"
+#include "ScoreMidi.h"
 #include "ScorePage.h"
 #include "Session.h"
 #include "core/ScoreEdit.h"
@@ -338,6 +339,111 @@ bool checkScores (const juce::File& temp, juce::String& report)
     }
 
     //==============================================================================
+    // 1-1. MIDI: 내보낸 악보를 다시 들여오면 음표와 템포가 그대로다. 밖에서 만든 드럼 MIDI는 General MIDI 번호로 읽는다.
+    {
+        hvd::Score plain;
+        plain.name = "midi out";
+        plain.tempo = hvd::TempoMap (97.5, 1.25);    // 곡의 1.25초가 첫 박: MIDI에는 첫 마디부터 적는다
+        plain.numBars = 2;
+        plain.notes.push_back ({ 0, "kick", 1.0f, 0, {} });
+        plain.notes.push_back ({ 0, "hihat_closed", 0.9f, 0, {} });
+        plain.notes.push_back ({ 960, "snare", 0.8f, 0, {} });
+        plain.notes.push_back ({ 1440, "hihat_open", 0.9f, 0, {} });
+        plain.notes.push_back ({ 2880, "tom_high", 0.7f, 0, {} });
+        plain.notes.push_back ({ 3840, "crash1", 0.9f, 0, {} });
+        plain.notes.push_back ({ 4320, "snare", 0.3f, hvd::ScoreNote::ghost, {} });
+        plain.notes.push_back ({ 100, "cowbell", 0.9f, 0, {} });    // MIDI 번호를 모르는 패드: 뺀다
+        plain.sortNotes();
+
+        const auto file = root.getChildFile ("midi out.mid");
+        auto skipped = -1, unknown = -1;
+        hvd::Score back;
+        const auto wrote = writeScoreMidi (plain, nullptr, file, &skipped).isEmpty();
+        const auto read = wrote && readScoreMidi (file, nullptr, back, &unknown).isEmpty();
+        auto same = read && back.notes.size() == plain.notes.size() - 1;
+
+        for (const auto& note : back.notes)
+        {
+            const auto index = hvd::findNote (plain, note.tick, note.pad);
+            same = same && index >= 0 && std::abs (plain.notes[static_cast<std::size_t> (index)].velocity - note.velocity) < 0.005f
+                        && (note.flags & hvd::ScoreNote::ghost) == (plain.notes[static_cast<std::size_t> (index)].flags & hvd::ScoreNote::ghost);
+        }
+
+        report << "a score to MIDI and back: " << static_cast<int> (back.notes.size()) << " of " << static_cast<int> (plain.notes.size()) << " notes, "
+               << juce::String (back.tempo.bpmAt (0.0), 3) << " BPM, " << back.barCount() << " bars, skipped " << skipped << "\n";
+        expect (wrote && read && same && skipped == 1 && unknown == 0, "a score written as MIDI reads back with the same notes");
+        expect (read && std::abs (back.tempo.bpmAt (0.0) - 97.5) < 0.001 && back.barCount() == 2 && back.beatsPerBar() == 4 && ! back.hasSong()
+                    && back.name == "midi out" && std::abs (back.secondsOfTick (0.0)) < 1.0e-9,
+                "with its tempo and bars; the MIDI score has no song and starts at its first bar");
+
+        // 플램은 30ms 앞의 여린 음으로, 뒤따르는 타격은 친 간격대로 나간다 (템포 120: 30ms는 57.6틱, 50ms는 96틱).
+        hvd::Score fancy;
+        fancy.tempo = hvd::TempoMap (120.0, 0.0);
+        fancy.notes.push_back ({ 960, "snare", 0.9f, hvd::ScoreNote::flam, { { 50.0f, 0.5f } } });
+        hvd::Score fancyBack;
+        expect (writeScoreMidi (fancy, nullptr, file).isEmpty() && readScoreMidi (file, nullptr, fancyBack).isEmpty() && fancyBack.notes.size() == 3
+                    && hvd::findNote (fancyBack, 902, "snare") >= 0 && hvd::findNote (fancyBack, 960, "snare") >= 0 && hvd::findNote (fancyBack, 1056, "snare") >= 0,
+                "a flam goes out as a soft note just before, a roll as the hits that were played");
+
+        // 템포가 바뀌는 악보: 16박까지 120, 그 뒤 90. 20박의 시각(8초 + 4박 × 0.667초)이 그대로다.
+        hvd::Score changing;
+        changing.tempo.setAnchors ({ { 0.0, 0.0, 120.0 }, { 8.0, 16.0, 90.0 } });
+        changing.notes.push_back ({ 0, "kick", 1.0f, 0, {} });
+        changing.notes.push_back ({ 20 * 960, "snare", 1.0f, 0, {} });
+        hvd::Score changingBack;
+        const auto changed = writeScoreMidi (changing, nullptr, file).isEmpty() && readScoreMidi (file, nullptr, changingBack).isEmpty();
+        expect (changed && changingBack.tempo.getAnchors().size() == 2
+                    && std::abs (changingBack.secondsOfTick (20.0 * 960.0) - changing.secondsOfTick (20.0 * 960.0)) < 0.001
+                    && std::abs (changingBack.tempo.bpmAt (9.0) - 90.0) < 0.001,
+                "a tempo change survives the trip");
+
+        // 밖에서 만든 드럼 MIDI: 박 하나 480틱, 템포 140, 3/4. 채널 10의 음만 읽고 General MIDI 번호로 패드를 고른다.
+        {
+            juce::MidiMessageSequence sequence;
+            sequence.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60000000.0 / 140.0)), 0.0);
+            sequence.addEvent (juce::MidiMessage::timeSignatureMetaEvent (3, 4), 0.0);
+
+            const auto add = [&sequence] (int channel, int note, int velocity, double tick)
+            {
+                sequence.addEvent (juce::MidiMessage::noteOn (channel, note, static_cast<juce::uint8> (velocity)), tick);
+                sequence.addEvent (juce::MidiMessage::noteOff (channel, note), tick + 30.0);
+            };
+
+            add (10, 35, 127, 0.0);       // Acoustic Bass Drum → kick
+            add (10, 42, 100, 0.0);       // Closed Hi-Hat
+            add (10, 38, 110, 480.0);     // Acoustic Snare
+            add (10, 46, 90, 720.0);      // Open Hi-Hat
+            add (10, 56, 90, 960.0);      // Cowbell: 드럼 세트에 없다
+            add (1, 60, 90, 0.0);         // 다른 채널의 음 (베이스나 건반)
+            sequence.updateMatchedPairs();
+
+            juce::MidiFile outside;
+            outside.setTicksPerQuarterNote (480);
+            outside.addTrack (sequence);
+            const auto gmFile = root.getChildFile ("outside.mid");
+            gmFile.deleteFile();
+            auto gmWritten = false;
+
+            {
+                juce::FileOutputStream stream (gmFile);
+                gmWritten = stream.openedOk() && outside.writeTo (stream);
+            }
+
+            hvd::Score gm;
+            auto gmUnknown = 0;
+            const auto gmRead = gmWritten && readScoreMidi (gmFile, nullptr, gm, &gmUnknown).isEmpty();
+            report << "a drum MIDI from outside: " << static_cast<int> (gm.notes.size()) << " notes, unknown " << gmUnknown << ", "
+                   << juce::String (gm.tempo.bpmAt (0.0), 2) << " BPM, " << gm.beatsPerBar() << " beats a bar\n";
+            expect (gmRead && gm.notes.size() == 4 && gmUnknown == 1 && hvd::findNote (gm, 0, "kick") >= 0 && hvd::findNote (gm, 0, "hihat_closed") >= 0
+                        && hvd::findNote (gm, 960, "snare") >= 0 && hvd::findNote (gm, 1440, "hihat_open") >= 0
+                        && std::abs (gm.tempo.bpmAt (0.0) - 140.0) < 0.01 && gm.beatsPerBar() == 3 && gm.barCount() == 1,
+                    "a drum MIDI file from outside becomes a score: General MIDI notes to pads, ticks to 960 a beat, other channels left out");
+            expect (readScoreMidi (root.getChildFile ("no such.mid"), nullptr, gm).isNotEmpty() && readScoreMidi (kitFolder.getChildFile ("kit.json"), nullptr, gm).isNotEmpty(),
+                    "a file that is not MIDI says so");
+        }
+    }
+
+    //==============================================================================
     // 2. 악보 폴더: 더하고, 고르고, 고치고(백업), 되돌리고, 복제하고, 지운다. 곡을 열면 그 곡의 악보가 골라진다.
     Session::Options options;
     options.dataRoot = root;
@@ -389,6 +495,22 @@ bool checkScores (const juce::File& temp, juce::String& report)
         const auto moved = root.getChildFile ("moved").getChildFile (song.getFileName());
         moved.getParentDirectory().createDirectory();
         expect (song.copyFileTo (moved) && scores.findForSong (moved).isNotEmpty(), "a song moved to another folder still finds its score");
+    }
+
+    {
+        // MIDI로 내보내고 그 파일을 들여오면 곡 없는 새 악보가 골라진다 (플램의 꾸밈음과 뒤따르는 타격은 음표가 된다).
+        const auto midiFile = root.getChildFile ("from session.mid");
+        const auto namesBefore = scores.getNames().size();
+        const auto exported = session.exportScoreAsMidi (midiFile).isEmpty() && midiFile.existsAsFile();
+        const auto imported = exported && session.importScoreFromMidi (midiFile).isEmpty();
+        const auto* made = scores.getCurrent();
+
+        expect (imported && scores.getNames().size() == namesBefore + 1 && scores.getCurrentName() == "from session" && made != nullptr
+                    && ! made->hasSong() && made->notes.size() == first.notes.size() + 3 && hvd::findNote (*made, 0, "kick") >= 0
+                    && hvd::findNote (*made, 3840 * 3 + 960, "crash1") >= 0 && std::abs (made->tempo.bpmAt (0.0) - 123.5) < 0.001,
+                "the chosen score goes out as a MIDI file, and a MIDI file comes in as a new score");
+        session.removeScore();
+        session.selectScore (firstName);
     }
 
     const auto copyName = juce::String::fromUTF8 ("검사 사본");
@@ -728,6 +850,47 @@ bool checkScores (const juce::File& temp, juce::String& report)
             // Esc: 고른 마디를 풀고, 한 번 더 누르면 편집을 마친다
             expect (page.escapePressed() && ! view.getSelectedBars (firstBar, lastBar) && page.isEditing(), "Esc lets go of the chosen bars");
             expect (page.escapePressed() && ! page.isEditing() && ! page.escapePressed(), "Esc again ends editing");
+
+            // 템포가 중간에 바뀌는 곡: 고른 마디부터의 템포를 정한다. 그 앞은 그대로다. 구간 이름표도 고른 마디에 단다.
+            {
+                const auto barSeconds = [&scores] (int bar) { return scores.getCurrent()->secondsOfTick (static_cast<double> (bar) * 3840.0); };
+                const auto markAt = [&scores] (int bar)
+                {
+                    for (const auto& mark : scores.getCurrent()->marks)
+                        if (mark.bar == bar)
+                            return juce::String::fromUTF8 (mark.text.c_str());
+
+                    return juce::String();
+                };
+
+                view.selectBars (10, 11);
+                const auto eleventh = barSeconds (10);
+                page.setTempoFromSelection (90.0);
+                expect (scores.getCurrent()->tempo.getAnchors().size() == 2 && std::abs (barSeconds (10) - eleventh) < 1.0e-9
+                            && std::abs (barSeconds (11) - (eleventh + 4.0 * 60.0 / 90.0)) < 1.0e-9,
+                        "a tempo set from the chosen bar changes the tempo from there on and leaves the bars before it alone");
+
+                const auto bridge = juce::String::fromUTF8 ("다리");
+                page.setMarkOfSelection (bridge);
+                page.tick();
+                expect (markAt (10) == bridge && page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid(),
+                        "a section name is put on the chosen bar, and the page draws it with the tempo change");
+
+                page.setTempoFromSelection (0.0);
+                page.setMarkOfSelection ({});
+                expect (scores.getCurrent()->tempo.getAnchors().size() == 1 && markAt (10).isEmpty() && std::abs (barSeconds (11) - (eleventh + 2.0)) < 1.0e-9,
+                        "an empty tempo or name takes it away again");
+
+                // 박자표: 마디만 다시 센다 (48마디 × 4박 = 192박 → 3박씩 64마디).
+                page.setBeatsPerBar (3);
+                page.tick();
+                auto a = -1, b = -1;
+                const auto regrouped = scores.getCurrent()->beatsPerBar() == 3 && scores.getCurrent()->barCount() == 64 && ! view.getSelectedBars (a, b);
+                page.setBeatsPerBar (4);
+                page.tick();
+                expect (regrouped && scores.getCurrent()->beatsPerBar() == 4 && scores.getCurrent()->barCount() == 48,
+                        "the time signature regroups the bars, the notes stay where they sound");
+            }
 
             // 새 악보: 곡 없는 빈 악보, 프로그램 템포, 여덟 마디
             session.getEngine().setTempo (97.0f);

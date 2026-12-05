@@ -46,6 +46,12 @@ public:
     /** ⋯ 메뉴에 항목을 더한다. 이름 바꾸기와 폴더 열기 사이에 더한 차례대로 들어간다. */
     void addMenuItem (const juce::String& text, std::function<void()> action, bool separatorBefore = false);
 
+    /** 켜고 끄는 항목: 메뉴를 띄울 때마다 isTicked로 체크 표시를 정한다. */
+    void addToggleItem (const juce::String& text, std::function<bool()> isTicked, std::function<void()> action);
+
+    /** 딸린 메뉴가 있는 항목: 메뉴를 띄울 때마다 build로 만든다. */
+    void addSubmenu (const juce::String& text, std::function<juce::PopupMenu()> build);
+
     /** 목록에 마우스를 올렸을 때 보일 글 (킷의 샘플 수 등). */
     void setInfo (const juce::String& text);
 
@@ -68,6 +74,8 @@ private:
         juce::String text;
         std::function<void()> action;
         bool separatorBefore = false;
+        std::function<bool()> isTicked;                // 있으면 켜고 끄는 항목
+        std::function<juce::PopupMenu()> submenu;      // 있으면 딸린 메뉴를 여는 항목
     };
 
     Source source;

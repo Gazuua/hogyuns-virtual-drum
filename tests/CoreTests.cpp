@@ -5809,6 +5809,76 @@ void testScoreEdit()
 }
 
 /** 음표 찍기와 마디 복사. */
+void testScoreTempoAndBars()
+{
+    const auto near = [] (double a, double b) { return std::abs (a - b) < 1.0e-9; };
+
+    // 템포가 중간에 바뀌는 악보: 곡의 2초가 첫 박, 템포 120 (한 마디가 2초).
+    hvd::Score score;
+    score.tempo = hvd::TempoMap (120.0, 2.0);
+    score.numBars = 8;
+    score.notes.push_back ({ 0, "kick", 1.0f, 0, {} });
+    score.notes.push_back ({ 4 * 3840, "kick", 1.0f, 0, {} });     // 다섯째 마디의 첫 박: 10초
+    score.notes.push_back ({ 6 * 3840, "snare", 1.0f, 0, {} });    // 일곱째 마디의 첫 박: 14초
+
+    // 다섯째 마디부터 90: 그 앞은 그대로고, 그 마디부터 새 템포로 놓인다.
+    hvd::setTempoFromBar (score, 4, 90.0);
+    CHECK (score.tempo.getAnchors().size() == 2);
+    CHECK (near (score.secondsOfTick (0.0), 2.0) && near (score.secondsOfTick (4.0 * 3840), 10.0));
+    CHECK (near (score.secondsOfTick (6.0 * 3840), 10.0 + 8.0 * 60.0 / 90.0));
+    CHECK (near (score.tempo.bpmAt (9.9), 120.0) && near (score.tempo.bpmAt (10.1), 90.0));
+    CHECK (std::abs (score.tickOfSeconds (10.0 + 4.0 * 60.0 / 90.0) - 5.0 * 3840) < 1.0e-6);
+
+    // 그 뒤에 또 바뀌고, 앞의 것을 다시 고치면 뒤의 기준점은 박은 그대로, 시각이 밀린다.
+    hvd::setTempoFromBar (score, 6, 150.0);
+    CHECK (score.tempo.getAnchors().size() == 3);
+    hvd::setTempoFromBar (score, 4, 60.0);
+    CHECK (score.tempo.getAnchors().size() == 3);
+    CHECK (near (score.secondsOfTick (6.0 * 3840), 10.0 + 8.0));
+    CHECK (near (score.tempo.bpmAt (18.5), 150.0) && near (score.tempo.getAnchors()[2].beat, 24.0));
+
+    // 앞과 같은 템포로 정하면 기준점이 없어진다. 0이면 지운다.
+    hvd::setTempoFromBar (score, 4, 120.0);
+    CHECK (score.tempo.getAnchors().size() == 2 && near (score.secondsOfTick (6.0 * 3840), 14.0));
+    hvd::setTempoFromBar (score, 6, 0.0);
+    CHECK (score.tempo.getAnchors().size() == 1 && near (score.secondsOfTick (7.0 * 3840), 16.0));
+
+    // 첫 마디의 템포: 첫 박의 시각은 그대로다. 첫 마디의 것은 지우지 않는다.
+    hvd::setTempoFromBar (score, 0, 100.0);
+    CHECK (score.tempo.getAnchors().size() == 1 && near (score.secondsOfTick (0.0), 2.0) && near (score.tempo.bpmAt (0.0), 100.0));
+    hvd::setTempoFromBar (score, 0, 0.0);
+    CHECK (score.tempo.getAnchors().size() == 1 && near (score.tempo.bpmAt (0.0), 100.0));
+    CHECK (score.beatsPerBar() == 4);
+
+    // 터무니없는 템포는 범위 안으로.
+    hvd::setTempoFromBar (score, 2, 5000.0);
+    CHECK (near (score.tempo.getAnchors().back().bpm, 400.0));
+    hvd::setTempoFromBar (score, 2, 0.0);
+
+    // 박자표: 음표의 틱은 그대로, 마디만 다시 센다 (8마디 × 4박 = 32박 → 3박씩 11마디).
+    score.marks.push_back ({ 4, "A" });
+    hvd::setBeatsPerBar (score, 3);
+    CHECK (score.beatsPerBar() == 3 && score.ticksPerBar() == 2880 && score.notes[1].tick == 4 * 3840);
+    CHECK (score.numBars == 11);
+    CHECK (score.marks[0].bar == 5);    // 열여섯째 박(0부터)이 든 마디
+    CHECK (score.barOfTick (4 * 3840) == 5);
+    hvd::setBeatsPerBar (score, 99);
+    CHECK (score.beatsPerBar() == 16);
+
+    // 구간 이름표: 넣고, 바꾸고, 지운다. 마디 순으로 줄 선다.
+    hvd::Score marked;
+    hvd::setMark (marked, 2, "인트로");
+    hvd::setMark (marked, 0, "처음");
+    hvd::setMark (marked, 6, "사비");
+    CHECK (marked.marks.size() == 3 && marked.marks[0].bar == 0 && marked.marks[1].text == "인트로" && marked.marks[2].bar == 6);
+    hvd::setMark (marked, 2, "A");
+    CHECK (marked.marks.size() == 3 && marked.marks[1].text == "A");
+    hvd::setMark (marked, 2, "");
+    CHECK (marked.marks.size() == 2 && marked.marks[1].bar == 6);
+    hvd::setMark (marked, -1, "x");
+    CHECK (marked.marks.size() == 2);
+}
+
 void testScoreNoteEdit()
 {
     using hvd::NoteToggle;
@@ -6068,6 +6138,7 @@ int hvd::runCoreTests (std::string& log)
         testLayoutBars,
         testScoreEdit,
         testScoreNoteEdit,
+        testScoreTempoAndBars,
         testSpeedTrainer,
         testLoudness,
         testLayerSteps,

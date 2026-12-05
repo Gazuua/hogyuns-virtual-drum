@@ -255,6 +255,7 @@ void PlayPage::updateScoreStrip()
 
     if (wanted)
     {
+        scoreStrip.setColoured (static_cast<bool> (session.getSetting ("scoreColours", true)));
         scoreStrip.setScore (score, session.getScores().getSerial());
         scoreStrip.setPlayhead (session.getScoreTick(), true);
     }

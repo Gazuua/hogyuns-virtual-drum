@@ -92,6 +92,90 @@ inline void scaleTempo (Score& score, double factor)
     score.numBars = static_cast<int> (std::ceil (static_cast<double> (score.numBars) * factor));
 }
 
+/** bar번째 마디부터의 템포를 bpm으로 정한다 (그 마디의 첫 박에 기준점을 둔다). 템포가 중간에 바뀌는 곡에 쓴다.
+    그 마디 앞의 음표가 울리는 시각은 그대로고, 그 마디부터 다음 기준점까지가 새 템포로 놓인다
+    (뒤의 기준점들은 박은 그대로, 시각이 그만큼 밀리거나 당겨진다). 첫 마디(bar 0 이하)면 처음의 템포를 바꾼다: 첫 박의 시각은 그대로다.
+    bpm이 0 이하이면 그 마디의 기준점을 지워 앞의 템포가 이어지게 한다 (첫 마디의 것은 지우지 않는다).
+    앞과 템포가 같은 기준점은 남기지 않는다. */
+inline void setTempoFromBar (Score& score, int bar, double bpm)
+{
+    auto anchors = score.tempo.getAnchors();
+
+    if (anchors.empty())
+        return;
+
+    std::stable_sort (anchors.begin(), anchors.end(), [] (const TempoAnchor& a, const TempoAnchor& b) { return a.beat < b.beat; });
+
+    const auto firstBeat = anchors.front().beat;
+    const auto beat = std::max (firstBeat, static_cast<double> (bar) * score.beatsPerBar());
+    const auto atFirst = beat <= firstBeat + 1.0e-6;
+    constexpr auto slowest = 20.0, fastest = 400.0;
+
+    // 그 박의 기준점을 빼고(첫 기준점은 템포만 바꾼다) 새로 넣는다.
+    if (atFirst)
+    {
+        if (bpm > 0.0)
+            anchors.front().bpm = std::clamp (bpm, slowest, fastest);
+    }
+    else
+    {
+        std::erase_if (anchors, [beat] (const TempoAnchor& anchor) { return std::abs (anchor.beat - beat) < 1.0e-6; });
+
+        if (bpm > 0.0)
+        {
+            const auto after = std::find_if (anchors.begin(), anchors.end(), [beat] (const TempoAnchor& anchor) { return anchor.beat > beat; });
+            anchors.insert (after, { 0.0, beat, std::clamp (bpm, slowest, fastest) });
+        }
+    }
+
+    // 시각은 첫 기준점에서부터 템포대로 다시 센다. 앞과 템포가 같은 기준점은 뺀다.
+    std::vector<TempoAnchor> cleaned { anchors.front() };
+
+    for (std::size_t i = 1; i < anchors.size(); ++i)
+    {
+        const auto& previous = cleaned.back();
+
+        if (std::abs (anchors[i].bpm - previous.bpm) < 1.0e-9)
+            continue;
+
+        cleaned.push_back ({ previous.seconds + (anchors[i].beat - previous.beat) * 60.0 / previous.bpm, anchors[i].beat, anchors[i].bpm });
+    }
+
+    const auto beatsPerBar = score.tempo.beatsPerBar;
+    score.tempo.setAnchors (std::move (cleaned));
+    score.tempo.beatsPerBar = beatsPerBar;
+}
+
+/** 박자표: 한 마디의 박 수를 바꾼다 (4분음표 박, 1 ~ 16). 음표의 틱은 그대로고 마디줄만 다시 놓인다.
+    마디 수는 같은 길이를 덮도록 다시 센다. 구간 이름표는 같은 박이 든 마디로 옮긴다. */
+inline void setBeatsPerBar (Score& score, int beats)
+{
+    beats = std::clamp (beats, 1, 16);
+    const auto before = score.beatsPerBar();
+
+    if (beats == before)
+        return;
+
+    score.tempo.beatsPerBar = beats;
+
+    for (auto& mark : score.marks)
+        mark.bar = mark.bar * before / beats;
+
+    if (score.numBars > 0)
+        score.numBars = (score.numBars * before + beats - 1) / beats;
+}
+
+/** bar번째 마디의 구간 이름표를 정한다 ("인트로", "A", "사비"). 빈 글이면 지운다. */
+inline void setMark (Score& score, int bar, std::string text)
+{
+    std::erase_if (score.marks, [bar] (const ScoreMark& mark) { return mark.bar == bar; });
+
+    if (! text.empty() && bar >= 0)
+        score.marks.push_back ({ bar, std::move (text) });
+
+    std::stable_sort (score.marks.begin(), score.marks.end(), [] (const ScoreMark& a, const ScoreMark& b) { return a.bar < b.bar; });
+}
+
 //==============================================================================
 // 음표 찍기
 

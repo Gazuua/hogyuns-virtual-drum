@@ -344,6 +344,12 @@ public:
     void stopScore();
     bool isScoreAutoplaying() const noexcept                 { return scoreArmed; }
 
+    /** 지금 악보를 MIDI 파일로 내보낸다. 못 하면 이유를 돌려준다. note에는 알릴 것(MIDI 번호를 몰라 뺀 음표)이 담긴다. */
+    juce::String exportScoreAsMidi (const juce::File& file, juce::String* note = nullptr);
+
+    /** 드럼 MIDI 파일을 새 악보로 들여와 고른다 (곡 없는 악보). 못 하면 이유를 돌려준다. note에는 알릴 것(모르는 음)이 담긴다. */
+    juce::String importScoreFromMidi (const juce::File& file, juce::String* note = nullptr);
+
     /** 자동연주가 대신 칠 악기 (hvd::ScoreVoice의 비트들, 설정의 "autoplayVoices"). 기본은 전부.
         킥만 고르면 킥은 드럼이 치고 나머지는 직접 친다. 받아 적는 동안의 자동연주도 따른다. 악보 영상은 늘 전부 친다. */
     hvd::ScoreVoices getAutoplayVoices() const noexcept      { return scorePlayer.getVoices(); }
