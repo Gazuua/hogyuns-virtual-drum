@@ -345,6 +345,8 @@ bool checkScores (const juce::File& temp, juce::String& report)
     options.startKeyboard = false;
     options.scoresFolder = scoresFolder;
     options.backupsFolder = root.getChildFile ("backups");
+    options.playLogFolder = root.getChildFile ("logs");    // 아래 3에서 만드는 로그를 악보 화면이 읽는다. 이 세션은 남기지 않는다
+    options.writePlayLog = false;
 
     Session session (options);
     const auto& scores = session.getScores();
@@ -607,6 +609,7 @@ bool checkScores (const juce::File& temp, juce::String& report)
         ScorePage page (session);
         page.setSize (1100, 640);
         page.tick();
+        expect (page.findRecentTakes().size() == 1, "the score page finds the takes of the log folder to bring in");
         const auto drawn = page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f);
         expect (drawn.isValid() && page.getScoreView().isVisible(), "the score page draws a score");
 
@@ -771,7 +774,42 @@ bool checkScores (const juce::File& temp, juce::String& report)
 
     expect (fromThere, "and plays from there on");
 
+    // 구간 반복: 곡의 1초 ~ 2초(첫 두 박)를 돌린다. 바퀴마다 구간의 음표 넷(1.0, 1.25, 1.5, 1.75초)을 차례로 치고,
+    // 구간 끝(2.0초)의 음표와 그 뒤의 음표는 치지 않는다. 이음매 너머의 첫 박은 미리 넘겨 두어야 제때 울린다.
+    session.stopScore();
+    run (100);
+    played.clear();
+    session.getTrack().setLoop (1.0, 2.0, true);
+    expect (session.playScore (0.0).isEmpty(), "autoplay starts with a loop set");
+    run (3600);    // 0.75초에서 시작해 세 바퀴 남짓
+    session.stopScore();
+    run (100);
+
+    {
+        auto inLoop = played.size() >= 12;
+        auto worst = 0.0;
+        auto previous = -1;
+
+        for (const auto& hit : played)
+        {
+            // 이음매가 든 조각의 타격은 구간 끝을 조금 넘긴 자리로 읽힐 수 있다: 한 바퀴 앞으로 접는다.
+            const auto place = hit.song >= 1.998 ? hit.song - 1.0 : hit.song;
+            const auto step = juce::roundToInt ((place - 1.0) / 0.25);
+
+            worst = std::max (worst, std::abs (place - (1.0 + 0.25 * step)));
+            inLoop = inLoop && step >= 0 && step < 4 && (previous < 0 || step == (previous + 1) % 4);
+            previous = step;
+        }
+
+        report << "autoplay in a loop: " << static_cast<int> (played.size()) << " hits, worst " << juce::String (worst * 1000.0, 2) << " ms off\n";
+        expect (inLoop && worst < 0.003, "in a loop the drums play the notes of the loop, lap after lap, the first beat on time");
+    }
+
+    session.getTrack().setLoop (0.0, 0.0, false);
+
     // 곡을 멈추면(반주 줄의 [정지]) 자동연주도 그만둔다. 다시 그냥 틀면 드럼은 치지 않는다.
+    expect (session.playScore (4.0 * 960.0).isEmpty(), "autoplay starts again");
+    run (300);
     session.getTrack().setPlaying (false);
     run (100);
     played.clear();

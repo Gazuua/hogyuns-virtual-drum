@@ -196,10 +196,13 @@ void ScorePlayer::follow (const Context& context)
     auto ahead = beforeSeam ? (loopEnd - now) + (postedUntil - loopStart) : postedUntil - now;
     auto remaining = reach - ahead;
 
+    // 구간의 끝에 놓인 음표는 치지 않는다: 그 순간 곡은 구간의 처음으로 가고, 거기의 음표(첫 박)를 친다.
+    const auto seam = loopEnd - 1.0e-6;
+
     while (remaining > 1.0e-6)
     {
-        const auto canWrap = looping && ! wrapPosted && postedUntil <= loopEnd && now <= loopEnd;
-        const auto to = canWrap ? std::min (postedUntil + remaining, loopEnd) : postedUntil + remaining;
+        const auto canWrap = looping && ! wrapPosted && postedUntil <= seam && now <= loopEnd;
+        const auto to = canWrap ? std::min (postedUntil + remaining, seam) : postedUntil + remaining;
         const auto reached = post (postedUntil, to, ahead / speed, speed, clock, sampleRate);
         const auto advanced = reached - postedUntil;
 
@@ -210,9 +213,9 @@ void ScorePlayer::follow (const Context& context)
         if (reached < to)
             break;    // 큐가 찼다
 
-        if (canWrap && to >= loopEnd - 1.0e-9 && remaining > 1.0e-6)
+        if (canWrap && to >= seam && remaining > 1.0e-6)
         {
-            // 이음매: 끝 바로 다음은 구간의 처음이다. 처음 자리의 음표(첫 박)도 넘기도록 조금 앞에서 잇는다.
+            // 이음매: 끝 바로 다음은 구간의 처음이다. 처음 자리의 음표도 넘기도록 조금 앞에서 잇는다.
             postedUntil = loopStart - 1.0e-6;
             wrapPosted = true;
             continue;

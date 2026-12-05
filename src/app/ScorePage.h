@@ -31,6 +31,9 @@ public:
     /** 연주 하나를 악보로 만들어 고른다 ([연주 가져오기]가 하는 일). 실패하면 알린다. */
     void importTake (const PracticeTake& take);
 
+    /** [연주 가져오기] 메뉴에 올릴 연주들: 연주 로그 폴더에서 최근 것부터 열다섯까지. */
+    const std::vector<PracticeTake>& findRecentTakes();
+
     /** 박자 고치기: 템포를 두 배·절반으로 보거나(factor 2, 0.5), 마디줄을 beats박 뒤로(음수면 앞으로) 민다. */
     void scaleTempo (double factor);
     void shiftBarLines (int beats);

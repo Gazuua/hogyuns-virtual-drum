@@ -240,7 +240,7 @@ void ScorePage::importTake (const PracticeTake& take)
         ui::showMessage (ko ("악보를 만들지 못했습니다"), error);
 }
 
-void ScorePage::showTakeMenu()
+const std::vector<PracticeTake>& ScorePage::findRecentTakes()
 {
     // 최근 로그부터 읽어 연주를 모은다 (파일 이름이 날짜·시각이라 이름 순이 곧 시간 순이다).
     session.flushPlayLog();
@@ -254,18 +254,22 @@ void ScorePage::showTakeMenu()
     logs.sort (true);
     menuTakes.clear();
 
+    const ui::WaitCursor wait;
+
+    for (int i = logs.size(); --i >= 0 && static_cast<int> (menuTakes.size()) < maxMenuTakes;)
     {
-        const ui::WaitCursor wait;
+        auto takes = readPracticeTakes (folder.getChildFile (logs[i]));
 
-        for (int i = logs.size(); --i >= 0 && static_cast<int> (menuTakes.size()) < maxMenuTakes;)
-        {
-            auto takes = readPracticeTakes (folder.getChildFile (logs[i]));
-
-            for (auto take = takes.rbegin(); take != takes.rend() && static_cast<int> (menuTakes.size()) < maxMenuTakes; ++take)
-                menuTakes.push_back (std::move (*take));
-        }
+        for (auto take = takes.rbegin(); take != takes.rend() && static_cast<int> (menuTakes.size()) < maxMenuTakes; ++take)
+            menuTakes.push_back (std::move (*take));
     }
 
+    return menuTakes;
+}
+
+void ScorePage::showTakeMenu()
+{
+    findRecentTakes();
     juce::PopupMenu menu;
 
     if (menuTakes.empty())
