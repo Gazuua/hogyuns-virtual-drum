@@ -59,6 +59,18 @@ PlayPage::PlayPage (Session& sessionToUse)
 
     kitView.setShowingLabels (labelsToggle.getToggleState());
 
+    // 악보 줄: 지금 곡에 악보가 있으면 그림 위에 두 줄을 보인다. 누르는 자리가 아니다 (연주하다 잘못 눌러 곡이 옮겨지지 않게).
+    ui::setupToggle (*this, scoreToggle, ko ("악보"), [this]
+    {
+        session.setSetting ("playScore", scoreToggle.getToggleState());
+        updateScoreStrip();
+    }, static_cast<bool> (session.getSetting ("playScore", true)));
+    scoreToggle.setTooltip (ko ("튼 곡에 악보가 있으면 지금 줄과 다음 줄을 보입니다"));
+
+    scoreStrip.setFixedRows (2);
+    scoreStrip.setInterceptsMouseClicks (false, false);
+    addChildComponent (scoreStrip);
+
     // 배치 편집 막대. 기본 배치로는 사용자가 맞춘 배치를 지우므로 위험 버튼으로 두고 확인을 받는다.
     ui::setupLabel (*this, editTitle, ko ("배치 편집"), ui::Text::heading);
     editTitle.setColour (juce::Label::textColourId, ui::theme().accent);
@@ -118,6 +130,7 @@ void PlayPage::updateToolbar()
         component->setVisible (! editing);
 
     labelsToggle.setVisible (showingSet && ! editing);
+    scoreToggle.setVisible (! editing);
     editButton.setVisible (showingSet && ! editing);
 
     for (auto* component : std::initializer_list<juce::Component*> { &editTitle, &editHint, &resetButton, &doneButton })
@@ -136,6 +149,8 @@ void PlayPage::resized()
     viewButtons[1].setBounds (normal.removeFromLeft (92));
     normal.removeFromLeft (ui::space::large);
     labelsToggle.setBounds (normal.removeFromLeft (96));
+    normal.removeFromLeft (ui::space::small);
+    scoreToggle.setBounds (normal.removeFromLeft (64));
     silenceButton.setBounds (normal.removeFromRight (92));
     normal.removeFromRight (ui::space::small);
     editButton.setBounds (normal.removeFromRight (92));
@@ -162,8 +177,56 @@ void PlayPage::resized()
 
     area.removeFromTop (ui::space::small);
     area.removeFromBottom (ui::space::small);
+
+    // 악보 줄: 두 줄 높이만큼. 그림이 너무 작아지지 않게 높이의 5분의 2까지만 쓴다.
+    scoreSheet = {};
+
+    if (scoreStrip.isVisible())
+    {
+        const auto inner = area.getWidth() - 2 * ui::space::small;
+        const auto wanted = 2 * ScoreView::rowHeightFor (inner, scoreStrip.getBarsPerRow()) + 2 * ui::space::tight;
+        scoreSheet = area.removeFromTop (juce::jmin (wanted, area.getHeight() * 2 / 5));
+        scoreStrip.setBounds (scoreSheet.reduced (ui::space::small, ui::space::tight));
+        area.removeFromTop (ui::space::small);
+    }
+
     padGrid.setBounds (area);
     kitView.setBounds (area);
+}
+
+void PlayPage::paint (juce::Graphics& g)
+{
+    if (! scoreSheet.isEmpty())
+    {
+        const auto& t = ui::theme();
+        g.setColour (t.surfaceSunken);
+        g.fillRoundedRectangle (scoreSheet.toFloat(), t.panelRadius);
+    }
+}
+
+void PlayPage::updateScoreStrip()
+{
+    // 지금 반주가 악보의 곡일 때(곡이 없는 악보는 늘) 보인다. 배치 편집 중에는 숨긴다.
+    const auto* score = session.getScores().getCurrent();
+    const auto wanted = scoreToggle.getToggleState() && ! kitView.isEditing() && score != nullptr
+                     && (session.isTrackOfScore() || ! score->hasSong());
+
+    if (wanted != scoreStrip.isVisible())
+    {
+        scoreStrip.setVisible (wanted);
+        resized();
+        repaint();
+    }
+
+    if (wanted)
+    {
+        scoreStrip.setScore (score, session.getScores().getSerial());
+        scoreStrip.setPlayhead (session.getScoreTick(), true);
+    }
+    else
+    {
+        scoreStrip.setScore (nullptr, 0);
+    }
 }
 
 void PlayPage::rebuild()
@@ -378,6 +441,9 @@ void PlayPage::tick()
 
         kitView.setActingPads (actingPads);
     }
+
+    // 악보 줄이 나타나거나 사라지면 그림의 자리가 바뀐다. 마우스 자리를 넘기기 전에 정한다.
+    updateScoreStrip();
 
     publishMouseTargets();
     mouse.reconcile();

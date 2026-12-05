@@ -53,7 +53,7 @@ class MainComponent final : public juce::Component,
 public:
     using Options = Session::Options;
 
-    static constexpr int numPages = 6;
+    static constexpr int numPages = 7;
 
     explicit MainComponent (const Options& options);
     ~MainComponent() override;

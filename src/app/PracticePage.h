@@ -170,8 +170,11 @@ private:
     void toggleVideo();
     void updateVideo();
 
+    /** 고른 연주를 악보로 만들어 악보 화면으로 넘어간다. */
+    void makeScore();
+
     juce::Label countLabel, hoverLabel, videoLabel;
-    juce::TextButton videoButton;
+    juce::TextButton videoButton, scoreButton;
     juce::ToggleButton portraitToggle;
     juce::ListBox list;
     ui::IconButton reloadButton { ui::IconButton::Icon::refresh, ko ("새로 고침") };

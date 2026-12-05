@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ScoreImport.h"
 #include "core/PadKinds.h"
 
 namespace
@@ -12,6 +13,7 @@ constexpr int listWidth = 280;
 constexpr int listRowHeight = 44;
 constexpr int videoButtonWidth = 104;    // 제목 줄의 [영상 만들기]
 constexpr int portraitToggleWidth = 64;   // 그 왼쪽의 [세로]
+constexpr int scoreButtonWidth = 92;      // 그 왼쪽의 [악보 만들기]
 constexpr float axisMs = 80.0f;     // 악기별 줄의 가로 범위: ±80ms
 constexpr float chartMs = 70.0f;    // 흐름의 세로 범위: ±70ms
 constexpr int minSectionHits = 3;   // 타격이 이보다 적은 구간은 그리지 않는다
@@ -477,6 +479,8 @@ PracticePage::PracticePage (Session& sessionToUse)
     ui::setupToggle (*this, portraitToggle, ko ("세로"), [this] { session.setSetting ("videoPortrait", portraitToggle.getToggleState()); },
                      static_cast<bool> (session.getSetting ("videoPortrait", false)));
     portraitToggle.setTooltip (ko ("세로로 긴 영상(1080 x 1920)으로 만든다"));
+    ui::setupButton (*this, scoreButton, ko ("악보 만들기"), [this] { makeScore(); });
+    scoreButton.setTooltip (ko ("이 연주를 박자에 맞춰 악보로 만듭니다"));
     ui::setupLabel (*this, videoLabel, {}, ui::Text::caption);
     videoLabel.setJustificationType (juce::Justification::centredRight);
     updateVideo();
@@ -532,6 +536,9 @@ void PracticePage::resized()
     titleRow.removeFromRight (ui::space::small);
     portraitToggle.setBounds (titleRow.removeFromRight (portraitToggleWidth));
     portraitToggle.setVisible (hasTake);
+    titleRow.removeFromRight (ui::space::small);
+    scoreButton.setBounds (titleRow.removeFromRight (scoreButtonWidth));
+    scoreButton.setVisible (hasTake);
     videoLabel.setBounds (layout.subtitle.withTrimmedLeft (layout.subtitle.getWidth() / 2));
     videoLabel.setVisible (hasTake);
 
@@ -565,7 +572,7 @@ void PracticePage::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (ui::type::caption));
     auto title = layout.title;
     g.drawText (whenLine, title.removeFromRight (150), juce::Justification::centredRight);
-    title.removeFromRight (videoButtonWidth + portraitToggleWidth + ui::space::small * 3);
+    title.removeFromRight (videoButtonWidth + portraitToggleWidth + scoreButtonWidth + ui::space::small * 4);
 
     g.setColour (ui::theme().text);
     g.setFont (juce::FontOptions (ui::type::section, juce::Font::bold));
@@ -1003,6 +1010,23 @@ void PracticePage::updateVideo()
         if (wasEmpty != text.isEmpty())
             repaint();
     }
+}
+
+void PracticePage::makeScore()
+{
+    if (! juce::isPositiveAndBelow (shown, static_cast<int> (rows.size())))
+        return;
+
+    const ui::WaitCursor wait;
+
+    if (const auto error = importTakeAsScore (session, rows[static_cast<std::size_t> (shown)].take); error.isNotEmpty())
+    {
+        ui::showMessage (ko ("악보를 만들지 못했습니다"), error);
+        return;
+    }
+
+    if (showPageNamed != nullptr)
+        showPageNamed ("score");
 }
 
 void PracticePage::toggleVideo()

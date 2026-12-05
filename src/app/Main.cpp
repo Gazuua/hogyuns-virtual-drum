@@ -12,6 +12,8 @@
 #include "PlayPage.h"
 #include "PracticePage.h"
 #include "SampleCache.h"
+#include "ScoreCheck.h"
+#include "ScoreFile.h"
 #include "SfzImport.h"
 #include "StartupTrace.h"
 #include "Text.h"
@@ -61,7 +63,7 @@ juce::File findDataRoot (bool* found = nullptr)
 }
 
 /** 창 없이(--mousecheck는 작은 검사 창으로) 한 가지 일만 하고 끝나는 도구·검사 옵션. */
-constexpr const char* toolOptions[] = { "--loudness", "--video", "--coretests", "--mousecheck", "--selftest", "--screenshot" };
+constexpr const char* toolOptions[] = { "--loudness", "--video", "--makescore", "--coretests", "--mousecheck", "--selftest", "--screenshot" };
 
 /** 평소처럼 켤 때도 쓰는 옵션. */
 constexpr const char* windowOptions[] = { "--theme", "--keymap" };
@@ -2353,6 +2355,28 @@ public:
             return;
         }
 
+        // --makescore <보고서> [--log <연주 로그>] [--take <번호>] [--out <악보 파일>] [--all]:
+        // 연주 로그의 연주 하나를 악보로 만들어 보고(화면의 [연주 가져오기]와 같은 길) 템포, 음표 수, 애매한 음표 수를 적는다.
+        // --take는 그 로그에서 곡에 맞춰 친 연주의 번호(1부터, 주지 않으면 마지막), 로그를 주지 않으면 연주가 있는 가장 최근 것.
+        // --out을 주면 악보 파일로 적는다. --all은 로그 폴더의 연주(300타 이상)를 모두 만들어 한 줄씩 적는다.
+        if (const auto index = args.indexOf ("--makescore"); index >= 0)
+        {
+            const auto valueOf = [&args] (const char* name) { const auto at = args.indexOf (name); return at >= 0 ? args[at + 1] : juce::String(); };
+
+            ScoreToolOptions options;
+            options.dataRoot = findDataRoot();
+            options.logFile = resolvePath (valueOf ("--log"));
+            options.out = resolvePath (valueOf ("--out"));
+            options.take = valueOf ("--take").getIntValue();
+            options.all = args.contains ("--all");
+
+            auto ok = false;
+            writeReport (args[index + 1], runScoreTool (options, ok));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return;
+        }
+
         // --video <보고서> --out <MP4> [--log <연주 로그>] [--take <번호>] [--from <초>] [--to <초>] [--size <가로x세로>] [--fps <30|60>]:
         // 연주 로그의 한 구간을 영상으로 만든다 (VideoExport.h). --take는 그 로그에서 곡에 맞춰 친 연주의 번호(1부터, 오래된 것부터),
         // --from과 --to는 로그의 시각(t)이다. 로그를 주지 않으면 가장 최근 것.
@@ -2530,6 +2554,8 @@ public:
         // --footswitch는 풋스위치가 꽂혀 있는 것으로 친다. --track <음악>은 그 곡을 반주로 열어 3분의 1쯤에 둔다.
         // --size <가로x세로>는 창 크기(기본 1120x760, 가장 작은 창은 1000x680).
         // --state <상태,상태>는 찍기 전에 만들 화면 상태다: tiles(연주 화면 타일 보기), edit(배치 편집), notice(문제 띠 한 줄), drumless(반주 화면의 [드럼 빼기]).
+        // --score <demo|악보 파일>은 그 악보를 고른다. demo는 보기 악보이고 --track의 곡에 이어진다. 악보 파일은 사본을 쓰고,
+        // --track을 주지 않으면 그 악보의 곡을 연다. 주지 않으면 악보가 없는 화면이다 (사용자의 악보 폴더는 읽지 않는다).
         if (const auto index = args.indexOf ("--screenshot"); index >= 0)
         {
             const auto pageIndex = args.indexOf ("--page");
@@ -2538,6 +2564,7 @@ public:
             const auto trackIndex = args.indexOf ("--track");
             const auto sizeIndex = args.indexOf ("--size");
             const auto stateIndex = args.indexOf ("--state");
+            const auto scoreIndex = args.indexOf ("--score");
             const auto pageName = pageIndex >= 0 ? args[pageIndex + 1] : juce::String ("play");
 
             screenshotSize = {};
@@ -2556,7 +2583,8 @@ public:
                         pressKeys.push_back (*key);
 
             saveScreenshot (args[index + 1], MainComponent::pageIndexFromName (pageName), afterIndex >= 0 ? args[afterIndex + 1].getIntValue() : 360,
-                            pressKeys, args.contains ("--footswitch"), trackIndex >= 0 ? resolvePath (args[trackIndex + 1]) : juce::File());
+                            pressKeys, args.contains ("--footswitch"), trackIndex >= 0 ? resolvePath (args[trackIndex + 1]) : juce::File(),
+                            scoreIndex >= 0 ? args[scoreIndex + 1] : juce::String());
             return;
         }
 
@@ -2846,6 +2874,7 @@ private:
         }
 
         options.backingsFolder = test->temp.getChildFile ("backings");    // 사용자의 반주 폴더는 건드리지 않는다
+        options.scoresFolder = test->temp.getChildFile ("scores");        // 악보 폴더도
         options.playLogFolder = test->temp.getChildFile ("logs");    // 연주 로그도 임시 폴더에 남겨 끝에서 읽어 본다
         options.backupsFolder = test->temp.getChildFile ("backups"); // 백업도 마찬가지
         const auto kitFile = options.dataRoot.getChildFile ("kits").getChildFile ("default").getChildFile ("kit.json");
@@ -2856,6 +2885,7 @@ private:
         test->ok = checkBackups (test->temp, test->report) && test->ok;
         test->ok = checkBackingLibrary (test->temp, test->report) && test->ok;
         test->ok = checkDrumless (test->temp, test->report) && test->ok;
+        test->ok = checkScores (test->temp, test->report) && test->ok;
 
         // 4. 실제 화면 구성 요소로 킷, 키 배열, 오디오 장치를 연다
         headless = std::make_unique<MainComponent> (options);
@@ -3855,15 +3885,49 @@ private:
     }
 
     void saveScreenshot (const juce::String& path, int page, int afterMs, std::vector<hvd::KeyCode> pressKeys, bool footswitch,
-                         const juce::File& trackFile)
+                         juce::File trackFile, const juce::String& scoreArgument)
     {
         // 연습 기록 화면은 사용자의 연주 로그를 읽어서 그린다. 읽기만 하고, 이 실행에서는 로그를 남기지 않는다.
         auto options = headlessOptions();
         options.playLogFolder = options.dataRoot.getChildFile ("logs");
         options.writePlayLog = false;
 
+        // 악보는 임시 폴더에 둔다 (사용자의 악보 폴더는 읽지도 쓰지도 않는다).
+        screenshotScores = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                               .getChildFile ("hvd-screenshot-scores-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()));
+        options.scoresFolder = screenshotScores;
+
         headless = std::make_unique<MainComponent> (options);
         headless->getSession().getAudio().setOutputMuted (true);
+
+        if (scoreArgument.isNotEmpty())
+        {
+            hvd::Score score;
+            auto name = juce::String ("demo");
+
+            if (scoreArgument == "demo")
+            {
+                score = makeDemoScore (trackFile);
+            }
+            else
+            {
+                const auto file = resolvePath (scoreArgument);
+                name = file.getFileNameWithoutExtension();
+
+                if (! readScoreFile (file, score))
+                {
+                    std::fprintf (stderr, "score not read: %s\n", file.getFullPathName().toRawUTF8());
+                    screenshotStatesApplied = false;
+                }
+                else if (trackFile == juce::File() && score.hasSong())
+                {
+                    trackFile = juce::File::createFileWithoutCheckingPath (fromUtf8 (score.songFile));
+                }
+            }
+
+            if (const auto error = headless->getSession().addScore (std::move (score), name); error.isNotEmpty())
+                screenshotStatesApplied = false;
+        }
 
         if (screenshotSize.x > 0 && screenshotSize.y > 0)
             headless->setSize (juce::jlimit (400, 4000, screenshotSize.x), juce::jlimit (300, 3000, screenshotSize.y));
@@ -3913,6 +3977,7 @@ private:
 
             setApplicationReturnValue (file.existsAsFile() && screenshotStatesApplied ? 0 : 1);
             headless = nullptr;
+            screenshotScores.deleteRecursively();
             quit();
         });
     }
@@ -3970,6 +4035,7 @@ private:
     std::unique_ptr<juce::Component> checkProbe;
     juce::Point<int> screenshotSize;                      // --screenshot --size. 0이면 기본 크기
     juce::StringArray screenshotStates;                   // --screenshot --state
+    juce::File screenshotScores;                          // --screenshot 동안 악보를 두는 임시 폴더
     bool screenshotStatesApplied = true;
 };
 

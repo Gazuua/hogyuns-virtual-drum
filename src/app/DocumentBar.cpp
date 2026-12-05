@@ -8,6 +8,14 @@ constexpr int duplicateWidth = 64;
 constexpr int restoreWidth = 84;
 constexpr int moreWidth = 36;
 
+/** "킷을", "키 배열을", "악보를": 마지막 글자에 받침이 있는지에 따라 조사를 고른다. */
+juce::String asObject (const juce::String& noun)
+{
+    const auto last = noun.isNotEmpty() ? static_cast<int> (noun.getLastCharacter()) : 0;
+    const auto hasFinal = last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 != 0;
+    return noun + (hasFinal ? ko ("을") : ko ("를"));
+}
+
 } // namespace
 
 //==============================================================================
@@ -42,7 +50,7 @@ DocumentBar::DocumentBar (Source sourceToUse)
         if (const auto error = source.select (entries[combo.getSelectedItemIndex()]); error.isNotEmpty())
         {
             refresh();    // 목록을 지금 쓰는 것으로 되돌린다
-            ui::showMessage (source.noun + ko ("을 읽지 못했습니다"), error);
+            ui::showMessage (asObject (source.noun) + ko (" 읽지 못했습니다"), error);
         }
     });
 
@@ -160,12 +168,12 @@ void DocumentBar::duplicate()
         return;
 
     ui::promptForText (getParentComponent(), source.noun + ko (" 복제"),
-                       ko ("지금 ") + source.noun + ko ("을 복사해 새로 만듭니다. 이름을 적으세요."),
+                       ko ("지금 ") + asObject (source.noun) + ko (" 복사해 새로 만듭니다. 이름을 적으세요."),
                        source.copyName != nullptr ? source.copyName() : juce::String(),
                        [this] (juce::String name)
                        {
                            if (const auto error = source.duplicate (name); error.isNotEmpty())
-                               ui::showMessage (source.noun + ko ("을 복제하지 못했습니다"), error);
+                               ui::showMessage (asObject (source.noun) + ko (" 복제하지 못했습니다"), error);
                        },
                        ko ("복제"));
 }

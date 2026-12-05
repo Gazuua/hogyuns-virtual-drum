@@ -5,6 +5,7 @@
 #include "MixerPage.h"
 #include "PlayPage.h"
 #include "PracticePage.h"
+#include "ScorePage.h"
 #include "StartupTrace.h"
 #include "TrackPage.h"
 
@@ -15,8 +16,8 @@ constexpr int maxMessageLines = 5;
 constexpr int headerHeight = 40;
 constexpr int statusHeight = 24;
 
-const char* const pageNames[MainComponent::numPages] = { "play", "kit", "keys", "mixer", "track", "practice" };
-const char* const pageTitles[MainComponent::numPages] = { "연주", "킷", "키 배열", "믹서", "반주 · 녹음", "연습 기록" };
+const char* const pageNames[MainComponent::numPages] = { "play", "kit", "keys", "mixer", "track", "score", "practice" };
+const char* const pageTitles[MainComponent::numPages] = { "연주", "킷", "키 배열", "믹서", "반주 · 녹음", "악보", "연습 기록" };
 
 /** 오디오·MIDI 장치 고르기 아래에 화면 테마 고르기를 붙인 설정 창 내용. */
 class SettingsPanel final : public juce::Component
@@ -261,7 +262,8 @@ MainComponent::MainComponent (const Options& options)
     pages[2] = std::make_unique<KeysPage> (session);
     pages[3] = std::make_unique<MixerPage> (session);
     pages[4] = std::make_unique<TrackPage> (session);
-    pages[5] = std::make_unique<PracticePage> (session);
+    pages[5] = std::make_unique<ScorePage> (session);
+    pages[6] = std::make_unique<PracticePage> (session);
 
     for (int i = 0; i < numPages; ++i)
     {

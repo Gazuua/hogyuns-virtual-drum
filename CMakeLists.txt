@@ -175,10 +175,13 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/PlayPage.cpp
     src/app/PracticeLog.cpp
     src/app/PracticePage.cpp
+    src/app/ScoreCheck.cpp
     src/app/ScoreFile.cpp
     src/app/ScoreImport.cpp
+    src/app/ScorePage.cpp
     src/app/ScorePlayer.cpp
     src/app/ScoreStore.cpp
+    src/app/ScoreView.cpp
     src/app/RawKeyboard.cpp
     src/app/SampleCache.cpp
     src/app/Session.cpp
