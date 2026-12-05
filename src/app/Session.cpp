@@ -1092,6 +1092,13 @@ void Session::handleKey (hvd::KeyCode key, bool down)
         if (playingSuspended.load (std::memory_order_relaxed))
             return;
 
+        // 악보를 고치는 동안 Ctrl을 누른 채 친 키는 단축키다 (Ctrl+Z 등).
+        constexpr hvd::KeyCode leftControl = 0x1d, rightControl = 0x11d;
+
+        if (controlShortcuts.load (std::memory_order_relaxed) && key != leftControl && key != rightControl
+            && (held[leftControl].load (std::memory_order_relaxed) || held[rightControl].load (std::memory_order_relaxed)))
+            return;
+
         // 키 화면의 "누른 키 따라가기"는 연주한 키만 센다. 글자 칸에 적는 키나 키 지정으로 잡힌 키까지 세면
         // 적던 칸이 다른 키로 넘어가 버린다.
         lastKey.store (key, std::memory_order_relaxed);
@@ -1346,6 +1353,29 @@ juce::String Session::playScore (double fromTick)
     return {};
 }
 
+int Session::stepScoreBar (int direction)
+{
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr || direction == 0 || ! (scorePlayer.isFree() || isTrackOfScore()))
+        return -1;
+
+    const auto perBar = static_cast<double> (score->ticksPerBar());
+    const auto tick = getScoreTick();
+    const auto bar = std::floor (tick / perBar);
+    const auto wellInside = tick - bar * perBar > 0.5 * hvd::ticksPerBeat;
+    const auto target = juce::jlimit (0.0, static_cast<double> (score->barCount() - 1),
+                                      direction > 0 ? bar + 1.0 : (wellInside ? bar : bar - 1.0));
+
+    // 자동연주 중이면 거기서부터 이어 치고, 아니면 곡의 자리만 옮긴다 (틀어 둔 곡은 계속 간다).
+    if (scoreArmed)
+        playScore (target * perBar);
+    else
+        track.seek (score->secondsOfTick (target * perBar));
+
+    return static_cast<int> (target);
+}
+
 void Session::stopScore()
 {
     if (! scoreArmed)
@@ -1414,11 +1444,37 @@ juce::String Session::restoreScoreBackup (const juce::File& backup)
 
 juce::String Session::changeScore (const std::function<void (hvd::Score&)>& edit)
 {
-    // 박 격자를 고치면 넘겨 둔 타격의 자리가 달라진다. 자동연주는 그만두고 다시 듣게 한다.
-    endScoreAutoplay();
+    // 자동연주 중이면 ScorePlayer가 악보가 바뀐 것을 알아채고 지금 자리부터 고친 악보로 이어 친다.
+    const auto serial = scores.getSerial();
     const auto error = scores.change (edit);
+
+    if (scores.getSerial() != serial)
+        scoreChanged();
+
+    return error;
+}
+
+juce::String Session::undoScore()
+{
+    const auto error = scores.undo();
     scoreChanged();
     return error;
+}
+
+juce::String Session::redoScore()
+{
+    const auto error = scores.redo();
+    scoreChanged();
+    return error;
+}
+
+juce::String Session::newScore (const juce::String& name)
+{
+    hvd::Score score;
+    score.name = name.trim().toStdString();
+    score.tempo = hvd::TempoMap (juce::jlimit (30.0, 300.0, static_cast<double> (engine.getTempo())), 0.0);
+    score.numBars = 8;
+    return addScore (std::move (score), name);
 }
 
 void Session::useScoreOfSong()

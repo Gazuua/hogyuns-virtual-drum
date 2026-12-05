@@ -35,6 +35,9 @@ public:
     /** Esc를 눌렀을 때 불린다. 이 화면이 처리했으면 true를 돌려준다. */
     virtual bool escapePressed() { return false; }
 
+    /** 그 밖의 키를 눌렀을 때 불린다 (Ctrl+Z 같은 단축키). 연주 키는 입력 스레드가 따로 받는다. */
+    virtual void shortcutPressed (const juce::KeyPress&) {}
+
     /** 다른 화면으로 넘어간다 ("play", "track" 등 MainComponent의 화면 이름). MainComponent가 채운다. */
     std::function<void (const juce::String& pageName)> showPageNamed;
 };

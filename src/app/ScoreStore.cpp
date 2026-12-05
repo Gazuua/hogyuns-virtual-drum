@@ -3,6 +3,13 @@
 #include "ScoreFile.h"
 #include "Text.h"
 
+namespace
+{
+
+constexpr std::size_t maxUndo = 200;
+
+} // namespace
+
 ScoreStore::ScoreStore (const juce::File& folderToUse, FileBackups& backupsToUse)
     : folder (folderToUse),
       backups (backupsToUse)
@@ -82,6 +89,12 @@ void ScoreStore::adopt (const juce::String& name, hvd::Score score)
     ++serial;
 }
 
+void ScoreStore::clearHistory()
+{
+    undoStack.clear();
+    redoStack.clear();
+}
+
 juce::String ScoreStore::select (const juce::String& name)
 {
     if (name.isEmpty())
@@ -91,6 +104,7 @@ juce::String ScoreStore::select (const juce::String& name)
             current.reset();
             currentName.clear();
             savedText.clear();
+            clearHistory();
             ++serial;
         }
 
@@ -101,6 +115,9 @@ juce::String ScoreStore::select (const juce::String& name)
 
     if (! readScoreFile (fileOf (name), score))
         return ko ("악보를 읽지 못했습니다: ") + name + ".json";
+
+    if (name != currentName)
+        clearHistory();
 
     adopt (name, std::move (score));
     return {};
@@ -135,6 +152,7 @@ juce::String ScoreStore::add (hvd::Score score, const juce::String& wantedName)
     if (const auto error = save (score, fileOf (name)); error.isNotEmpty())
         return error;
 
+    clearHistory();
     adopt (name, std::move (score));
     return {};
 }
@@ -149,6 +167,21 @@ juce::String ScoreStore::duplicate (const juce::String& newName)
     return add (std::move (copy), newName);
 }
 
+juce::String ScoreStore::replaceCurrent (hvd::Score next)
+{
+    const auto file = getCurrentFile();
+
+    if (const auto error = save (next, file); error.isNotEmpty())
+        return error;
+
+    // 바뀌기 전의 내용을 남긴다 (잇달아 고칠 때는 처음 것 하나만: FileBackups의 20초 규칙).
+    if (backups.isEnabled() && savedText.isNotEmpty())
+        backups.keep (file, savedText);
+
+    adopt (currentName, std::move (next));
+    return {};
+}
+
 juce::String ScoreStore::change (const std::function<void (hvd::Score&)>& edit)
 {
     if (! current.has_value())
@@ -158,16 +191,51 @@ juce::String ScoreStore::change (const std::function<void (hvd::Score&)>& edit)
     edit (changed);
     changed.sortNotes();
 
-    const auto file = getCurrentFile();
+    // 바뀐 것이 없으면 그대로 둔다 (빈 자리를 눌렀을 때 등).
+    if (scoreToJson (changed) == scoreToJson (*current))
+        return {};
 
-    if (const auto error = save (changed, file); error.isNotEmpty())
+    auto before = *current;
+
+    if (const auto error = replaceCurrent (std::move (changed)); error.isNotEmpty())
         return error;
 
-    // 바뀌기 전의 내용을 남긴다 (잇달아 고칠 때는 처음 것 하나만: FileBackups의 20초 규칙).
-    if (backups.isEnabled() && savedText.isNotEmpty())
-        backups.keep (file, savedText);
+    undoStack.push_back (std::move (before));
 
-    adopt (currentName, std::move (changed));
+    if (undoStack.size() > maxUndo)
+        undoStack.erase (undoStack.begin());
+
+    redoStack.clear();
+    return {};
+}
+
+juce::String ScoreStore::undo()
+{
+    if (! current.has_value() || undoStack.empty())
+        return {};
+
+    auto now = *current;
+
+    if (const auto error = replaceCurrent (undoStack.back()); error.isNotEmpty())
+        return error;
+
+    undoStack.pop_back();
+    redoStack.push_back (std::move (now));
+    return {};
+}
+
+juce::String ScoreStore::redo()
+{
+    if (! current.has_value() || redoStack.empty())
+        return {};
+
+    auto now = *current;
+
+    if (const auto error = replaceCurrent (redoStack.back()); error.isNotEmpty())
+        return error;
+
+    redoStack.pop_back();
+    undoStack.push_back (std::move (now));
     return {};
 }
 
@@ -207,6 +275,7 @@ juce::String ScoreStore::restore (const juce::File& backup)
     if (! backup.copyFileTo (file))
         return ko ("백업을 복사하지 못했습니다: ") + file.getFileName();
 
+    clearHistory();
     adopt (currentName, std::move (score));
     return {};
 }
@@ -232,6 +301,7 @@ bool ScoreStore::reloadIfChanged()
     if (backups.isEnabled() && savedText.isNotEmpty() && savedText != file.loadFileAsString())
         backups.keep (file, savedText);
 
+    clearHistory();
     adopt (currentName, std::move (score));
     return true;
 }

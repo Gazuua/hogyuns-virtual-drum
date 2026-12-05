@@ -204,6 +204,13 @@ void PlayPage::paint (juce::Graphics& g)
     }
 }
 
+void PlayPage::shortcutPressed (const juce::KeyPress& key)
+{
+    // 악보 줄이 보일 때 좌우 방향키로 한 마디씩 옮긴다.
+    if (scoreStrip.isVisible() && (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey))
+        session.stepScoreBar (key == juce::KeyPress::rightKey ? 1 : -1);
+}
+
 void PlayPage::updateScoreStrip()
 {
     // 지금 반주가 악보의 곡일 때(곡이 없는 악보는 늘) 보인다. 배치 편집 중에는 숨긴다.

@@ -640,6 +640,110 @@ bool checkScores (const juce::File& temp, juce::String& report)
         expect (scores.getCurrent()->barCount() == 49, "the bar line button moves the bar lines");
         page.shiftBarLines (-1);
 
+        // 편집: 악보를 눌러 고친다. 마우스가 하는 일을 그대로 부른다 (어디를 눌렀는지는 그림이 찾고, 고치는 것은 화면이 한다).
+        {
+            session.addScore (makeDemoScore (song), "edit");
+            page.tick();
+
+            auto& view = page.getScoreView();
+            const auto has = [&scores] (std::int64_t tick, const char* pad) { return hvd::findNote (*scores.getCurrent(), tick, pad) >= 0; };
+            const auto notesBefore = scores.getCurrent()->notes.size();
+
+            page.setEditing (true);
+            expect (page.isEditing() && view.isEditing(), "the edit button turns editing on");
+
+            // 그림의 자리: 음표가 그려진 곳은 그 음표, 빈 칸은 그 칸과 오선의 자리.
+            std::int64_t tick = -1;
+            auto step = 0;
+            const auto kick = hvd::findNote (*scores.getCurrent(), 0, "kick");
+            expect (kick >= 0 && view.noteAt (view.pointOf (0, -3)) == kick, "a point on a note finds that note");
+            expect (view.noteAt (view.pointOf (240, -3)) == -1 && view.spotAt (view.pointOf (240, -3), tick, step) && tick == 240 && step == -3,
+                    "a point on an empty cell finds the cell and the staff place");
+            view.setGrid (3);
+            expect (view.spotAt (view.pointOf (320, 1), tick, step) && tick == 320 && step == 1, "with the triplet grid the cells are thirds of a beat");
+            view.setGrid (4);
+            expect (view.spotAt (view.pointOf (3840 + 480, 0), tick, step) && tick == 3840 + 480 && std::abs (step) == 1,
+                    "the middle line is not a place for a note: the nearest place is taken");
+
+            // 넣기 → 되돌리기 → 다시 하기
+            view.onSpotClicked (240, -3);
+            expect (has (240, "kick") && scores.getCurrent()->notes.size() == notesBefore + 1 && scores.canUndo(), "clicking an empty cell puts a note there");
+            page.undo();
+            expect (! has (240, "kick") && scores.canRedo() && ! scores.canUndo(), "undo takes it out");
+            page.shortcutPressed (juce::KeyPress ('y', juce::ModifierKeys::ctrlModifier, 0));
+            expect (has (240, "kick") && ! scores.canRedo(), "Ctrl+Y puts it back");
+
+            // 빼기
+            view.onNoteClicked (hvd::findNote (*scores.getCurrent(), 240, "kick"));
+            expect (! has (240, "kick") && scores.getCurrent()->notes.size() == notesBefore, "clicking a note takes it out");
+
+            // 휠: 같은 자리의 다른 소리로. 오른쪽 단추: 세기 표시. 끌기: 옆 칸으로.
+            view.onNoteWheeled (hvd::findNote (*scores.getCurrent(), 480, "hihat_closed"), 1);
+            expect (has (480, "hihat_half") && ! has (480, "hihat_closed"), "the wheel over a note changes it to the next sound of its place");
+
+            const auto snare = hvd::findNote (*scores.getCurrent(), 960, "snare");
+            view.onNoteRightClicked (snare);
+            expect (snare >= 0 && (scores.getCurrent()->notes[static_cast<std::size_t> (snare)].flags & hvd::ScoreNote::accent) != 0,
+                    "the right button marks a note as an accent");
+
+            view.onNoteDragged (hvd::findNote (*scores.getCurrent(), 960, "snare"), 1200);
+            expect (has (1200, "snare") && ! has (960, "snare"), "dragging a note sideways moves it to that cell");
+
+            // 마디: 고르기 → 복사 → 붙이기 → 되풀이 → 비우기
+            const auto sameBars = [&scores] (int a, int b, int count)
+            {
+                const auto one = hvd::copyBars (*scores.getCurrent(), a, count), other = hvd::copyBars (*scores.getCurrent(), b, count);
+                auto same = one.notes.size() == other.notes.size() && ! one.notes.empty();
+
+                for (std::size_t i = 0; i < one.notes.size() && same; ++i)
+                    same = one.notes[i].tick == other.notes[i].tick && one.notes[i].pad == other.notes[i].pad && one.notes[i].flags == other.notes[i].flags;
+
+                return same;
+            };
+
+            auto firstBar = -1, lastBar = -1;
+            view.selectBars (0, 1);
+            page.copyBars();
+            view.selectBars (4, 4);
+            page.pasteBars();
+            expect (sameBars (0, 4, 2) && view.getSelectedBars (firstBar, lastBar) && firstBar == 4 && lastBar == 5,
+                    "copied bars are pasted from the chosen bar on, and the pasted bars are chosen");
+            page.repeatBars();
+            expect (sameBars (4, 6, 2) && view.getSelectedBars (firstBar, lastBar) && firstBar == 6 && lastBar == 7, "repeat puts the chosen bars once more right after them");
+            page.clearBars();
+            expect (hvd::copyBars (*scores.getCurrent(), 6, 2).notes.empty() && scores.getCurrent()->barCount() == 48, "clear empties the chosen bars");
+            page.shortcutPressed (juce::KeyPress ('z', juce::ModifierKeys::ctrlModifier, 0));
+            expect (sameBars (4, 6, 2), "Ctrl+Z brings them back");
+
+            // 아무것도 바꾸지 않는 고치기는 저장하지 않는다
+            const auto serial = scores.getSerial();
+            session.changeScore ([] (hvd::Score&) {});
+            view.onSpotClicked (240, 0);    // 찍을 수 없는 자리
+            expect (scores.getSerial() == serial, "an edit that changes nothing is not saved");
+
+            // 편집 중의 그림 (고른 마디의 바탕, 테두리)
+            expect (page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid(), "the score page draws while editing");
+
+            // Esc: 고른 마디를 풀고, 한 번 더 누르면 편집을 마친다
+            expect (page.escapePressed() && ! view.getSelectedBars (firstBar, lastBar) && page.isEditing(), "Esc lets go of the chosen bars");
+            expect (page.escapePressed() && ! page.isEditing() && ! page.escapePressed(), "Esc again ends editing");
+
+            // 새 악보: 곡 없는 빈 악보, 프로그램 템포, 여덟 마디
+            session.getEngine().setTempo (97.0f);
+            expect (session.newScore ("blank").isEmpty() && scores.getCurrentName() == "blank" && ! scores.getCurrent()->hasSong()
+                        && scores.getCurrent()->notes.empty() && scores.getCurrent()->barCount() == 8
+                        && std::abs (scores.getCurrent()->tempo.bpmAt (0.0) - 97.0) < 0.01 && ! session.isTrackOfScore(),
+                    "a new score is empty, has no song, and takes the program tempo");
+
+            // 좌우 방향키: 악보의 곡이 열려 있지 않으면 [자동연주]가 시작할 자리만 옮겨 간다 (그 마디가 보이게 줄도 넘어간다)
+            page.tick();
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::rightKey));
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::rightKey));
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::leftKey));
+            page.tick();
+            expect (view.getFirstRow() == 0 && session.stepScoreBar (1) == -1, "the arrow keys move a bar at a time (with no song: the place to play from)");
+        }
+
         session.selectScore ({});
         page.tick();
         expect (page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid() && ! page.getScoreView().isVisible(),
@@ -711,6 +815,26 @@ bool checkScores (const juce::File& temp, juce::String& report)
     follow.sortNotes();
     session.addScore (follow, "follow");
     run (100);
+
+    // 좌우 방향키: 곡을 한 마디씩 옮긴다 (곡의 1초가 첫 마디, 한 마디가 2초). 멈춰 있어도 옮겨진다.
+    {
+        const auto forward = session.stepScoreBar (1);
+        run (150);
+        const auto atFirst = session.getTrack().getPosition();
+        const auto next = session.stepScoreBar (1);
+        run (150);
+        const auto atSecond = session.getTrack().getPosition();
+        const auto back = session.stepScoreBar (-1);
+        run (150);
+
+        report << "a bar at a time: bar " << forward << " at " << juce::String (atFirst, 2) << " s, bar " << next << " at " << juce::String (atSecond, 2)
+               << " s, back to bar " << back << " at " << juce::String (session.getTrack().getPosition(), 2) << " s\n";
+        expect (forward == 0 && std::abs (atFirst - 1.0) < 0.05 && next == 1 && std::abs (atSecond - 3.0) < 0.05
+                    && back == 0 && std::abs (session.getTrack().getPosition() - 1.0) < 0.05,
+                "the arrow keys move the song a bar at a time");
+        session.getTrack().seek (0.0);
+        run (100);
+    }
 
     const auto* kit = session.getKit();
     const auto kick = kit != nullptr ? kit->findPad ("kick") : -1;

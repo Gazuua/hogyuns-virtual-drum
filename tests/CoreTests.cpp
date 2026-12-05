@@ -5726,6 +5726,168 @@ void testScoreEdit()
     }
 }
 
+/** 음표 찍기와 마디 복사. */
+void testScoreNoteEdit()
+{
+    using hvd::NoteToggle;
+    using hvd::ScoreNote;
+
+    // 찍을 수 있는 자리의 패드는 악보에서 그 자리에 그려진다. 표준 패드 스물하나는 모두 찍을 수 있다.
+    {
+        auto consistent = true;
+        auto numPads = 0;
+
+        for (int step = -6; step <= 9; ++step)
+        {
+            for (const auto* pad : hvd::padsAtStaffStep (step))
+            {
+                consistent = consistent && hvd::staffPlaceOf (pad).step == step && hvd::findStandardPad (pad) != nullptr;
+                ++numPads;
+            }
+        }
+
+        CHECK (consistent && numPads == static_cast<int> (std::size (hvd::standardPads)));
+        CHECK (hvd::padsAtStaffStep (0).empty() && hvd::padsAtStaffStep (-4).empty() && hvd::padsAtStaffStep (9).empty());
+        CHECK (std::string_view (hvd::padsAtStaffStep (5).front()) == "hihat_closed" && std::string_view (hvd::padsAtStaffStep (1).front()) == "snare");
+
+        // 마우스의 높이는 가장 가까운 자리로: 가운데 줄(0)과 맨 아랫줄(-4)은 찍는 자리가 아니다
+        CHECK (hvd::nearestStaffStep (0.4) == 1 && hvd::nearestStaffStep (-0.4) == -1 && hvd::nearestStaffStep (-3.8) == -3
+                   && hvd::nearestStaffStep (-4.6) == -5 && hvd::nearestStaffStep (20.0) == 8 && hvd::nearestStaffStep (-20.0) == -5
+                   && hvd::nearestStaffStep (5.2) == 5);
+    }
+
+    // 넣고 빼기
+    {
+        hvd::Score score;
+        CHECK (hvd::toggleNoteAt (score, 480, 5) == NoteToggle::added && score.notes.size() == 1 && score.notes[0].pad == "hihat_closed"
+                   && isNear (score.notes[0].velocity, 0.9f) && score.notes[0].flags == 0);
+        CHECK (hvd::toggleNoteAt (score, 0, -3) == NoteToggle::added && score.notes[0].pad == "kick" && score.notes[1].tick == 480);    // 틱 순
+        CHECK (hvd::toggleNoteAt (score, 480, 1, 0.3f) == NoteToggle::added && score.notes[2].pad == "snare" && score.notes[2].flags == ScoreNote::ghost);
+        CHECK (hvd::toggleNoteAt (score, 480, 0) == NoteToggle::none && hvd::toggleNoteAt (score, -240, 5) == NoteToggle::none && score.notes.size() == 3);
+
+        // 그 자리의 어느 소리든 다시 누르면 빠진다
+        score.notes[1].pad = "hihat_open";
+        CHECK (hvd::findNoteAtStep (score, 480, 5) == 1 && hvd::findNote (score, 480, "hihat_closed") == -1 && hvd::findNote (score, 480, "hihat_open") == 1);
+        CHECK (hvd::toggleNoteAt (score, 480, 5) == NoteToggle::removed && score.notes.size() == 2 && hvd::findNoteAtStep (score, 480, 5) == -1);
+    }
+
+    // 같은 자리의 다른 소리로: 하이햇 닫힘 → 반열림 → 열림 → 닫힘, 거꾸로도. 소리가 하나뿐인 자리는 못 바꾼다.
+    {
+        hvd::Score score;
+        hvd::toggleNoteAt (score, 0, 5);
+        hvd::toggleNoteAt (score, 0, -3);
+
+        auto hat = hvd::findNote (score, 0, "hihat_closed");
+        hat = hvd::cycleNotePad (score, hat, 1);
+        CHECK (hat >= 0 && score.notes[static_cast<std::size_t> (hat)].pad == "hihat_half");
+        hat = hvd::cycleNotePad (score, hat, 1);
+        CHECK (hat >= 0 && score.notes[static_cast<std::size_t> (hat)].pad == "hihat_open");
+        hat = hvd::cycleNotePad (score, hat, 1);
+        CHECK (hat >= 0 && score.notes[static_cast<std::size_t> (hat)].pad == "hihat_closed");
+        hat = hvd::cycleNotePad (score, hat, -1);
+        CHECK (hat >= 0 && score.notes[static_cast<std::size_t> (hat)].pad == "hihat_open");
+
+        CHECK (hvd::cycleNotePad (score, hvd::findNote (score, 0, "kick"), 1) == -1 && hvd::cycleNotePad (score, 99, 1) == -1);
+
+        // 그 칸에 이미 있는 소리는 건너뛴다: 스네어와 사이드스틱이 함께 있으면 스네어는 림샷으로만 간다
+        hvd::toggleNoteAt (score, 0, 1);
+        score.notes.push_back ({ 0, "sidestick", 0.9f, 0, {} });
+        score.sortNotes();
+        auto snare = hvd::cycleNotePad (score, hvd::findNote (score, 0, "snare"), 1);
+        CHECK (snare >= 0 && score.notes[static_cast<std::size_t> (snare)].pad == "snare_rim");
+        snare = hvd::cycleNotePad (score, snare, 1);
+        CHECK (snare >= 0 && score.notes[static_cast<std::size_t> (snare)].pad == "snare" && hvd::findNote (score, 0, "sidestick") >= 0);
+
+        // 목록에 없는 패드(킷에만 있는 것)는 그 자리의 첫 소리로 간다
+        score.notes.push_back ({ 960, "hihat_sizzle", 0.9f, 0, {} });
+        score.sortNotes();
+        const auto other = hvd::cycleNotePad (score, hvd::findNote (score, 960, "hihat_sizzle"), 1);
+        CHECK (other >= 0 && score.notes[static_cast<std::size_t> (other)].pad == "hihat_closed");
+    }
+
+    // 세기 표시: 보통 → 악센트 → 고스트 → 보통
+    {
+        hvd::Score score;
+        score.notes.push_back ({ 0, "snare", 0.9f, ScoreNote::uncertain, {} });
+        hvd::cycleNoteDynamics (score, 0);
+        CHECK (score.notes[0].flags == (ScoreNote::uncertain | ScoreNote::accent) && isNear (score.notes[0].velocity, 1.0f));
+        hvd::cycleNoteDynamics (score, 0);
+        CHECK (score.notes[0].flags == (ScoreNote::uncertain | ScoreNote::ghost) && isNear (score.notes[0].velocity, 0.35f));
+        hvd::cycleNoteDynamics (score, 0);
+        CHECK (score.notes[0].flags == ScoreNote::uncertain && isNear (score.notes[0].velocity, 0.9f));
+        hvd::cycleNoteDynamics (score, 5);    // 없는 번호는 아무 일도 없다
+        CHECK (score.notes.size() == 1);
+    }
+
+    // 옮기기: 옆 칸으로. 옮기면 애매한 음표가 아니다. 같은 패드가 있는 칸과 첫 마디 앞으로는 못 옮긴다.
+    {
+        hvd::Score score;
+        score.notes.push_back ({ 240, "snare", 0.9f, ScoreNote::uncertain, {} });
+        score.notes.push_back ({ 480, "snare", 0.9f, 0, {} });
+        score.notes.push_back ({ 480, "kick", 1.0f, 0, {} });
+        score.sortNotes();
+
+        CHECK (hvd::moveNote (score, hvd::findNote (score, 240, "snare"), 480) == -1);
+        const auto moved = hvd::moveNote (score, hvd::findNote (score, 240, "snare"), 0);
+        CHECK (moved == 0 && score.notes[0].tick == 0 && score.notes[0].flags == 0);
+        CHECK (hvd::moveNote (score, 0, -240) == -1 && hvd::moveNote (score, 0, 0) == -1 && hvd::moveNote (score, 9, 0) == -1);
+
+        // 킥은 스네어가 있는 칸으로 갈 수 있다 (패드가 다르다)
+        CHECK (hvd::moveNote (score, hvd::findNote (score, 480, "kick"), 0) >= 0 && hvd::findNote (score, 0, "kick") >= 0);
+    }
+
+    // 마디: 복사, 비우기, 붙이기, 되풀이
+    {
+        hvd::Score score;
+        score.numBars = 4;
+
+        for (const auto tick : { 0, 960, 1920, 2880 })
+            score.notes.push_back ({ tick, "kick", 1.0f, 0, {} });                    // 마디 0
+
+        score.notes.push_back ({ 3840 + 480, "snare", 0.9f, ScoreNote::accent, { { 30.0f, 0.5f } } });    // 마디 1
+        score.notes.push_back ({ 3840 * 2, "crash1", 1.0f, 0, {} });                  // 마디 2
+        score.sortNotes();
+
+        const auto clip = hvd::copyBars (score, 0, 2);
+        CHECK (clip.numBars == 2 && clip.notes.size() == 5 && clip.notes[4].tick == 3840 + 480 && clip.notes[4].extras.size() == 1 && ! clip.isEmpty());
+        CHECK (hvd::copyBars (score, 1, 1).notes.size() == 1 && hvd::copyBars (score, 1, 1).notes[0].tick == 480);
+        CHECK (hvd::copyBars (score, 7, 2).notes.empty() && hvd::copyBars (score, 0, 0).isEmpty());
+
+        // 붙이기: 그 자리의 마디들을 비우고 넣는다. 악보가 그만큼 길어진다.
+        auto pasted = score;
+        hvd::pasteBars (pasted, 2, clip);
+        CHECK (pasted.notes.size() == 10 && hvd::findNote (pasted, 3840 * 2, "crash1") == -1 && hvd::findNote (pasted, 3840 * 2, "kick") >= 0
+                   && hvd::findNote (pasted, 3840 * 3 + 480, "snare") >= 0 && pasted.numBars == 4);
+
+        hvd::pasteBars (pasted, 4, clip, 2);
+        CHECK (pasted.notes.size() == 20 && pasted.numBars == 8 && pasted.barCount() == 8 && hvd::findNote (pasted, 3840 * 7 + 480, "snare") >= 0);
+
+        // 빈 묶음, 0번, 음수 마디는 아무 일도 없다
+        auto same = pasted;
+        hvd::pasteBars (same, 0, hvd::ScoreClip());
+        hvd::pasteBars (same, 0, clip, 0);
+        hvd::pasteBars (same, -1, clip);
+        CHECK (same.notes.size() == pasted.notes.size());
+
+        // 비우기: 마디는 남는다
+        CHECK (hvd::clearBars (pasted, 0, 1) == 4 && pasted.notes.size() == 16 && pasted.numBars == 8 && hvd::clearBars (pasted, 0, 1) == 0);
+
+        // 되풀이: 첫 마디를 뒤로 세 번. 뒤에 있던 스네어와 크래시는 덮인다.
+        auto repeated = score;
+        hvd::repeatBars (repeated, 0, 1, 3);
+        CHECK (repeated.notes.size() == 16 && hvd::findNote (repeated, 3840 + 480, "snare") == -1 && hvd::findNote (repeated, 3840 * 3 + 2880, "kick") >= 0
+                   && repeated.numBars == 4);
+
+        // 줄 세워져 있다
+        auto sorted = true;
+
+        for (std::size_t i = 1; i < repeated.notes.size(); ++i)
+            sorted = sorted && repeated.notes[i - 1].tick <= repeated.notes[i].tick;
+
+        CHECK (sorted);
+    }
+}
+
 } // namespace
 
 int hvd::runCoreTests (std::string& log)
@@ -5821,6 +5983,7 @@ int hvd::runCoreTests (std::string& log)
         testStaffPlaces,
         testLayoutBars,
         testScoreEdit,
+        testScoreNoteEdit,
         testSpeedTrainer,
         testLoudness,
         testLayerSteps,

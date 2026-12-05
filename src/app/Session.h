@@ -234,6 +234,9 @@ public:
     /** 글자를 입력하는 동안에는 키를 눌러도 연주하지 않게 한다. */
     void setPlayingSuspended (bool shouldSuspend) noexcept   { playingSuspended.store (shouldSuspend, std::memory_order_relaxed); }
 
+    /** 켜 두면 Ctrl을 누른 채 친 키는 연주하지 않는다 (악보를 고치는 동안의 Ctrl+Z 등. Z가 킥이어도 울리지 않게). */
+    void setControlShortcuts (bool shouldUse) noexcept       { controlShortcuts.store (shouldUse, std::memory_order_relaxed); }
+
     /** 다음에 누르는 키 하나를 연주하지 않고 callback으로 넘긴다 (키 지정용). */
     void armKeyCapture (std::function<void (hvd::KeyCode)> callback);
     void cancelKeyCapture();
@@ -322,7 +325,10 @@ public:
     juce::String duplicateScore (const juce::String& newName);
     juce::String removeScore();                                                   // 지금 악보를 지운다 (백업은 남는다)
     juce::String restoreScoreBackup (const juce::File& backup);
-    juce::String changeScore (const std::function<void (hvd::Score&)>& edit);     // 지금 악보를 고쳐 저장한다
+    juce::String changeScore (const std::function<void (hvd::Score&)>& edit);     // 지금 악보를 고쳐 저장한다 (자동연주는 고친 악보로 이어 간다)
+    juce::String undoScore();                                                     // 고치기 전으로
+    juce::String redoScore();
+    juce::String newScore (const juce::String& name);                             // 곡 없는 빈 악보: 프로그램 템포, 여덟 마디
 
     /** 지금 반주가 지금 악보에 이어진 곡인지 (원곡이든 그 곡의 드럼 뺀 반주든). */
     bool isTrackOfScore() const;
@@ -336,6 +342,11 @@ public:
     juce::String playScore (double fromTick);
     void stopScore();
     bool isScoreAutoplaying() const noexcept                 { return scoreArmed; }
+
+    /** 재생선을 마디 단위로 옮긴다 (좌우 방향키): direction이 양수면 다음 마디의 처음으로, 음수면 앞으로.
+        앞으로 갈 때 마디의 처음에서 반 박 넘게 지나 있으면 그 마디의 처음으로 간다 (한 번 더 누르면 앞 마디).
+        지금 반주가 악보의 곡이거나 자동연주가 드럼만 치는 중일 때만 옮긴다. 옮겨 간 마디(0부터)를 돌려주고, 아니면 -1. */
+    int stepScoreBar (int direction);
 
     //==============================================================================
     // 녹음 (WAV)
@@ -495,6 +506,7 @@ private:
     std::atomic<std::uint32_t> keyPressCount { 0 };
     std::atomic<hvd::KeyCode> lastKey { hvd::invalidKey };
     std::atomic<bool> playingSuspended { false };
+    std::atomic<bool> controlShortcuts { false };
     std::atomic<bool> captureArmed { false };
     std::atomic<int> capturedKey { -1 };
     std::function<void (hvd::KeyCode)> captureCallback;

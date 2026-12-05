@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -9,12 +10,17 @@
 #include "Session.h"
 #include "TrackControls.h"
 #include "Ui.h"
+#include "core/ScoreEdit.h"
 
-/** 악보 화면. 위에서부터 악보 고르기(목록, 복제, 되돌리기), 도구 줄(자동연주, 연주 가져오기, 박자 고치기),
-    오선 악보, 반주 줄이다.
+/** 악보 화면. 위에서부터 악보 고르기(목록, 복제, 되돌리기), 도구 줄, 오선 악보, 반주 줄이다.
 
     악보는 곡을 틀고 친 연주에서 만든다 ([연주 가져오기] → importTakeAsScore). [자동연주]를 누르면 드럼이 악보대로 치고
     (Session::playScore), 반주 줄의 [재생]은 곡만 틀어 재생선만 간다. 악보의 마디를 누르면 그 마디로 간다.
+
+    [편집]을 켜면 도구 줄이 편집 막대로 바뀌고 악보를 눌러 고친다: 빈 자리를 누르면 음표가 들어가고(소리가 난다),
+    음표를 누르면 빠진다. 음표 위에서 휠을 돌리면 같은 자리의 다른 소리로, 오른쪽 단추는 세기 표시(보통·악센트·고스트)를
+    바꾼다. 음표를 옆으로 끌면 옆 칸으로 옮겨진다. 줄 위쪽의 마디 번호 띠를 누르거나 끌어 마디를 고르고
+    복사·붙이기·되풀이·비우기를 한다. Ctrl+Z / Ctrl+Y로 되돌리고 다시 한다.
 */
 class ScorePage final : public ui::Page,
                         private juce::ChangeListener
@@ -25,6 +31,9 @@ public:
 
     void tick() override;
     void pageShown() override;
+    void pageHidden() override;
+    bool escapePressed() override;
+    void shortcutPressed (const juce::KeyPress&) override;
     void resized() override;
     void paint (juce::Graphics&) override;
 
@@ -44,6 +53,22 @@ public:
     /** 그 마디(0부터)로 간다: 자동연주 중이면 거기서부터 치고, 악보의 곡이 열려 있으면 곡을 그리로 옮긴다. */
     void goToBar (int bar);
 
+    /** 한 마디 앞뒤로 간다 (좌우 방향키). 간 마디가 보이게 줄도 넘긴다. */
+    void stepBar (int direction);
+
+    //==============================================================================
+    // 편집
+    void setEditing (bool shouldEdit);
+    bool isEditing() const noexcept       { return scoreView.isEditing(); }
+
+    /** 고른 마디들을 복사해 두고 / 고른 마디부터 붙이고 / 바로 뒤에 한 번 되풀이하고(고른 자리도 뒤로 옮겨 간다) / 비운다. */
+    void copyBars();
+    void pasteBars();
+    void repeatBars();
+    void clearBars();
+    void undo();
+    void redo();
+
     ScoreView& getScoreView() noexcept    { return scoreView; }
 
 private:
@@ -53,21 +78,35 @@ private:
     void refresh();
     void updateButtons();
     void showTakeMenu();
+    void promptNewScore();
     void confirmRemove();
+
+    /** 악보를 고친다. 실패하면 알린다. */
+    void edit (const std::function<void (hvd::Score&)>& change);
+
+    /** 패드를 들어 본다 (찍거나 소리를 바꿨을 때). 킷에 없는 패드면 그 악기를 대신 치는 패드로. */
+    void audition (const std::string& pad, float velocity);
 
     Session& session;
     std::unique_ptr<DocumentBar> documents;
 
-    // 도구 줄: [자동연주] [연주 가져오기] ... 템포 [절반] [두 배]  마디줄 [◀] [▶]
-    juce::TextButton playButton, importButton, halveButton, doubleButton, earlierButton, laterButton;
+    // 도구 줄: [자동연주] [연주 가져오기] [편집] ... 템포 [절반] [두 배]  마디줄 [◀] [▶]
+    juce::TextButton playButton, importButton, editButton, halveButton, doubleButton, earlierButton, laterButton;
     juce::Label tempoCaption, barCaption, infoLabel, emptyLabel;
+
+    // 편집 막대: [자동연주]  칸 [8분 | 16분 | 셋잇단 | 32분]  [되돌리기] [다시]  [복사] [붙이기] [되풀이] [비우기] ... [완료]
+    juce::Label gridCaption;
+    std::array<juce::TextButton, 4> gridButtons;
+    juce::TextButton undoButton, redoButton, copyButton, pasteButton, repeatButton, clearButton, doneButton;
 
     ScoreView scoreView;
     TrackStrip trackStrip { session };
     juce::Rectangle<int> sheet;             // 악보를 놓은 칸
 
     std::vector<PracticeTake> menuTakes;    // [연주 가져오기] 메뉴에 올린 연주들
+    hvd::ScoreClip clip;                    // 복사해 둔 마디들
     std::uint32_t shownSerial = 0;
+    juce::String shownName, shownLabel;     // 마지막으로 그린 악보의 파일 이름과 보이는 이름
     bool hasShown = false;
     double cursorTick = 0.0;                // 악보의 곡이 열려 있지 않을 때 [자동연주]가 시작할 자리 (누른 마디)
     double shownTick = -1.0e9;              // 지난 tick에 보인 재생선의 자리

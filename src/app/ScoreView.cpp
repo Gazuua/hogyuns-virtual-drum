@@ -1,6 +1,7 @@
 #include "ScoreView.h"
 
 #include "Theme.h"
+#include "core/ScoreEdit.h"
 
 namespace
 {
@@ -13,6 +14,8 @@ constexpr float midSpaces = 8.7f;        // 줄의 위에서 오선 가운데 �
 constexpr float beamSpaces = 5.6f;       // 가운데 줄에서 기둥 끝(꼬리)까지
 constexpr float leadSpaces = 2.8f;       // 음자리표 자리
 constexpr float sideMargin = 12.0f;      // 좌우 여백 (px)
+constexpr float numberBandSpaces = 2.7f; // 줄의 위에서 마디 번호 띠의 아래까지 (누르면 마디를 고른다)
+constexpr float secondShift = 1.06f;     // 2도로 붙은 머리를 기둥의 오른쪽에 놓을 때 옮기는 폭
 
 float spaceFor (int width, int barsPerRow)
 {
@@ -52,11 +55,26 @@ void ScoreView::Playhead::paint (juce::Graphics& g)
     g.fillPath (head);
 }
 
+ScoreView::HoverMark::HoverMark()
+{
+    setInterceptsMouseClicks (false, false);
+}
+
+void ScoreView::HoverMark::paint (juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat().reduced (1.5f);
+    g.setColour (ui::theme().accent.withAlpha (0.28f));
+    g.fillEllipse (area);
+    g.setColour (ui::theme().accent.withAlpha (0.85f));
+    g.drawEllipse (area, 1.5f);
+}
+
 //==============================================================================
 ScoreView::ScoreView()
 {
     setOpaque (false);
     setBufferedToImage (true);    // 악보는 바뀔 때만 다시 그린다. 재생선이 움직일 때는 그 자리만 버퍼에서 다시 찍힌다
+    addChildComponent (hoverMark);
     addChildComponent (playhead);
     metrics = metricsFor (800, 0);
 }
@@ -80,6 +98,14 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
     }
 
     firstRow = juce::jlimit (0, juce::jmax (0, numRows() - 1), firstRow);
+
+    // 고른 마디가 악보 밖으로 나갔으면 푼다.
+    if (selectionFirst >= static_cast<int> (bars.size()))
+        selectBars (-1, -1);
+    else if (selectionFirst >= 0)
+        selectionLast = juce::jmin (selectionLast, static_cast<int> (bars.size()) - 1);
+
+    hoverMark.setVisible (false);
     updatePlayhead();
     repaint();
 }
@@ -118,6 +144,18 @@ void ScoreView::setFirstRow (int row)
         updatePlayhead();
         repaint();
     }
+}
+
+void ScoreView::showBar (int bar)
+{
+    if (bar < 0 || bars.empty())
+        return;
+
+    const auto row = juce::jmin (bar, static_cast<int> (bars.size()) - 1) / barsPerRow;
+    const auto whole = fixedRows > 0 ? fixedRows : juce::jmax (1, static_cast<int> (std::floor (static_cast<float> (getHeight()) / metrics.rowHeight)));
+
+    if (row < firstRow || row >= firstRow + whole)
+        setFirstRow (row);
 }
 
 void ScoreView::setPlayhead (double tick, bool follow)
@@ -213,17 +251,298 @@ void ScoreView::updatePlayhead()
     playhead.setVisible (true);
 }
 
-void ScoreView::mouseDown (const juce::MouseEvent& event)
+//==============================================================================
+void ScoreView::setEditing (bool shouldEdit)
 {
-    if (! hasScore || bars.empty() || onBarClicked == nullptr)
+    if (editing == shouldEdit)
         return;
 
-    const auto row = firstRow + static_cast<int> (std::floor (static_cast<float> (event.y) / metrics.rowHeight));
-    const auto column = static_cast<int> (std::floor ((static_cast<float> (event.x) - metrics.left - metrics.lead) / metrics.barWidth));
-    const auto bar = row * barsPerRow + juce::jlimit (0, barsPerRow - 1, column);
+    editing = shouldEdit;
+    press = Press::none;
+    dragging = false;
+    hoverMark.setVisible (false);
+    selectBars (-1, -1);
+    setMouseCursor (editing ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+}
 
-    if (row >= 0 && bar >= 0 && bar < static_cast<int> (bars.size()))
-        onBarClicked (bar);
+void ScoreView::setGrid (int cellsPerBeat)
+{
+    // 칸의 틱이 정수로 떨어지는 것만 (2, 3, 4, 6, 8)
+    grid = cellsPerBeat > 0 && hvd::ticksPerBeat % cellsPerBeat == 0 ? cellsPerBeat : 4;
+    hoverMark.setVisible (false);
+}
+
+bool ScoreView::getSelectedBars (int& firstBar, int& lastBar) const noexcept
+{
+    firstBar = selectionFirst;
+    lastBar = selectionLast;
+    return selectionFirst >= 0 && selectionLast >= selectionFirst;
+}
+
+void ScoreView::selectBars (int firstBar, int lastBar)
+{
+    const auto count = static_cast<int> (bars.size());
+    const auto first = firstBar < 0 || count == 0 ? -1 : juce::jlimit (0, count - 1, juce::jmin (firstBar, lastBar));
+    const auto last = first < 0 ? -1 : juce::jlimit (first, count - 1, juce::jmax (firstBar, lastBar));
+
+    if (first == selectionFirst && last == selectionLast)
+        return;
+
+    selectionFirst = first;
+    selectionLast = last;
+    repaint();
+
+    if (onSelectionChanged != nullptr)
+        onSelectionChanged();
+}
+
+int ScoreView::barAt (juce::Point<float> point) const
+{
+    if (! hasScore || bars.empty() || point.y < 0.0f)
+        return -1;
+
+    const auto row = firstRow + static_cast<int> (std::floor (point.y / metrics.rowHeight));
+    const auto column = static_cast<int> (std::floor ((point.x - metrics.left - metrics.lead) / metrics.barWidth));
+    const auto bar = row * barsPerRow + juce::jlimit (0, barsPerRow - 1, column);
+    return bar >= 0 && bar < static_cast<int> (bars.size()) ? bar : -1;
+}
+
+bool ScoreView::isInNumberBand (juce::Point<float> point) const
+{
+    const auto inRow = point.y - std::floor (point.y / metrics.rowHeight) * metrics.rowHeight;
+    return inRow < numberBandSpaces * metrics.space;
+}
+
+bool ScoreView::spotAt (juce::Point<float> point, std::int64_t& tick, int& step) const
+{
+    const auto bar = barAt (point);
+
+    if (bar < 0)
+        return false;
+
+    // 높이 → 찍을 수 있는 자리 가운데 가장 가까운 것
+    const auto mid = midOf (bar / barsPerRow);
+    step = hvd::nearestStaffStep (static_cast<double> ((mid - point.y) / (metrics.space * 0.5f)));
+
+    // 가로 → 마디 안의 칸 (마디를 넘기지 않는다)
+    const auto cells = beatsPerBar * grid;
+    const auto inner = metrics.barWidth - metrics.padLeft - metrics.padRight;
+    const auto position = (point.x - barLeft (bar % barsPerRow) - metrics.padLeft) / inner * static_cast<float> (cells);
+    const auto cell = juce::jlimit (0, cells - 1, juce::roundToInt (position));
+
+    tick = static_cast<std::int64_t> (bar) * static_cast<std::int64_t> (ticksPerBar) + static_cast<std::int64_t> (cell) * (hvd::ticksPerBeat / grid);
+    return true;
+}
+
+juce::Point<float> ScoreView::pointOf (std::int64_t tick, int step) const
+{
+    const auto perBar = static_cast<std::int64_t> (ticksPerBar);
+    const auto bar = static_cast<int> (std::floor (static_cast<double> (tick) / ticksPerBar));
+    const auto barInRow = ((bar % barsPerRow) + barsPerRow) % barsPerRow;
+    const auto row = (bar - barInRow) / barsPerRow;
+
+    return { xOfTick (barInRow, static_cast<double> (tick - static_cast<std::int64_t> (bar) * perBar)),
+             midOf (row) - static_cast<float> (step) * metrics.space * 0.5f };
+}
+
+juce::Point<float> ScoreView::barNumberPoint (int bar) const
+{
+    const auto barInRow = ((bar % barsPerRow) + barsPerRow) % barsPerRow;
+    return { barLeft (barInRow) + metrics.barWidth * 0.5f, rowTop ((bar - barInRow) / barsPerRow) + numberBandSpaces * metrics.space * 0.5f };
+}
+
+int ScoreView::noteAt (juce::Point<float> point) const
+{
+    auto step = 0;
+    return noteAt (point, step);
+}
+
+int ScoreView::noteAt (juce::Point<float> point, int& step) const
+{
+    const auto bar = barAt (point);
+
+    if (bar < 0)
+        return -1;
+
+    const auto s = metrics.space;
+    const auto mid = midOf (bar / barsPerRow);
+    const auto beatWidth = (metrics.barWidth - metrics.padLeft - metrics.padRight) / static_cast<float> (beatsPerBar);
+    const auto firstBeatLeft = barLeft (bar % barsPerRow) + metrics.padLeft;
+    const auto& beats = bars[static_cast<std::size_t> (bar)].beats;
+
+    auto found = -1;
+    auto nearest = 1.0e9f;
+
+    for (std::size_t b = 0; b < beats.size(); ++b)
+    {
+        const auto beatLeft = firstBeatLeft + static_cast<float> (b) * beatWidth;
+        const auto division = static_cast<float> (juce::jmax (1, beats[b].division));
+
+        for (const auto& chord : beats[b].chords)
+        {
+            const auto x = beatLeft + beatWidth * static_cast<float> (chord.slot) / division;
+            auto previousStep = -1000;
+            auto previousShifted = false;
+
+            // 머리의 자리는 drawBeat와 같다: 바로 아래 머리와 2도 안으로 붙으면 기둥의 오른쪽
+            for (const auto& head : chord.heads)
+            {
+                const auto shifted = head.place.step - previousStep <= 1 && ! previousShifted;
+                const auto headX = shifted ? x + secondShift * s : x;
+                const auto headY = mid - static_cast<float> (head.place.step) * s * 0.5f;
+                const auto dx = std::abs (point.x - headX), dy = std::abs (point.y - headY);
+
+                if (dx <= 0.75f * s && dy <= 0.5f * s && dx + dy < nearest)
+                {
+                    nearest = dx + dy;
+                    found = head.note;
+                    step = head.place.step;
+                }
+
+                previousStep = head.place.step;
+                previousShifted = shifted;
+            }
+        }
+    }
+
+    return found;
+}
+
+void ScoreView::showHoverAt (std::int64_t tick, int step)
+{
+    const auto s = metrics.space;
+    const auto at = pointOf (tick, step);
+    hoverMark.setBounds (juce::Rectangle<float> (at.x - 0.75f * s, at.y - 0.55f * s, 1.5f * s, 1.1f * s).getSmallestIntegerContainer());
+    hoverMark.setVisible (true);
+}
+
+void ScoreView::updateHover (juce::Point<float> point)
+{
+    std::int64_t tick = 0;
+    auto step = 0;
+
+    // 음표 위나 마디 번호 띠에서는 보이지 않는다 (거기는 누르면 다른 일을 한다).
+    if (! editing || isInNumberBand (point) || noteAt (point) >= 0 || ! spotAt (point, tick, step))
+    {
+        hoverMark.setVisible (false);
+        return;
+    }
+
+    showHoverAt (tick, step);
+}
+
+void ScoreView::mouseMove (const juce::MouseEvent& event)
+{
+    updateHover (event.position);
+}
+
+void ScoreView::mouseExit (const juce::MouseEvent&)
+{
+    hoverMark.setVisible (false);
+}
+
+void ScoreView::mouseDown (const juce::MouseEvent& event)
+{
+    press = Press::none;
+    dragging = false;
+
+    if (! hasScore || bars.empty())
+        return;
+
+    const auto point = event.position;
+
+    if (! editing)
+    {
+        if (const auto bar = barAt (point); bar >= 0 && onBarClicked != nullptr)
+            onBarClicked (bar);
+
+        return;
+    }
+
+    hoverMark.setVisible (false);
+
+    // 마디 번호 띠: 마디를 고른다. Shift를 누르고 있으면 고른 데서 잇는다.
+    if (isInNumberBand (point))
+    {
+        if (const auto bar = barAt (point); bar >= 0)
+        {
+            press = Press::bars;
+
+            if (! (event.mods.isShiftDown() && selectionAnchor >= 0 && selectionFirst >= 0))
+                selectionAnchor = bar;
+
+            selectBars (juce::jmin (selectionAnchor, bar), juce::jmax (selectionAnchor, bar));
+        }
+
+        return;
+    }
+
+    pressedNote = noteAt (point, pressedStep);
+    pressedAt = point;
+
+    if (event.mods.isPopupMenu())
+    {
+        if (pressedNote >= 0 && onNoteRightClicked != nullptr)
+            onNoteRightClicked (pressedNote);
+
+        return;
+    }
+
+    if (pressedNote >= 0)
+    {
+        press = Press::note;    // 떼면 뺀다. 옆으로 끌면 옮긴다
+        return;
+    }
+
+    // 빈 자리는 누르는 순간 넣는다 (소리가 바로 난다).
+    std::int64_t tick = 0;
+    auto step = 0;
+
+    if (spotAt (point, tick, step) && onSpotClicked != nullptr)
+        onSpotClicked (tick, step);
+}
+
+void ScoreView::mouseDrag (const juce::MouseEvent& event)
+{
+    if (press == Press::bars)
+    {
+        if (const auto bar = barAt (event.position); bar >= 0)
+            selectBars (juce::jmin (selectionAnchor, bar), juce::jmax (selectionAnchor, bar));
+    }
+    else if (press == Press::note)
+    {
+        dragging = dragging || std::abs (event.position.x - pressedAt.x) > 0.6f * metrics.space;
+
+        // 옮겨 갈 칸을 보인다 (자리는 그 음표의 자리 그대로).
+        std::int64_t tick = 0;
+        auto step = 0;
+
+        if (dragging && spotAt ({ event.position.x, pressedAt.y }, tick, step))
+            showHoverAt (tick, pressedStep);
+    }
+}
+
+void ScoreView::mouseUp (const juce::MouseEvent& event)
+{
+    const auto was = std::exchange (press, Press::none);
+    hoverMark.setVisible (false);
+
+    if (was != Press::note)
+        return;
+
+    if (! std::exchange (dragging, false))
+    {
+        if (onNoteClicked != nullptr)
+            onNoteClicked (pressedNote);
+
+        return;
+    }
+
+    std::int64_t tick = 0;
+    auto step = 0;
+
+    if (spotAt ({ event.position.x, pressedAt.y }, tick, step) && onNoteDragged != nullptr)
+        onNoteDragged (pressedNote, tick);
 }
 
 void ScoreView::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
@@ -234,6 +553,17 @@ void ScoreView::mouseWheelMove (const juce::MouseEvent& event, const juce::Mouse
         return;
     }
 
+    // 고치는 중에 음표 위에서 돌리면 그 음표의 소리를 바꾼다. 아니면 줄을 넘긴다.
+    if (editing && onNoteWheeled != nullptr)
+    {
+        if (const auto note = noteAt (event.position); note >= 0)
+        {
+            onNoteWheeled (note, wheel.deltaY > 0.0f ? 1 : -1);
+            return;
+        }
+    }
+
+    hoverMark.setVisible (false);
     setFirstRow (firstRow + (wheel.deltaY < 0.0f ? 1 : -1));
 }
 
@@ -409,7 +739,7 @@ void ScoreView::drawBeat (juce::Graphics& g, const hvd::LaidBeat& beat, float be
 
             // 바로 아래 머리와 2도 안으로 붙으면(같은 자리 포함) 기둥의 오른쪽에 놓는다.
             const auto shifted = step - previousStep <= 1 && ! previousShifted;
-            const auto headX = shifted ? x + 1.06f * s : x;
+            const auto headX = shifted ? x + secondShift * s : x;
 
             // 덧줄: 오선 위아래로 벗어난 자리
             g.setColour (t.textFaint.withAlpha (0.7f));
@@ -574,6 +904,17 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
     const auto left = metrics.left;
     const auto right = barLeft (numBars);
     const auto top = mid - 2.0f * s, height = 4.0f * s;
+
+    // 고른 마디: 옅은 바탕
+    for (int b = 0; b < numBars; ++b)
+    {
+        if (firstBar + b >= selectionFirst && firstBar + b <= selectionLast)
+        {
+            g.setColour (t.accent.withAlpha (0.13f));
+            g.fillRoundedRectangle (juce::Rectangle<float> (barLeft (b) + 1.0f, rowTop (row) + 0.2f * s, metrics.barWidth - 2.0f, metrics.rowHeight - 0.4f * s),
+                                    0.5f * s);
+        }
+    }
 
     // 오선
     g.setColour (t.textFaint.withAlpha (0.55f));

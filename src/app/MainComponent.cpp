@@ -555,6 +555,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     // Esc는 보고 있는 화면에 먼저 넘긴다 (연습 기록에서 고른 구간 풀기).
     if (key == juce::KeyPress::escapeKey)
         pages[static_cast<std::size_t> (currentPage)]->escapePressed();
+    else
+        pages[static_cast<std::size_t> (currentPage)]->shortcutPressed (key);
 
     // 연주 키는 입력 스레드가 직접 받는다. 여기서는 키가 다른 곳으로 흘러가
     // 포커스가 옮겨지거나 경고음이 나지 않도록 모두 삼킨다.

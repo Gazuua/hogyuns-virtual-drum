@@ -14,6 +14,10 @@
     (머리는 악기 색). 악보는 바뀔 때만 다시 그리고(버퍼에 그려 둔다), 재생선은 그 위에 따로 얹어 그 자리만 다시 그린다.
 
     두 가지로 쓴다: 악보 화면(높이에 들어가는 만큼의 줄, 휠로 넘김)과 연주 화면의 악보 줄(setFixedRows (2): 지금 줄과 다음 줄).
+
+    고치기(setEditing): 빈 자리를 누르면 그 칸·그 자리를 알리고(onSpotClicked), 음표를 누르면 그 음표를 알린다(onNoteClicked).
+    음표 위에서 휠을 돌리거나 오른쪽 단추를 누른 것, 음표를 옆 칸으로 끌어 놓은 것도 알린다. 줄 위쪽의 마디 번호 띠를
+    누르거나 끌면 마디를 고른다. 악보를 바꾸는 일은 받는 쪽(악보 화면)이 한다: 여기서는 어디를 눌렀는지만 안다.
 */
 class ScoreView final : public juce::Component
 {
@@ -41,8 +45,47 @@ public:
     int getFirstRow() const noexcept                  { return firstRow; }
     void setFirstRow (int row);
 
-    /** 마디를 눌렀을 때. bar는 0부터. */
+    /** 그 마디가 온전히 보이지 않으면 그 줄이 맨 위에 오게 넘긴다. */
+    void showBar (int bar);
+
+    /** 마디를 눌렀을 때 (고치는 중이 아닐 때). bar는 0부터. */
     std::function<void (int bar)> onBarClicked;
+
+    //==============================================================================
+    // 고치기
+
+    /** 켜면 악보를 눌러 고친다. 끄면 누른 마디를 알리기만 한다 (onBarClicked). 고른 마디는 풀린다. */
+    void setEditing (bool shouldEdit);
+    bool isEditing() const noexcept                   { return editing; }
+
+    /** 찍는 칸: 박을 나눈 수 (2 = 8분음표, 4 = 16분음표, 3 = 셋잇단, 8 = 32분음표). */
+    void setGrid (int cellsPerBeat);
+    int getGrid() const noexcept                      { return grid; }
+
+    /** 고른 마디들 (0부터, 양 끝 포함). 고른 것이 없으면 false. */
+    bool getSelectedBars (int& firstBar, int& lastBar) const noexcept;
+
+    /** 마디를 고른다. firstBar가 음수면 푼다. */
+    void selectBars (int firstBar, int lastBar);
+
+    std::function<void (int note)> onNoteClicked;                         // 음표를 눌렀다. note는 Score::notes의 번호
+    std::function<void (std::int64_t tick, int step)> onSpotClicked;      // 빈 자리를 눌렀다: 찍는 칸의 틱과 오선의 자리
+    std::function<void (int note, int direction)> onNoteWheeled;          // 음표 위에서 휠을 돌렸다 (위로 +1, 아래로 -1)
+    std::function<void (int note)> onNoteRightClicked;                    // 음표를 오른쪽 단추로 눌렀다
+    std::function<void (int note, std::int64_t toTick)> onNoteDragged;    // 음표를 옆 칸으로 끌어 놓았다
+    std::function<void()> onSelectionChanged;                             // 고른 마디가 바뀌었다
+
+    /** 그 자리(이 부품 안의 좌표)에 그려진 음표의 번호. 없으면 -1. */
+    int noteAt (juce::Point<float> point) const;
+
+    /** 그 자리가 가리키는 찍는 칸의 틱과 오선의 자리. 악보 밖이면 false. */
+    bool spotAt (juce::Point<float> point, std::int64_t& tick, int& step) const;
+
+    /** 그 틱·그 자리가 그려지는 곳 (이 부품 안의 좌표). 보이는 줄이 아니어도 계산한 값을 준다. */
+    juce::Point<float> pointOf (std::int64_t tick, int step) const;
+
+    /** 그 마디의 번호 띠 가운데 (마디를 고를 때 누르는 곳). */
+    juce::Point<float> barNumberPoint (int bar) const;
 
     /** 그 폭에서 한 줄의 높이. 연주 화면이 악보 줄의 자리를 잡을 때 쓴다. */
     static int rowHeightFor (int width, int barsPerRow);
@@ -50,6 +93,10 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
@@ -58,6 +105,14 @@ private:
     {
     public:
         Playhead();
+        void paint (juce::Graphics&) override;
+    };
+
+    /** 마우스를 올린 자리에 놓일 음표를 흐리게 보인다 (끄는 동안에는 옮겨 갈 자리). */
+    class HoverMark final : public juce::Component
+    {
+    public:
+        HoverMark();
         void paint (juce::Graphics&) override;
     };
 
@@ -80,6 +135,11 @@ private:
     float barLeft (int barInRow) const noexcept;
     float xOfTick (int barInRow, double tickInBar) const noexcept;
     void updatePlayhead();
+    int barAt (juce::Point<float> point) const;                // 그 자리의 마디. 악보 밖이면 -1
+    bool isInNumberBand (juce::Point<float> point) const;      // 줄 위쪽의 마디 번호 띠인지
+    int noteAt (juce::Point<float> point, int& step) const;
+    void showHoverAt (std::int64_t tick, int step);
+    void updateHover (juce::Point<float> point);
 
     void drawRow (juce::Graphics&, int row) const;
     void drawBeat (juce::Graphics&, const hvd::LaidBeat&, float beatLeft, float beatWidth, float mid) const;
@@ -102,6 +162,18 @@ private:
     double playheadTick = -1.0;
     Metrics metrics;
     Playhead playhead;
+
+    // 고치기
+    enum class Press { none, bars, note };
+
+    bool editing = false;
+    int grid = 4;
+    int selectionFirst = -1, selectionLast = -1, selectionAnchor = -1;
+    Press press = Press::none;
+    int pressedNote = -1, pressedStep = 0;
+    juce::Point<float> pressedAt;
+    bool dragging = false;
+    HoverMark hoverMark;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ScoreView)
 };

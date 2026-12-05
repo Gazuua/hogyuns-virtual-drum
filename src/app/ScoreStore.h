@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <vector>
 
 #include "Backups.h"
 #include "core/Score.h"
@@ -48,8 +49,15 @@ public:
     /** 지금 악보를 새 이름으로 복사해 그것을 고른다. */
     juce::String duplicate (const juce::String& newName);
 
-    /** 지금 악보의 내용을 고치고 저장한다. edit가 악보를 바꾼다. 저장하지 못하면 고치기 전으로 두고 이유를 돌려준다. */
+    /** 지금 악보의 내용을 고치고 저장한다. edit가 악보를 바꾼다. 저장하지 못하면 고치기 전으로 두고 이유를 돌려준다.
+        edit가 아무것도 바꾸지 않았으면 저장하지 않고, 되돌릴 것으로도 남기지 않는다. */
     juce::String change (const std::function<void (hvd::Score&)>& edit);
+
+    /** 고치기 전으로 되돌리기와 다시 하기 (change로 고친 것만, 200번까지). 다른 악보를 고르면 되돌릴 것이 없어진다. */
+    bool canUndo() const noexcept                     { return ! undoStack.empty(); }
+    bool canRedo() const noexcept                     { return ! redoStack.empty(); }
+    juce::String undo();
+    juce::String redo();
 
     /** 지금 악보 파일을 지운다 (지우기 전의 내용은 백업으로 남는다). 고른 것은 풀린다. */
     juce::String removeCurrent();
@@ -79,6 +87,8 @@ private:
     const Info& infoOf (const juce::String& name) const;
     juce::String save (const hvd::Score& score, const juce::File& file);
     void adopt (const juce::String& name, hvd::Score score);
+    juce::String replaceCurrent (hvd::Score next);    // 지금 악보를 next로 바꿔 저장한다 (이전 내용은 백업으로)
+    void clearHistory();
 
     const juce::File folder;
     FileBackups& backups;
@@ -88,6 +98,7 @@ private:
     juce::String savedText;         // 지금 악보 파일에 마지막으로 쓴(읽은) 내용. 바뀌기 전의 것을 백업으로 남길 때 쓴다
     juce::Time savedTime;           // 그 파일의 수정 시각
     std::uint32_t serial = 0;
+    std::vector<hvd::Score> undoStack, redoStack;    // 지금 악보를 고치기 전의 모습들, 되돌린 모습들
 
     mutable std::map<juce::String, Info> infos;
 };

@@ -23,6 +23,7 @@ public:
     void tick() override;
     void pageShown() override;
     void pageHidden() override;
+    void shortcutPressed (const juce::KeyPress&) override;
     void resized() override;
     void paint (juce::Graphics&) override;
 
