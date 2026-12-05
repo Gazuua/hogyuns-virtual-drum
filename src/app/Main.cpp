@@ -2529,7 +2529,7 @@ public:
         // --press는 찍기 전에 누를 키 이름이다(예: Pedal1). 주지 않으면 Space, J, D를 누른다.
         // --footswitch는 풋스위치가 꽂혀 있는 것으로 친다. --track <음악>은 그 곡을 반주로 열어 3분의 1쯤에 둔다.
         // --size <가로x세로>는 창 크기(기본 1120x760, 가장 작은 창은 1000x680).
-        // --state <상태,상태>는 찍기 전에 만들 화면 상태다: tiles(연주 화면 타일 보기), edit(배치 편집), notice(문제 띠 한 줄).
+        // --state <상태,상태>는 찍기 전에 만들 화면 상태다: tiles(연주 화면 타일 보기), edit(배치 편집), notice(문제 띠 한 줄), drumless(반주 화면의 [드럼 빼기]).
         if (const auto index = args.indexOf ("--screenshot"); index >= 0)
         {
             const auto pageIndex = args.indexOf ("--page");
@@ -3932,6 +3932,8 @@ private:
                 done = pressButton (page, ko ("배치 편집"));
             else if (state == "notice")
                 done = (headless->getSession().giveUpMouseTakeover(), true);    // 마우스 맡기기를 그만두면 문제 띠에 한 줄이 뜬다
+            else if (state == "drumless")
+                done = (headless->getSession().setDrumless (true), true);    // --track으로 준 곡의 드럼 뺀 반주로 바꾼다 (없으면 만들기 시작한다)
 
             if (! done)
             {

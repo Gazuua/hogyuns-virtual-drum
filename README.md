@@ -105,7 +105,7 @@ pwsh scripts/test.ps1           # 코어 자동 테스트 (JUCE와 앱은 빌드
 실행 파일은 `build/release/HogyunsVirtualDrum_artefacts/Release/HogyunsVirtualDrum.exe`입니다. 저장소의 `kits/`와 `keymaps/`를 읽으므로 그 자리에서 실행합니다.
 
 - `--selftest <보고서.txt>`: 창 없이 주요 기능 검사(약 20초, 소리 없음). 오디오 장치를 못 열면 장치가 있어야 하는 검사를 건너뛰고 종료 코드 3으로 끝납니다.
-- `--screenshot <파일.png> --page play|kit|keys|mixer|track|practice [--track <음악>] [--size <가로x세로>] [--state tiles,edit,notice]`: 화면을 PNG로 저장.
+- `--screenshot <파일.png> --page play|kit|keys|mixer|track|practice [--track <음악>] [--size <가로x세로>] [--state tiles,edit,notice,drumless]`: 화면을 PNG로 저장.
 - `--loudness <보고서.txt> [--kit <킷>] [--match <킷> | --targets] [--pads <id,id>] [--apply] [--layers]`: 패드마다 실제로 치는 세기로 쳐서 크기를 재고 음량을 맞춥니다.
 - `--video <보고서.txt> --out <파일.mp4> [--log <연주 로그>] [--take <번호> [--song-from <초> --song-to <초>] | --from <초> --to <초>] [--size <가로x세로>] [--fps <30|60>]`: 연주 로그의 한 구간을 영상으로 만듭니다. 세로가 더 긴 크기를 주면 세로 영상의 배치로 그립니다.
 
