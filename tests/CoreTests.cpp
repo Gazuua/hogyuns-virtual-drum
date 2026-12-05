@@ -28,6 +28,8 @@
 #include "core/Performer.h"
 #include "core/PracticeStats.h"
 #include "core/Replay.h"
+#include "core/Score.h"
+#include "core/ScoreQuantize.h"
 #include "core/SpeedTrainer.h"
 #include "core/SpscQueue.h"
 #include "core/StandardPads.h"
@@ -4290,6 +4292,683 @@ void testTempoFit()
     }
 }
 
+hvd::ScoreNote makeNote (std::int64_t tick, const char* pad, std::uint8_t flags = 0, int numExtras = 0)
+{
+    hvd::ScoreNote note;
+    note.tick = tick;
+    note.pad = pad;
+    note.flags = flags;
+    note.extras.assign (static_cast<std::size_t> (numExtras), hvd::ScoreExtraHit { 30.0f, 0.5f });
+    return note;
+}
+
+void testScoreModel()
+{
+    CHECK (hvd::ticksPerBeat == 960);
+
+    // 빈 악보: 템포 120, 4/4, 마디 하나
+    hvd::Score score;
+    CHECK (score.tempo.isValid() && score.beatsPerBar() == 4 && score.ticksPerBar() == 3840);
+    CHECK (! score.hasSong() && score.barCount() == 1);
+
+    // 틱이 든 마디. 틱 0 앞은 음수 마디다.
+    CHECK (score.barOfTick (0) == 0 && score.barOfTick (3839) == 0 && score.barOfTick (3840) == 1);
+    CHECK (score.barOfTick (-1) == -1 && score.barOfTick (-3840) == -1 && score.barOfTick (-3841) == -2);
+
+    // 마디 수: numBars와 음표가 놓인 마지막 마디 가운데 큰 쪽
+    score.numBars = 5;
+    CHECK (score.barCount() == 5);
+    score.notes.push_back (makeNote (7 * 3840 + 240, "snare"));
+    CHECK (score.barCount() == 8);
+    score.numBars = 12;
+    CHECK (score.barCount() == 12);
+
+    // 첫 박 앞의 음표만 있으면 마디 하나
+    hvd::Score pickup;
+    pickup.notes.push_back (makeNote (-480, "kick"));
+    CHECK (pickup.barCount() == 1 && pickup.barOfTick (pickup.notes[0].tick) == -1);
+
+    // 3/4: 마디 하나가 세 박. 박 수가 0 이하면 1로 본다.
+    hvd::Score waltz;
+    waltz.tempo.beatsPerBar = 3;
+    CHECK (waltz.ticksPerBar() == 2880 && waltz.barOfTick (2879) == 0 && waltz.barOfTick (2880) == 1);
+    waltz.tempo.beatsPerBar = 0;
+    CHECK (waltz.beatsPerBar() == 1 && waltz.ticksPerBar() == 960);
+
+    // 틱과 곡 안의 시각: 120 BPM, 1초가 첫 박
+    hvd::Score song;
+    song.songFile = "song.mp3";
+    song.tempo = hvd::TempoMap (120.0, 1.0);
+    CHECK (song.hasSong());
+    CHECK (isNear (static_cast<float> (song.secondsOfTick (0.0)), 1.0f) && isNear (static_cast<float> (song.secondsOfTick (960.0)), 1.5f));
+    CHECK (isNear (static_cast<float> (song.secondsOfTick (-960.0)), 0.5f) && isNear (static_cast<float> (song.secondsOfTick (240.0)), 1.125f));
+    CHECK (isNear (static_cast<float> (song.tickOfSeconds (2.0)), 1920.0f, 1.0e-3f) && isNear (static_cast<float> (song.tickOfSeconds (0.0)), -1920.0f, 1.0e-3f));
+
+    for (const auto tick : { -3840.0, 0.0, 320.0, 12345.0 })
+        CHECK (isNear (static_cast<float> (song.tickOfSeconds (song.secondsOfTick (tick))), static_cast<float> (tick), 1.0e-2f));
+
+    // 줄 세우기: 틱 순, 같은 틱에서는 패드 순. 틱과 패드가 같은 것은 넣은 순서 그대로.
+    hvd::Score mixed;
+    mixed.notes.push_back (makeNote (480, "snare"));
+    mixed.notes.push_back (makeNote (0, "kick"));
+    mixed.notes.push_back (makeNote (480, "hihat_closed"));
+    mixed.notes.push_back (makeNote (0, "hihat_closed", hvd::ScoreNote::accent));
+    mixed.notes.push_back (makeNote (0, "hihat_closed", hvd::ScoreNote::ghost));
+    mixed.notes.push_back (makeNote (-240, "tom_low"));
+    mixed.sortNotes();
+
+    CHECK (mixed.notes[0].tick == -240 && mixed.notes[0].pad == "tom_low");
+    CHECK (mixed.notes[1].tick == 0 && mixed.notes[1].pad == "hihat_closed" && mixed.notes[1].flags == hvd::ScoreNote::accent);
+    CHECK (mixed.notes[2].tick == 0 && mixed.notes[2].pad == "hihat_closed" && mixed.notes[2].flags == hvd::ScoreNote::ghost);
+    CHECK (mixed.notes[3].tick == 0 && mixed.notes[3].pad == "kick");
+    CHECK (mixed.notes[4].tick == 480 && mixed.notes[4].pad == "hihat_closed" && mixed.notes[5].pad == "snare");
+}
+
+/** 정박 보정 검사에 쓰는 연주: 박 격자의 칸에 친 것(흔들림과 늦음을 얹는다)과 그것이 놓여야 할 칸. */
+struct PlayedPattern
+{
+    PlayedPattern (double bpm, double firstBeat, double jitter = 0.0, double late = 0.0)
+        : tempo (bpm, firstBeat), jitterMs (jitter), lateMs (late)
+    {
+    }
+
+    /** tick 자리에 pad를 친다. ±jitterMs 안에서 고르게 흔들고 lateMs만큼 늦춘다. */
+    void add (std::int64_t tick, const char* pad, float velocity = 1.0f)
+    {
+        state = state * 1664525u + 1013904223u;
+        const auto wobble = (static_cast<double> (state >> 8) / 8388608.0 - 1.0) * jitterMs;
+
+        hits.push_back ({ tempo.secondsAt (static_cast<double> (tick) / hvd::ticksPerBeat) + (wobble + lateMs) * 0.001, pad, velocity, false });
+        expected.push_back (makeNote (tick, pad));
+    }
+
+    /** 8비트 한 마디: 하이햇 8분음표, 킥 1·3박(홀수 마디는 3박 뒤 8분음표에도), 스네어 2·4박. */
+    void addEightBeatBar (int bar)
+    {
+        const auto start = static_cast<std::int64_t> (bar) * 4 * hvd::ticksPerBeat;
+
+        for (int i = 0; i < 8; ++i)
+            add (start + i * 480, "hihat_closed", 0.9f);
+
+        add (start, "kick");
+        add (start + 1920, "kick");
+        add (start + 960, "snare");
+        add (start + 2880, "snare");
+
+        if (bar % 2 == 1)
+            add (start + 2400, "kick");
+    }
+
+    hvd::TempoMap tempo;
+    double jitterMs, lateMs;
+    std::uint32_t state = 0x2468ace1u;
+    std::vector<hvd::PlayedHit> hits;
+    std::vector<hvd::ScoreNote> expected;    // 틱과 패드만 쓴다
+};
+
+const hvd::ScoreNote* findNote (const std::vector<hvd::ScoreNote>& notes, std::int64_t tick, std::string_view pad)
+{
+    for (const auto& note : notes)
+        if (note.tick == tick && note.pad == pad)
+            return &note;
+
+    return nullptr;
+}
+
+/** 놓여야 할 칸마다 음표가 있고 다른 음표는 없는지. */
+bool allInPlace (const hvd::QuantizeResult& result, const PlayedPattern& pattern)
+{
+    if (result.notes.size() != pattern.expected.size())
+        return false;
+
+    for (const auto& note : pattern.expected)
+        if (findNote (result.notes, note.tick, note.pad) == nullptr)
+            return false;
+
+    return true;
+}
+
+/** 모든 음표의 틱이 step의 배수인지. */
+bool allOnGrid (const std::vector<hvd::ScoreNote>& notes, int step)
+{
+    return std::all_of (notes.begin(), notes.end(), [step] (const hvd::ScoreNote& note) { return note.tick % step == 0; });
+}
+
+void testQuantize()
+{
+    using hvd::ScoreNote;
+    const auto has = [] (const ScoreNote* note, std::uint8_t flag) { return note != nullptr && (note->flags & flag) != 0; };
+
+    // 120 BPM의 8비트를 ±15ms 흔들어 친 것 (곡은 1초에서 시작): 모두 제 칸에 놓이고 애매한 것이 없다.
+    {
+        PlayedPattern pattern (120.0, 1.0, 15.0);
+
+        for (int bar = 0; bar < 4; ++bar)
+            pattern.addEightBeatBar (bar);
+
+        const auto result = hvd::quantizeHits (pattern.hits, pattern.tempo);
+        CHECK (allInPlace (result, pattern));
+        CHECK (result.numUncertain == 0 && result.numMerged == 0 && std::abs (result.leanMs) < 5.0);
+
+        // 틱 순, 같은 틱에서는 패드 순. 세게 한 번씩 친 것이라 표시도 뒤따르는 타격도 없다.
+        const auto inOrder = std::is_sorted (result.notes.begin(), result.notes.end(), [] (const ScoreNote& a, const ScoreNote& b)
+        {
+            return a.tick != b.tick ? a.tick < b.tick : a.pad < b.pad;
+        });
+        const auto plain = std::all_of (result.notes.begin(), result.notes.end(), [] (const ScoreNote& note) { return note.flags == 0 && note.extras.empty(); });
+        CHECK (inOrder && plain);
+
+        // 순서를 섞어 주어도 같다. 시각이 수가 아닌 타격은 버린다.
+        auto shuffled = pattern.hits;
+        std::reverse (shuffled.begin(), shuffled.end());
+        shuffled.push_back ({ std::numeric_limits<double>::quiet_NaN(), "snare", 1.0f, false });
+
+        const auto again = hvd::quantizeHits (shuffled, pattern.tempo);
+        CHECK (allInPlace (again, pattern) && isNear (static_cast<float> (again.leanMs), static_cast<float> (result.leanMs)));
+
+        // 틱이 정수로 떨어지지 않는 칸 수(7)는 16분음표(4)로 본다
+        hvd::QuantizeOptions options;
+        options.division = 7;
+        CHECK (allInPlace (hvd::quantizeHits (pattern.hits, pattern.tempo, options), pattern));
+    }
+
+    // 한결같이 12ms 늦게 친 것: 그만큼을 치우침으로 재서 뺀다. 빼지 않아도 놓이는 칸은 같다.
+    {
+        PlayedPattern pattern (120.0, 1.0, 0.0, 12.0);
+
+        for (int bar = 0; bar < 4; ++bar)
+            pattern.addEightBeatBar (bar);
+
+        const auto result = hvd::quantizeHits (pattern.hits, pattern.tempo);
+        CHECK (allInPlace (result, pattern) && isNear (static_cast<float> (result.leanMs), 12.0f, 0.01f));
+
+        hvd::QuantizeOptions options;
+        options.removeLean = false;
+
+        const auto kept = hvd::quantizeHits (pattern.hits, pattern.tempo, options);
+        CHECK (allInPlace (kept, pattern) && kept.leanMs == 0.0 && kept.numUncertain == 0);
+    }
+
+    // 150 BPM(16분음표 한 칸 100ms)에서 40ms 일찍: 빼면 애매한 것이 없고, 빼지 않으면 모두 애매하다 (칸의 40%).
+    {
+        PlayedPattern pattern (150.0, 0.0, 0.0, -40.0);
+        pattern.addEightBeatBar (0);
+        pattern.addEightBeatBar (1);
+
+        const auto result = hvd::quantizeHits (pattern.hits, pattern.tempo);
+        CHECK (allInPlace (result, pattern) && result.numUncertain == 0 && isNear (static_cast<float> (result.leanMs), -40.0f, 0.01f));
+
+        hvd::QuantizeOptions options;
+        options.removeLean = false;
+
+        const auto kept = hvd::quantizeHits (pattern.hits, pattern.tempo, options);
+        CHECK (allInPlace (kept, pattern) && kept.numUncertain == static_cast<int> (kept.notes.size()));
+    }
+
+    // 여덟 번보다 적게 친 것에서는 치우침을 재지 않는다
+    {
+        PlayedPattern pattern (120.0, 0.0, 0.0, 30.0);
+
+        for (int i = 0; i < 7; ++i)
+            pattern.add (i * 960, i % 2 == 0 ? "kick" : "snare");
+
+        const auto few = hvd::quantizeHits (pattern.hits, pattern.tempo);
+        CHECK (allInPlace (few, pattern) && few.leanMs == 0.0);
+
+        pattern.add (7 * 960, "snare");
+        const auto enough = hvd::quantizeHits (pattern.hits, pattern.tempo);
+        CHECK (allInPlace (enough, pattern) && isNear (static_cast<float> (enough.leanMs), 30.0f, 0.01f));
+    }
+
+    // 칸(125ms)의 40% 늦은 타격은 제 칸에 놓이되 애매하다. 60% 늦은 타격은 다음 칸이다 (그 칸에서 40% 이르다).
+    // 애매한 것은 칸의 35%를 넘게 벗어난 것이다.
+    {
+        PlayedPattern pattern (120.0, 0.0);
+        pattern.addEightBeatBar (0);
+        pattern.addEightBeatBar (1);
+
+        const auto beat = [&pattern] (double beats) { return pattern.tempo.secondsAt (beats); };
+        pattern.hits.push_back ({ beat (0.25) + 0.050, "tom_high", 1.0f, false });
+        pattern.hits.push_back ({ beat (1.25) + 0.075, "tom_mid", 1.0f, false });
+        pattern.hits.push_back ({ beat (2.25) + 0.0425, "tom_floor", 1.0f, false });    // 34%
+        pattern.hits.push_back ({ beat (3.25) + 0.045, "tom_low", 1.0f, false });       // 36%
+
+        const auto result = hvd::quantizeHits (pattern.hits, pattern.tempo);
+        CHECK (result.notes.size() == pattern.expected.size() + 4 && result.numUncertain == 3 && result.leanMs == 0.0);
+        CHECK (has (findNote (result.notes, 240, "tom_high"), ScoreNote::uncertain));
+        CHECK (has (findNote (result.notes, 1440, "tom_mid"), ScoreNote::uncertain));
+        CHECK (findNote (result.notes, 2160, "tom_floor") != nullptr && ! has (findNote (result.notes, 2160, "tom_floor"), ScoreNote::uncertain));
+        CHECK (has (findNote (result.notes, 3120, "tom_low"), ScoreNote::uncertain));
+    }
+
+    // 같은 칸에 같은 패드를 두 번 치면 센 쪽 하나만 남긴다 (세게-여리게는 플램이 아니다). 패드가 다르면 둘 다 남는다.
+    {
+        const hvd::TempoMap tempo (120.0, 0.0);
+        const auto result = hvd::quantizeHits ({ { 0.480, "snare", 0.6f, false }, { 0.530, "snare", 0.9f, false }, { 0.530, "kick", 1.0f, false },
+                                                 { 1.490, "snare", 0.9f, false }, { 1.515, "snare", 0.6f, false } }, tempo);
+        CHECK (result.notes.size() == 3 && result.numMerged == 2);
+
+        const auto* first = findNote (result.notes, 960, "snare");
+        const auto* second = findNote (result.notes, 2880, "snare");
+        CHECK (first != nullptr && second != nullptr && findNote (result.notes, 960, "kick") != nullptr);
+
+        if (first != nullptr && second != nullptr)
+        {
+            CHECK (isNear (first->velocity, 0.9f) && first->flags == 0);
+            CHECK (isNear (second->velocity, 0.9f) && second->flags == 0);
+        }
+    }
+
+    // 플램: 같은 칸에 여리게-세게로 40ms 안에 이어 친 것은 뒤의 것 하나에 표시를 단다. 합친 것으로 세지 않는다.
+    {
+        const hvd::TempoMap tempo (120.0, 0.0);
+        const auto result = hvd::quantizeHits ({ { 0.972, "snare", 0.35f, false }, { 1.002, "snare", 1.0f, false },
+                                                 // 셋을 이어 친 것
+                                                 { 1.985, "tom_high", 0.3f, false }, { 2.005, "tom_high", 0.5f, false }, { 2.025, "tom_high", 0.9f, false },
+                                                 // 40ms보다 벌어진 것은 플램이 아니다: 센 쪽만 남기고 합친 것으로 센다
+                                                 { 2.975, "kick", 0.4f, false }, { 3.020, "kick", 1.0f, false } }, tempo);
+        CHECK (result.notes.size() == 3 && result.numMerged == 1);
+
+        const auto* snare = findNote (result.notes, 1920, "snare");
+        const auto* tom = findNote (result.notes, 3840, "tom_high");
+        const auto* kick = findNote (result.notes, 5760, "kick");
+        CHECK (snare != nullptr && snare->flags == ScoreNote::flam && isNear (snare->velocity, 1.0f));
+        CHECK (tom != nullptr && tom->flags == ScoreNote::flam && isNear (tom->velocity, 0.9f));
+        CHECK (kick != nullptr && kick->flags == 0 && isNear (kick->velocity, 1.0f));
+    }
+
+    // 다른 칸에 놓인 둘은 40ms 안이어도 따로 둔다 (200 BPM, 한 칸 75ms). 같은 칸이면 플램이다.
+    {
+        const hvd::TempoMap tempo (200.0, 0.0);
+        const auto apart = hvd::quantizeHits ({ { 0.330, "snare", 0.4f, false }, { 0.365, "snare", 1.0f, false } }, tempo);
+        CHECK (apart.notes.size() == 2 && apart.numUncertain == 1 && apart.numMerged == 0);
+
+        if (apart.notes.size() == 2)
+        {
+            CHECK (apart.notes[0].tick == 960 && apart.notes[0].flags == (ScoreNote::uncertain | ScoreNote::ghost));
+            CHECK (apart.notes[1].tick == 1200 && apart.notes[1].flags == 0);
+        }
+
+        const auto flam = hvd::quantizeHits ({ { 0.290, "snare", 0.4f, false }, { 0.320, "snare", 1.0f, false } }, tempo);
+        CHECK (flam.notes.size() == 1 && flam.notes[0].tick == 960 && flam.notes[0].flags == ScoreNote::flam && flam.numMerged == 0);
+    }
+
+    // 키 하나로 치는 플램과 드래그: 누른 때 꾸밈음이 나고 본음은 이어서 나온다. 음표 하나에 표시를 달고 세기는 본음의 것.
+    {
+        const hvd::TempoMap tempo (120.0, 0.0);
+        const auto result = hvd::quantizeHits ({ { 1.0, "snare", 0.35f, false }, { 1.028, "snare", 1.0f, true },
+                                                 { 2.0, "tom_high", 0.3f, false }, { 2.02475, "tom_high", 0.345f, true }, { 2.055, "tom_high", 1.0f, true } }, tempo);
+        CHECK (result.notes.size() == 2);
+
+        const auto* flam = findNote (result.notes, 1920, "snare");
+        const auto* drag = findNote (result.notes, 3840, "tom_high");
+        CHECK (flam != nullptr && flam->flags == ScoreNote::flam && isNear (flam->velocity, 1.0f) && flam->extras.empty());
+        CHECK (drag != nullptr && drag->flags == ScoreNote::flam && isNear (drag->velocity, 1.0f) && drag->extras.empty());
+
+        // 본음은 앞 타격의 50ms 안에 나야 한다: 45ms 뒤는 플램, 55ms 뒤는 뒤따르는 타격이다.
+        const auto soon = hvd::quantizeHits ({ { 1.0, "snare", 0.4f, false }, { 1.045, "snare", 1.0f, true } }, tempo);
+        const auto late = hvd::quantizeHits ({ { 1.0, "snare", 0.4f, false }, { 1.055, "snare", 1.0f, true } }, tempo);
+        CHECK (soon.notes.size() == 1 && soon.notes[0].flags == ScoreNote::flam && soon.notes[0].extras.empty());
+        CHECK (late.notes.size() == 1 && late.notes[0].flags == ScoreNote::ghost && late.notes[0].extras.size() == 1);
+    }
+
+    // 이어서 낸 타격은 칸에 놓지 않고 같은 패드의 바로 앞 음표에 붙인다.
+    {
+        const hvd::TempoMap tempo (120.0, 0.0);
+        std::vector<hvd::PlayedHit> hits;
+
+        // 더블: 85ms 뒤에 한 번 더
+        hits.push_back ({ 1.0, "snare", 1.0f, false });
+        hits.push_back ({ 1.085, "snare", 0.8f, true });
+
+        // 버즈 롤: 손 스트로크마다 잘게 튄다. 둘째 스트로크(85ms 뒤)부터는 그것도 이어서 낸 것이다.
+        const double buzzAfter[] = { 0.024, 0.044, 0.060, 0.085, 0.109, 0.129 };
+        const float buzzVelocity[] = { 0.40f, 0.29f, 0.21f, 0.57f, 0.41f, 0.30f };
+        hits.push_back ({ 2.0, "snare", 0.55f, false });
+
+        for (std::size_t i = 0; i < std::size (buzzAfter); ++i)
+            hits.push_back ({ 2.0 + buzzAfter[i], "snare", buzzVelocity[i], true });
+
+        // 스웰: 60ms마다 점점 세게 1.5초 동안. 0.5초가 넘어도 줄줄이 이어진 것은 모두 붙는다.
+        hits.push_back ({ 4.0, "crash1", 0.2f, false });
+
+        for (int i = 1; i <= 25; ++i)
+            hits.push_back ({ 4.0 + i * 0.060, "crash1", 0.2f + 0.03f * static_cast<float> (i), true });
+
+        // 붙일 음표가 없는 것은 버린다: 사람이 친 적이 없는 패드, 0.5초 넘게 끊겼다가 나온 것과 거기에 이어진 것
+        hits.push_back ({ 3.0, "tom_floor", 0.8f, true });
+        hits.push_back ({ 6.5, "snare", 0.8f, true });
+        hits.push_back ({ 6.56, "snare", 0.8f, true });
+
+        // 0.45초 뒤는 붙고, 거기서 0.55초 뒤는 버린다
+        hits.push_back ({ 8.0, "kick", 1.0f, false });
+        hits.push_back ({ 8.45, "kick", 0.7f, true });
+        hits.push_back ({ 9.0, "kick", 0.7f, true });
+
+        const auto result = hvd::quantizeHits (hits, tempo);
+        CHECK (result.notes.size() == 4 && result.numMerged == 0 && result.numUncertain == 0);
+
+        const auto* kick = findNote (result.notes, 15360, "kick");
+        CHECK (kick != nullptr && kick->extras.size() == 1 && isNear (kick->extras[0].afterMs, 450.0f, 0.01f));
+
+        const auto* doubled = findNote (result.notes, 1920, "snare");
+        CHECK (doubled != nullptr && doubled->flags == 0 && isNear (doubled->velocity, 1.0f) && doubled->extras.size() == 1);
+
+        if (doubled != nullptr && doubled->extras.size() == 1)
+            CHECK (isNear (doubled->extras[0].afterMs, 85.0f, 0.01f) && isNear (doubled->extras[0].velocity, 0.8f));
+
+        const auto* buzz = findNote (result.notes, 3840, "snare");
+        CHECK (buzz != nullptr && buzz->flags == 0 && isNear (buzz->velocity, 0.55f) && buzz->extras.size() == 6);
+
+        if (buzz != nullptr && buzz->extras.size() == 6)
+        {
+            CHECK (isNear (buzz->extras[0].afterMs, 24.0f, 0.01f) && isNear (buzz->extras[5].afterMs, 129.0f, 0.01f));
+            CHECK (isNear (buzz->extras[3].afterMs, 85.0f, 0.01f) && isNear (buzz->extras[3].velocity, 0.57f));
+        }
+
+        const auto* swell = findNote (result.notes, 7680, "crash1");
+        CHECK (swell != nullptr && swell->flags == ScoreNote::ghost && isNear (swell->velocity, 0.2f) && swell->extras.size() == 25);
+
+        if (swell != nullptr && swell->extras.size() == 25)
+            CHECK (isNear (swell->extras[0].afterMs, 60.0f, 0.01f) && isNear (swell->extras[24].afterMs, 1500.0f, 0.01f));
+    }
+
+    // 50ms보다 촘촘하게 점점 세지며 길게 이어지는 것은 롤이다: 플램으로 보지 않는다.
+    {
+        std::vector<hvd::PlayedHit> hits;
+        hits.push_back ({ 1.0, "ride", 0.2f, false });
+
+        for (int i = 1; i <= 8; ++i)
+            hits.push_back ({ 1.0 + i * 0.0375, "ride", 0.2f + 0.05f * static_cast<float> (i), true });
+
+        const auto result = hvd::quantizeHits (hits, hvd::TempoMap (120.0, 0.0));
+        CHECK (result.notes.size() == 1);
+
+        if (result.notes.size() == 1)
+            CHECK (result.notes[0].flags == ScoreNote::ghost && isNear (result.notes[0].velocity, 0.2f) && result.notes[0].extras.size() == 8);
+    }
+
+    // 같은 칸에서 합쳐져 사라진 타격에 이어진 것은 남은 음표에 붙는다. 남은 음표보다 먼저 난 것은 버린다.
+    {
+        const hvd::TempoMap tempo (120.0, 0.0);
+        const auto result = hvd::quantizeHits ({ { 0.990, "snare", 0.9f, false }, { 1.040, "snare", 0.6f, false }, { 1.125, "snare", 0.5f, true },
+                                                 { 2.990, "kick", 0.6f, false }, { 3.020, "kick", 0.4f, true }, { 3.040, "kick", 0.9f, false } }, tempo);
+        CHECK (result.notes.size() == 2 && result.numMerged == 2);
+
+        const auto* snare = findNote (result.notes, 1920, "snare");
+        const auto* kick = findNote (result.notes, 5760, "kick");
+        CHECK (snare != nullptr && isNear (snare->velocity, 0.9f) && snare->extras.size() == 1);
+        CHECK (kick != nullptr && isNear (kick->velocity, 0.9f) && kick->extras.empty() && kick->flags == 0);
+
+        if (snare != nullptr && snare->extras.size() == 1)
+            CHECK (isNear (snare->extras[0].afterMs, 135.0f, 0.01f) && isNear (snare->extras[0].velocity, 0.5f));
+
+        // 세기가 같으면 먼저 친 것이 남는다
+        const auto tie = hvd::quantizeHits ({ { 0.990, "snare", 0.9f, false }, { 1.010, "snare", 0.5f, true }, { 1.045, "snare", 0.9f, false } }, tempo);
+        CHECK (tie.notes.size() == 1 && tie.numMerged == 1 && tie.notes[0].extras.size() == 1 && tie.notes[0].flags == 0);
+    }
+
+    // 셋잇단 필인이 든 박만 3칸으로 놓는다 (120 BPM, ±10ms). 곧은 박은 그대로다.
+    {
+        PlayedPattern pattern (120.0, 0.5, 10.0);
+
+        for (int bar = 0; bar < 4; ++bar)
+        {
+            const auto start = static_cast<std::int64_t> (bar) * 3840;
+
+            // 1 ~ 3박: 하이햇 8분음표, 킥과 스네어. 2박에는 스네어 고스트를 16분음표 엇박(e, a)에도 친다.
+            for (int i = 0; i < 6; ++i)
+                pattern.add (start + i * 480, "hihat_closed", 0.9f);
+
+            pattern.add (start, "kick");
+            pattern.add (start + 960, "snare");
+            pattern.add (start + 1200, "snare", 0.4f);
+            pattern.add (start + 1680, "snare", 0.4f);
+            pattern.add (start + 1920, "kick");
+
+            // 4박: 셋잇단 필인 (박, 1/3, 2/3)
+            pattern.add (start + 2880, "snare");
+            pattern.add (start + 3200, "tom_high");
+            pattern.add (start + 3520, "tom_floor");
+        }
+
+        const auto result = hvd::quantizeHits (pattern.hits, pattern.tempo);
+        CHECK (allInPlace (result, pattern) && result.numMerged == 0);
+
+        // 셋잇단을 받지 않으면 필인도 가까운 16분음표 자리로 간다
+        hvd::QuantizeOptions options;
+        options.allowTriplets = false;
+
+        const auto straight = hvd::quantizeHits (pattern.hits, pattern.tempo, options);
+        CHECK (straight.notes.size() == pattern.expected.size() && allOnGrid (straight.notes, 240));
+        CHECK (findNote (straight.notes, 2880 + 240, "tom_high") != nullptr && findNote (straight.notes, 2880 + 720, "tom_floor") != nullptr);
+    }
+
+    // 셋잇단 판단의 기준
+    {
+        hvd::QuantizeOptions options;
+        options.removeLean = false;
+
+        // 박, 1/3 자리보다 early초 이르게, 2/3 자리보다 early초 늦게 (둘 다 16분음표 자리 쪽으로) 친 한 박이 3칸으로 놓이는지
+        const auto goesTriplet = [&options] (double bpm, double early)
+        {
+            const auto beat = 60.0 / bpm;
+            const auto result = hvd::quantizeHits ({ { 0.0, "snare", 1.0f, false }, { beat / 3.0 - early, "snare", 1.0f, false },
+                                                     { beat * 2.0 / 3.0 + early, "snare", 1.0f, false } }, hvd::TempoMap (bpm, 0.0), options);
+            return result.notes.size() == 3 && result.notes[1].tick == 320 && result.notes[2].tick == 640;
+        };
+
+        // 120 BPM (두 격자의 자리 사이 41.7ms): 셋잇단 쪽 벗어남이 16분음표 쪽의 60% 아래여야 한다. 15.6ms까지다.
+        CHECK (goesTriplet (120.0, 0.0) && goesTriplet (120.0, 0.014) && ! goesTriplet (120.0, 0.017));
+
+        // 190 BPM (26.3ms): 사이가 40ms보다 좁은 만큼 기준이 낮아진다 (39%). 7.4ms까지다 (60%였다면 9.8ms).
+        CHECK (goesTriplet (190.0, 0.0) && goesTriplet (190.0, 0.006) && ! goesTriplet (190.0, 0.009));
+
+        // 어느 격자로 놓아도 박 위인 타격은 견주는 데 넣지 않는다: 박을 15ms 늦게 쳐도 나머지 둘로만 정한다.
+        const auto late = hvd::quantizeHits ({ { 0.015, "snare", 1.0f, false }, { 0.5 / 3.0 - 0.015, "snare", 1.0f, false }, { 1.0 / 3.0 + 0.015, "snare", 1.0f, false } },
+                                             hvd::TempoMap (120.0, 0.0), options);
+        CHECK (late.notes.size() == 3 && late.notes[0].tick == 0 && late.notes[1].tick == 320 && late.notes[2].tick == 640);
+
+        // 셋잇단의 둘째 자리와 셋째 자리(박의 1/3, 2/3)에 모두 타격이 있어야 3칸으로 놓는다.
+        // 한 자리뿐이면 둘이 함께 쳤어도 놓지 않는다 (셔플의 한 박, 킥과 크래시의 당김음).
+        const hvd::TempoMap tempo (120.0, 0.0);
+        const auto one = hvd::quantizeHits ({ { 0.0, "ride", 1.0f, false }, { 1.0 / 3.0, "ride", 1.0f, false }, { 1.0 / 3.0, "kick", 1.0f, false } }, tempo, options);
+        CHECK (one.notes.size() == 3 && findNote (one.notes, 720, "ride") != nullptr && findNote (one.notes, 720, "kick") != nullptr);
+
+        const auto both = hvd::quantizeHits ({ { 1.0 / 6.0, "tom_high", 1.0f, false }, { 1.0 / 3.0, "tom_floor", 1.0f, false } }, tempo, options);
+        CHECK (both.notes.size() == 2 && findNote (both.notes, 320, "tom_high") != nullptr && findNote (both.notes, 640, "tom_floor") != nullptr);
+
+        // 32분음표 칸에서는 두 격자의 자리가 더 가깝다 (박의 1/24): 20ms보다 좁으면 가르지 않는다.
+        options.division = 8;
+
+        const auto secondTickAt = [&options] (double bpm)
+        {
+            const auto beat = 60.0 / bpm;
+            const auto result = hvd::quantizeHits ({ { 0.0, "snare", 1.0f, false }, { beat / 3.0, "snare", 1.0f, false }, { beat * 2.0 / 3.0, "snare", 1.0f, false } },
+                                                   hvd::TempoMap (bpm, 0.0), options);
+            return result.notes.size() == 3 ? result.notes[1].tick : -1;
+        };
+
+        CHECK (secondTickAt (120.0) == 320);    // 20.8ms
+        CHECK (secondTickAt (150.0) == 360);    // 16.7ms: 가까운 32분음표 자리로
+    }
+
+    // 빠른 곡의 곧은 16분음표는 ±15ms 흔들려도 셋잇단으로 가지 않는다.
+    for (const auto bpm : { 190.0, 205.0 })
+    {
+        PlayedPattern pattern (bpm, 0.3, 15.0);
+
+        for (int bar = 0; bar < 8; ++bar)
+        {
+            const auto start = static_cast<std::int64_t> (bar) * 3840;
+
+            // 1박: 하이햇 16분음표 넷
+            for (int i = 0; i < 4; ++i)
+                pattern.add (start + i * 240, "hihat_closed", 0.9f);
+
+            pattern.add (start, "kick");
+
+            // 2 ~ 4박: 8분음표 엇박 없이 16분음표 엇박(e, a)만 치는 박. 셋잇단 자리와 가장 헷갈린다.
+            pattern.add (start + 960, "snare");
+            pattern.add (start + 1200, "kick");
+            pattern.add (start + 1680, "kick");
+
+            pattern.add (start + 1920, "kick");
+            pattern.add (start + 2160, "snare", 0.4f);
+            pattern.add (start + 2640, "snare", 0.4f);
+
+            pattern.add (start + 3120, "tom_high");
+            pattern.add (start + 3120, "kick");
+            pattern.add (start + 3600, "tom_floor");
+            pattern.add (start + 3600, "kick");
+        }
+
+        const auto result = hvd::quantizeHits (pattern.hits, pattern.tempo);
+        CHECK (allInPlace (result, pattern));
+    }
+
+    // 8분음표(2)로 놓으면 16분음표 자리에 친 것도 가까운 8분음표 칸으로 간다.
+    {
+        PlayedPattern pattern (120.0, 0.0, 15.0);
+
+        for (int i = 0; i < 16; ++i)
+            pattern.add (i * 480, i % 4 == 2 ? "snare" : "hihat_closed");
+
+        pattern.hits.push_back ({ pattern.tempo.secondsAt (0.25) - 0.020, "tom_high", 1.0f, false });    // 16분음표 엇박보다 조금 이르게
+
+        hvd::QuantizeOptions options;
+        options.division = 2;
+
+        const auto result = hvd::quantizeHits (pattern.hits, pattern.tempo, options);
+        CHECK (result.notes.size() == pattern.expected.size() + 1 && allOnGrid (result.notes, 480));
+        CHECK (has (findNote (result.notes, 0, "tom_high"), ScoreNote::uncertain) && result.numUncertain == 1);
+    }
+
+    // 32분음표(8): 100 BPM에서 한 칸 75ms. 16분음표로 놓으면 사이의 것이 옆 칸과 합쳐진다.
+    {
+        PlayedPattern pattern (100.0, 0.0, 8.0);
+
+        for (int i = 0; i < 16; ++i)
+            pattern.add (i * 120, "snare", i % 2 == 0 ? 1.0f : 0.6f);
+
+        pattern.add (1920, "kick");
+
+        hvd::QuantizeOptions options;
+        options.division = 8;
+        CHECK (allInPlace (hvd::quantizeHits (pattern.hits, pattern.tempo, options), pattern));
+
+        options.division = 4;
+        const auto coarse = hvd::quantizeHits (pattern.hits, pattern.tempo, options);
+        CHECK (allOnGrid (coarse.notes, 240) && coarse.numMerged >= 7);
+        CHECK (coarse.notes.size() + static_cast<std::size_t> (coarse.numMerged) == pattern.hits.size());
+    }
+
+    // 셋잇단 느낌의 곡은 3칸으로 놓을 수 있다 (셔플: 박과 박의 2/3 자리)
+    {
+        PlayedPattern pattern (100.0, 0.0, 10.0);
+
+        for (int beat = 0; beat < 8; ++beat)
+        {
+            pattern.add (beat * 960, "ride");
+            pattern.add (beat * 960 + 640, "ride");
+        }
+
+        hvd::QuantizeOptions options;
+        options.division = 3;
+        CHECK (allInPlace (hvd::quantizeHits (pattern.hits, pattern.tempo, options), pattern));
+    }
+
+    // 첫 박 앞에서 친 것은 음수 틱이다. 세기가 ghostBelow(0.5) 아래면 고스트 표시를 단다.
+    {
+        const hvd::TempoMap tempo (120.0, 2.0);
+        const std::vector<hvd::PlayedHit> hits { { 1.5, "kick", 1.0f, false }, { 1.76, "hihat_closed", 0.4f, false }, { 2.0, "snare", 0.5f, false } };
+
+        const auto result = hvd::quantizeHits (hits, tempo);
+        CHECK (result.notes.size() == 3);
+
+        if (result.notes.size() == 3)
+        {
+            CHECK (result.notes[0].tick == -960 && result.notes[0].pad == "kick" && result.notes[0].flags == 0);
+            CHECK (result.notes[1].tick == -480 && result.notes[1].flags == ScoreNote::ghost && isNear (result.notes[1].velocity, 0.4f));
+            CHECK (result.notes[2].tick == 0 && result.notes[2].pad == "snare" && result.notes[2].flags == 0);
+        }
+
+        hvd::QuantizeOptions options;
+        options.ghostBelow = 0.3f;
+
+        const auto louder = hvd::quantizeHits (hits, tempo, options);
+        CHECK (louder.notes.size() == 3 && louder.notes[1].flags == 0);
+    }
+
+    // 템포가 바뀌는 격자: 4초(박 8)부터 60 BPM
+    {
+        hvd::TempoMap tempo;
+        tempo.setAnchors ({ { 0.0, 0.0, 120.0 }, { 4.0, 8.0, 60.0 } });
+
+        const auto result = hvd::quantizeHits ({ { 3.5, "kick", 1.0f, false }, { 4.26, "snare", 1.0f, false }, { 5.0, "kick", 1.0f, false } }, tempo);
+        CHECK (result.notes.size() == 3);
+
+        if (result.notes.size() == 3)
+            CHECK (result.notes[0].tick == 7 * 960 && result.notes[1].tick == 8 * 960 + 240 && result.notes[2].tick == 9 * 960);
+    }
+
+    // 격자가 없으면 빈 결과
+    {
+        const auto result = hvd::quantizeHits ({ { 1.0, "snare", 1.0f, false } }, hvd::TempoMap());
+        CHECK (result.notes.empty() && result.leanMs == 0.0 && result.numUncertain == 0 && result.numMerged == 0);
+        CHECK (hvd::quantizeHits ({}, hvd::TempoMap (120.0, 0.0)).notes.empty());
+    }
+
+    // 아무렇게나 친 것에서도 지켜지는 것: 음표는 틱·패드 순으로 하나씩, 틱은 칸 위, 뒤따르는 타격은 음표 뒤로 시각 순.
+    {
+        const char* pads[] = { "kick", "snare", "hihat_closed", "tom_high", "crash1", "cowbell" };
+        std::uint32_t state = 0x13579bdfu;
+        const auto random = [&state] { state = state * 1664525u + 1013904223u; return static_cast<double> (state >> 8) / 16777216.0; };
+
+        for (const auto division : { 2, 3, 4, 6, 8 })
+        {
+            std::vector<hvd::PlayedHit> hits;
+            auto numPlayed = 0, numGenerated = 0;
+
+            for (int i = 0; i < 600; ++i)
+            {
+                const auto generated = random() < 0.3;
+                hits.push_back ({ -2.0 + random() * 30.0, pads[static_cast<std::size_t> (random() * 6.0)], static_cast<float> (0.05 + random() * 0.95), generated });
+                (generated ? numGenerated : numPlayed) += 1;
+            }
+
+            hvd::QuantizeOptions options;
+            options.division = division;
+            options.allowTriplets = division != 2;
+
+            const auto result = hvd::quantizeHits (hits, hvd::TempoMap (90.0 + division * 13.0, 0.4), options);
+            const auto& notes = result.notes;
+            auto ordered = true, onGrid = true, flagged = true, followed = true;
+            auto numUncertain = 0, numExtras = 0;
+
+            for (std::size_t i = 0; i < notes.size(); ++i)
+            {
+                const auto& note = notes[i];
+
+                if (i > 0)
+                    ordered = ordered && (notes[i - 1].tick < note.tick || (notes[i - 1].tick == note.tick && notes[i - 1].pad < note.pad));
+
+                onGrid = onGrid && (note.tick % (hvd::ticksPerBeat / division) == 0 || note.tick % 320 == 0);
+                flagged = flagged && ((note.flags & ScoreNote::ghost) != 0) == (note.velocity < 0.5f) && (note.flags & ScoreNote::accent) == 0;
+                numUncertain += (note.flags & ScoreNote::uncertain) != 0 ? 1 : 0;
+                numExtras += static_cast<int> (note.extras.size());
+
+                for (std::size_t k = 0; k < note.extras.size(); ++k)
+                    followed = followed && note.extras[k].afterMs > 0.0f && (k == 0 || note.extras[k - 1].afterMs <= note.extras[k].afterMs);
+            }
+
+            CHECK (! notes.empty() && ordered && onGrid && flagged && followed);
+            CHECK (numUncertain == result.numUncertain && numExtras <= numGenerated);
+            CHECK (result.numMerged >= 0 && static_cast<int> (notes.size()) + result.numMerged <= numPlayed);
+        }
+    }
+}
+
 } // namespace
 
 int hvd::runCoreTests (std::string& log)
@@ -4380,6 +5059,8 @@ int hvd::runCoreTests (std::string& log)
         testPracticeStats,
         testTempoMap,
         testTempoFit,
+        testScoreModel,
+        testQuantize,
         testSpeedTrainer,
         testLoudness,
         testLayerSteps,

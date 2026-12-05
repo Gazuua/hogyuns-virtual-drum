@@ -47,6 +47,7 @@ add_library(hvd_core STATIC
     src/core/PadKinds.cpp
     src/core/Performer.cpp
     src/core/PracticeStats.cpp
+    src/core/ScoreQuantize.cpp
     src/core/TempoFit.cpp
     src/core/TrackPlayer.cpp)
 
