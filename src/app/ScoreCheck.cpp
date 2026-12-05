@@ -742,6 +742,12 @@ bool checkScores (const juce::File& temp, juce::String& report)
             page.shortcutPressed (juce::KeyPress (juce::KeyPress::leftKey));
             page.tick();
             expect (view.getFirstRow() == 0 && session.stepScoreBar (1) == -1, "the arrow keys move a bar at a time (with no song: the place to play from)");
+
+            // Enter: 자동연주를 켜고 끈다 (스페이스는 드럼 키다).
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::returnKey));
+            const auto startedByEnter = session.isScoreAutoplaying();
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::returnKey));
+            expect (startedByEnter && ! session.isScoreAutoplaying(), "Enter starts and stops autoplay");
         }
 
         session.selectScore ({});

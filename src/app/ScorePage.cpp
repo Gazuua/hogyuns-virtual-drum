@@ -37,7 +37,7 @@ ScorePage::ScorePage (Session& sessionToUse)
 
     ui::setupButton (*this, playButton, ko ("자동연주"), [this] { togglePlay(); });
     ui::setButtonKind (playButton, ui::ButtonKind::primary);
-    playButton.setTooltip (ko ("드럼이 악보대로 칩니다. 마디를 누르면 거기서부터 칩니다"));
+    playButton.setTooltip (ko ("드럼이 악보대로 칩니다 (Enter). 마디를 누르면 거기서부터 칩니다"));
 
     scorecontrols::setupRecordButton (*this, recordButton, [this] { toggleRecording(); });
 
@@ -528,6 +528,20 @@ void ScorePage::shortcutPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
     {
         stepBar (key == juce::KeyPress::rightKey ? 1 : -1);
+        return;
+    }
+
+    // Enter: 자동연주를 시작하고 멈춘다 (스페이스는 드럼 키다). Enter를 드럼 키로 쓰는 키 배열에서는 하지 않는다.
+    if (key == juce::KeyPress::returnKey)
+    {
+        const auto mapping = session.getMapping();
+        const auto enterKeys = { hvd::makeKeyCode (0x1c, false), hvd::makeKeyCode (0x1c, true) };
+        const auto isDrumKey = mapping != nullptr
+                            && std::any_of (enterKeys.begin(), enterKeys.end(), [&mapping] (hvd::KeyCode code) { return ! mapping->onPress[code].empty(); });
+
+        if (! isDrumKey && ! session.isScoreRecording() && session.getScores().getCurrent() != nullptr)
+            togglePlay();
+
         return;
     }
 
