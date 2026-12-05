@@ -254,8 +254,8 @@ double chooseCellsPerBeat (const std::vector<TempoFitHit>& sorted, const std::ve
 
     for (const auto& hit : sorted)
     {
-        if (hit.lane == Lane::kick)        kicks.push_back (hit.seconds);
-        else if (hit.lane == Lane::snare)  snares.push_back (hit.seconds);
+        if (hit.part == DrumPart::kick)        kicks.push_back (hit.seconds);
+        else if (hit.part == DrumPart::snare)  snares.push_back (hit.seconds);
     }
 
     auto best = 0.0, bestScore = -1.0e9;
@@ -328,9 +328,9 @@ int chooseBarStart (const std::vector<TempoFitHit>& hits, double origin, double 
 
         any[place] += 1.0;
 
-        if (hit.lane == Lane::kick)        kick[place] += 1.0;
-        else if (hit.lane == Lane::snare)  snare[place] += 1.0;
-        else if (hit.lane == Lane::crash)  crash[place] += 1.0;
+        if (hit.part == DrumPart::kick)        kick[place] += 1.0;
+        else if (hit.part == DrumPart::snare)  snare[place] += 1.0;
+        else if (hit.part == DrumPart::crash)  crash[place] += 1.0;
     }
 
     // 조금 이르거나 늦게 친 것도 그 박의 것으로 센다 (눈금 하나는 박의 1/24).

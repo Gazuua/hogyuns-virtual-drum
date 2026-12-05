@@ -37,6 +37,7 @@ endif()
 
 # 코어: 사운드 엔진, 매핑, 키 코드, 이펙트, 반주 재생. JUCE를 쓰지 않아서 따로 자동 테스트한다.
 add_library(hvd_core STATIC
+    src/core/DrumParts.cpp
     src/core/Chart.cpp
     src/core/DrumTranscriber.cpp
     src/core/Effects.cpp

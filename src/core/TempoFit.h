@@ -2,7 +2,7 @@
 
 #include <vector>
 
-#include "Chart.h"
+#include "DrumParts.h"
 #include "TempoMap.h"
 
 namespace hvd
@@ -12,7 +12,7 @@ namespace hvd
 struct TempoFitHit
 {
     double seconds = 0.0;
-    Lane lane = Lane::snare;
+    DrumPart part = DrumPart::snare;
 };
 
 struct TempoFitOptions

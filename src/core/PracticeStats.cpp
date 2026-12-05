@@ -24,18 +24,18 @@ float quantile (const std::vector<float>& sorted, double fraction) noexcept
 
 } // namespace
 
-PracticeGroup practiceGroupOf (Lane lane) noexcept
+PracticeGroup practiceGroupOf (DrumPart part) noexcept
 {
-    switch (lane)
+    switch (part)
     {
-        case Lane::kick:     return PracticeGroup::kick;
-        case Lane::snare:    return PracticeGroup::snare;
-        case Lane::hihat:    return PracticeGroup::hihat;
-        case Lane::ride:     return PracticeGroup::ride;
-        case Lane::crash:    return PracticeGroup::crash;
-        case Lane::tomHigh:
-        case Lane::tomMid:
-        case Lane::tomFloor: return PracticeGroup::toms;
+        case DrumPart::kick:     return PracticeGroup::kick;
+        case DrumPart::snare:    return PracticeGroup::snare;
+        case DrumPart::hihat:    return PracticeGroup::hihat;
+        case DrumPart::ride:     return PracticeGroup::ride;
+        case DrumPart::crash:    return PracticeGroup::crash;
+        case DrumPart::tomHigh:
+        case DrumPart::tomMid:
+        case DrumPart::tomFloor: return PracticeGroup::toms;
     }
 
     return PracticeGroup::toms;
@@ -92,7 +92,7 @@ PracticeReport analysePractice (const std::vector<PracticeHit>& hits, const Temp
         const auto offsetMs = static_cast<float> ((cells - std::round (cells)) / grid * map.beatSecondsAt (hit.seconds) * 1000.0 / speed);
 
         report.offsetsMs.push_back (offsetMs);
-        byGroup[static_cast<std::size_t> (practiceGroupOf (hit.lane))].push_back (offsetMs);
+        byGroup[static_cast<std::size_t> (practiceGroupOf (hit.part))].push_back (offsetMs);
         placed.push_back ({ static_cast<long> (std::floor (position / beatsPerSection)), offsetMs });
     }
 

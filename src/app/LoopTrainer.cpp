@@ -101,12 +101,12 @@ void LoopTrainer::addHit (const hvd::HitEvent& event, const hvd::Kit& kit, doubl
 
     ++lapPlayed;
 
-    if (hvd::Lane lane; hvd::laneForPadId (kit.pads[event.pad].id, lane))
+    if (hvd::DrumPart part; hvd::drumPartOfPad (kit.pads[event.pad].id, part))
     {
-        lapHits.push_back ({ songSeconds, lane, track.getSpeed() });
+        lapHits.push_back ({ songSeconds, part, track.getSpeed() });
 
         if (songHits.size() < maxSongHits)
-            songHits.push_back ({ songSeconds, lane });
+            songHits.push_back ({ songSeconds, part });
     }
 }
 

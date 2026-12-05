@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/DrumParts.h"
 #include "core/Chart.h"
 #include "core/DrumTranscriber.h"
 #include "core/Engine.h"
@@ -3728,30 +3729,37 @@ void testSyncRing()
 //==============================================================================
 // 리듬 게임: 레인, 채보, 판정, 드럼 받아 적기
 
-void testLanes()
+void testDrumParts()
 {
-    hvd::Lane lane = hvd::Lane::crash;
+    hvd::DrumPart part = hvd::DrumPart::crash;
 
-    CHECK (hvd::laneForPadId ("kick", lane) && lane == hvd::Lane::kick);
-    CHECK (hvd::laneForPadId ("snare_rim", lane) && lane == hvd::Lane::snare);
-    CHECK (hvd::laneForPadId ("sidestick", lane) && lane == hvd::Lane::snare);
-    CHECK (hvd::laneForPadId ("hihat_open", lane) && lane == hvd::Lane::hihat);
-    CHECK (hvd::laneForPadId ("tom_high", lane) && lane == hvd::Lane::tomHigh);
-    CHECK (hvd::laneForPadId ("tom_mid", lane) && lane == hvd::Lane::tomMid);
-    CHECK (hvd::laneForPadId ("tom_floor", lane) && lane == hvd::Lane::tomFloor);
-    CHECK (hvd::laneForPadId ("tom_low", lane) && lane == hvd::Lane::tomFloor);
-    CHECK (hvd::laneForPadId ("ride_bell", lane) && lane == hvd::Lane::ride);
-    CHECK (hvd::laneForPadId ("china", lane) && lane == hvd::Lane::crash);
-    CHECK (hvd::laneForPadId ("Crash_Trash", lane) && lane == hvd::Lane::crash);
-    CHECK (! hvd::laneForPadId ("cowbell", lane));
+    CHECK (hvd::drumPartOfPad ("kick", part) && part == hvd::DrumPart::kick);
+    CHECK (hvd::drumPartOfPad ("snare_rim", part) && part == hvd::DrumPart::snare);
+    CHECK (hvd::drumPartOfPad ("sidestick", part) && part == hvd::DrumPart::snare);
+    CHECK (hvd::drumPartOfPad ("hihat_open", part) && part == hvd::DrumPart::hihat);
+    CHECK (hvd::drumPartOfPad ("tom_high", part) && part == hvd::DrumPart::tomHigh);
+    CHECK (hvd::drumPartOfPad ("tom_mid", part) && part == hvd::DrumPart::tomMid);
+    CHECK (hvd::drumPartOfPad ("tom_floor", part) && part == hvd::DrumPart::tomFloor);
+    CHECK (hvd::drumPartOfPad ("tom_low", part) && part == hvd::DrumPart::tomFloor);
+    CHECK (hvd::drumPartOfPad ("ride_bell", part) && part == hvd::DrumPart::ride);
+    CHECK (hvd::drumPartOfPad ("china", part) && part == hvd::DrumPart::crash);
+    CHECK (hvd::drumPartOfPad ("Crash_Trash", part) && part == hvd::DrumPart::crash);
+    CHECK (! hvd::drumPartOfPad ("cowbell", part));
 
-    for (int i = 0; i < hvd::numLanes; ++i)
+    for (int i = 0; i < hvd::numDrumParts; ++i)
     {
-        hvd::Lane parsed = hvd::Lane::crash;
-        CHECK (hvd::laneFromName (hvd::laneName (static_cast<hvd::Lane> (i)), parsed) && static_cast<int> (parsed) == i);
+        hvd::DrumPart parsed = hvd::DrumPart::crash;
+        CHECK (hvd::drumPartFromName (hvd::drumPartName (static_cast<hvd::DrumPart> (i)), parsed) && static_cast<int> (parsed) == i);
     }
 
-    CHECK (! hvd::laneFromName ("nothing", lane));
+    CHECK (! hvd::drumPartFromName ("nothing", part));
+    CHECK (std::string_view (hvd::drumPartName (hvd::DrumPart::tomFloor)) == "tom_floor");
+
+    using hvd::DrumPart;
+    CHECK (hvd::isTomPart (DrumPart::tomHigh) && hvd::isTomPart (DrumPart::tomMid) && hvd::isTomPart (DrumPart::tomFloor));
+    CHECK (! hvd::isTomPart (DrumPart::snare) && ! hvd::isTomPart (DrumPart::kick));
+    CHECK (hvd::isCymbalPart (DrumPart::crash) && hvd::isCymbalPart (DrumPart::hihat) && hvd::isCymbalPart (DrumPart::ride));
+    CHECK (! hvd::isCymbalPart (DrumPart::snare) && ! hvd::isCymbalPart (DrumPart::tomFloor));
 }
 
 void testPadKinds()
@@ -3826,29 +3834,29 @@ void testPadKinds()
 
 void testStandardPads()
 {
-    std::array<int, hvd::numLanes> preferred {};
+    std::array<int, hvd::numDrumParts> preferred {};
 
     for (const auto& pad : hvd::standardPads)
     {
-        hvd::Lane lane = hvd::Lane::kick;
-        CHECK (hvd::laneForPadId (pad.id, lane) && lane == pad.lane);
+        hvd::DrumPart part = hvd::DrumPart::kick;
+        CHECK (hvd::drumPartOfPad (pad.id, part) && part == pad.part);
         CHECK (pad.midiNote >= 0 && pad.midiNote < 128);
         CHECK (pad.x > 0.0f && pad.x < 1.0f && pad.y > 0.0f && pad.y < 1.0f && pad.size > 0.05f && pad.size < 0.6f);
         CHECK (hvd::findStandardPad (pad.id) == &pad);
 
         if (pad.preferred)
-            ++preferred[static_cast<std::size_t> (pad.lane)];
+            ++preferred[static_cast<std::size_t> (pad.part)];
     }
 
-    // 레인마다 대표 패드가 하나씩 있다.
-    for (int i = 0; i < hvd::numLanes; ++i)
+    // 악기 묶음마다 대표 패드가 하나씩 있다.
+    for (int i = 0; i < hvd::numDrumParts; ++i)
     {
         CHECK (preferred[static_cast<std::size_t> (i)] == 1);
-        CHECK (std::string_view (hvd::preferredPadOf (static_cast<hvd::Lane> (i))).size() > 0);
+        CHECK (std::string_view (hvd::preferredPadOf (static_cast<hvd::DrumPart> (i))).size() > 0);
     }
 
-    CHECK (std::string_view (hvd::preferredPadOf (hvd::Lane::crash)) == "crash1");
-    CHECK (std::string_view (hvd::preferredPadOf (hvd::Lane::hihat)) == "hihat_closed");
+    CHECK (std::string_view (hvd::preferredPadOf (hvd::DrumPart::crash)) == "crash1");
+    CHECK (std::string_view (hvd::preferredPadOf (hvd::DrumPart::hihat)) == "hihat_closed");
     CHECK (hvd::findStandardPad ("kick")->midiNote == 36 && hvd::findStandardPad ("hihat_half")->midiNote == 23);
     CHECK (hvd::findStandardPad ("hihat_splash") == nullptr && hvd::findStandardPad ("") == nullptr);
 }
@@ -4478,12 +4486,12 @@ void testPracticeStats()
 
     // 친 것: 박에 정확히 / 16분음표 자리보다 20ms 늦게 / 30ms 빠르게 / 절반 속도로 틀고 곡의 시간으로 40ms 늦게(실제로는 80ms)
     std::vector<hvd::PracticeHit> hits;
-    hits.push_back ({ 2.0, hvd::Lane::kick, 1.0f });
-    hits.push_back ({ 2.52, hvd::Lane::snare, 1.0f });
-    hits.push_back ({ 3.095, hvd::Lane::hihat, 1.0f });
-    hits.push_back ({ 4.04, hvd::Lane::kick, 0.5f });
-    hits.push_back ({ 4.51, hvd::Lane::tomMid, 1.0f });
-    hits.push_back ({ 4.99, hvd::Lane::tomFloor, 1.0f });
+    hits.push_back ({ 2.0, hvd::DrumPart::kick, 1.0f });
+    hits.push_back ({ 2.52, hvd::DrumPart::snare, 1.0f });
+    hits.push_back ({ 3.095, hvd::DrumPart::hihat, 1.0f });
+    hits.push_back ({ 4.04, hvd::DrumPart::kick, 0.5f });
+    hits.push_back ({ 4.51, hvd::DrumPart::tomMid, 1.0f });
+    hits.push_back ({ 4.99, hvd::DrumPart::tomFloor, 1.0f });
 
     const auto report = hvd::analysePractice (hits, map, 4, 1);
     CHECK (report.gridPerBeat == 4 && report.offsetsMs.size() == hits.size());
@@ -4519,7 +4527,7 @@ void testPracticeStats()
     // 첫 박이 0초가 아닌 격자: 구간은 첫 박부터 센다. 그 앞에서 친 것은 앞 구간(음수 박)에 든다.
     {
         const hvd::TempoMap late (120.0, 1.0);
-        const auto shifted = hvd::analysePractice ({ { 0.5, hvd::Lane::kick, 1.0f }, { 1.0, hvd::Lane::kick, 1.0f }, { 3.02, hvd::Lane::snare, 1.0f } }, late, 4, 1);
+        const auto shifted = hvd::analysePractice ({ { 0.5, hvd::DrumPart::kick, 1.0f }, { 1.0, hvd::DrumPart::kick, 1.0f }, { 3.02, hvd::DrumPart::snare, 1.0f } }, late, 4, 1);
         CHECK (shifted.sections.size() == 3);
 
         if (shifted.sections.size() == 3)
@@ -4530,7 +4538,7 @@ void testPracticeStats()
     }
 
     // 셋잇단 느낌의 곡은 박을 셋으로 나눠 본다: 박의 1/3 자리에 친 것은 벗어난 것이 아니다.
-    const auto swung = hvd::analysePractice ({ { 3.0 + 0.5 / 3.0, hvd::Lane::hihat, 1.0f } }, map, 3);
+    const auto swung = hvd::analysePractice ({ { 3.0 + 0.5 / 3.0, hvd::DrumPart::hihat, 1.0f } }, map, 3);
     CHECK (swung.gridPerBeat == 3 && swung.offsetsMs.size() == 1 && isNear (swung.offsetsMs[0], 0.0f, 0.01f));
 
     // 격자가 없으면 잴 수 없다
@@ -4568,7 +4576,7 @@ void testTempoMap()
 /** 박자 찾기 검사에 쓰는 연주: 8비트(또는 16비트, 셔플) 패턴을 조금씩 어긋나게 친 것. */
 std::vector<hvd::TempoFitHit> makePlayedGroove (double bpm, double firstBeat, int bars, double jitterMs, int style)
 {
-    using hvd::Lane;
+    using hvd::DrumPart;
     std::vector<hvd::TempoFitHit> hits;
     const auto beat = 60.0 / bpm;
     std::uint32_t state = 0x1234567u + static_cast<std::uint32_t> (bpm * 100.0) + static_cast<std::uint32_t> (style);
@@ -4587,7 +4595,7 @@ std::vector<hvd::TempoFitHit> makePlayedGroove (double bpm, double firstBeat, in
         return sum / 3.0 * jitterMs * 0.001 * 1.7;
     };
 
-    const auto add = [&] (int bar, double beats, Lane lane) { hits.push_back ({ firstBeat + (bar * 4 + beats) * beat + wobble(), lane }); };
+    const auto add = [&] (int bar, double beats, DrumPart part) { hits.push_back ({ firstBeat + (bar * 4 + beats) * beat + wobble(), part }); };
 
     for (int bar = 0; bar < bars; ++bar)
     {
@@ -4596,8 +4604,8 @@ std::vector<hvd::TempoFitHit> makePlayedGroove (double bpm, double firstBeat, in
             // 셔플: 하이햇이 박과 박의 2/3 자리
             for (int i = 0; i < 4; ++i)
             {
-                add (bar, i, Lane::hihat);
-                add (bar, i + 2.0 / 3.0, Lane::hihat);
+                add (bar, i, DrumPart::hihat);
+                add (bar, i + 2.0 / 3.0, DrumPart::hihat);
             }
         }
         else
@@ -4606,22 +4614,22 @@ std::vector<hvd::TempoFitHit> makePlayedGroove (double bpm, double firstBeat, in
             const auto step = style == 1 ? 0.25 : 0.5;
 
             for (auto at = 0.0; at < 3.999; at += step)
-                add (bar, at, bar % 4 == 0 && at == 0.0 ? Lane::crash : Lane::hihat);
+                add (bar, at, bar % 4 == 0 && at == 0.0 ? DrumPart::crash : DrumPart::hihat);
         }
 
-        add (bar, 0.0, Lane::kick);
-        add (bar, 2.0, Lane::kick);
-        add (bar, 1.0, Lane::snare);
-        add (bar, 3.0, Lane::snare);
+        add (bar, 0.0, DrumPart::kick);
+        add (bar, 2.0, DrumPart::kick);
+        add (bar, 1.0, DrumPart::snare);
+        add (bar, 3.0, DrumPart::snare);
 
         if (style != 2 && bar % 2 == 1)
-            add (bar, 2.5, Lane::kick);
+            add (bar, 2.5, DrumPart::kick);
 
         if (style != 2 && bar % 4 == 3)
         {
-            add (bar, 3.25, Lane::snare);
-            add (bar, 3.5, Lane::tomHigh);
-            add (bar, 3.75, Lane::tomFloor);
+            add (bar, 3.25, DrumPart::snare);
+            add (bar, 3.5, DrumPart::tomHigh);
+            add (bar, 3.75, DrumPart::tomFloor);
         }
     }
 
@@ -4706,7 +4714,7 @@ void testTempoFit()
         for (int i = 0; i < 400; ++i)
         {
             state = state * 1664525u + 1013904223u;
-            scattered.push_back ({ static_cast<double> (state >> 8) / 16777216.0 * 120.0, hvd::Lane::snare });
+            scattered.push_back ({ static_cast<double> (state >> 8) / 16777216.0 * 120.0, hvd::DrumPart::snare });
         }
 
         CHECK (! hvd::fitTempo (scattered).found);
@@ -5015,7 +5023,7 @@ int hvd::runCoreTests (std::string& log)
         testTrackPrepareAgain,
         testTrackSwapFades,
         testSyncRing,
-        testLanes,
+        testDrumParts,
         testPadKinds,
         testStandardPads,
         testRhythmGame,

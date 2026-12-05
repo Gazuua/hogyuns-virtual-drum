@@ -143,10 +143,10 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
                 continue;
             }
 
-            hvd::Lane lane;
+            hvd::DrumPart part;
 
-            if (hvd::laneForPadId (pad.toStdString(), lane))
-                take.hits.push_back ({ song, lane, speed });
+            if (hvd::drumPartOfPad (pad.toStdString(), part))
+                take.hits.push_back ({ song, part, speed });
         }
         else if (event == "play" || event == "speed")
         {

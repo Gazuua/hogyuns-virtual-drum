@@ -734,7 +734,7 @@ void PracticePage::reload()
         auto& hits = hitsOfSong[row.take.song.getFullPathName()];
 
         for (const auto& hit : row.take.hits)
-            hits.push_back ({ hit.seconds, hit.lane });
+            hits.push_back ({ hit.seconds, hit.part });
     }
 
     for (auto& [key, hits] : hitsOfSong)

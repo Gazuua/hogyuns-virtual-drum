@@ -10,7 +10,7 @@
 namespace hvd
 {
 
-/** 패드 id로 짐작한 악기. 화면의 색, 리듬 게임의 레인, 심벌 잡기가 모두 이 규칙을 쓴다. */
+/** 패드 id로 짐작한 악기. 화면의 색, 악기 묶음(DrumParts.h), 심벌 잡기가 모두 이 규칙을 쓴다. */
 enum class Instrument : std::uint8_t { kick, snare, hihat, tom, ride, crash, china, other };
 
 /** 패드 id의 앞머리로 악기를 짐작한다. 대소문자는 가리지 않는다.

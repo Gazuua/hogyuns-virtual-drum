@@ -52,8 +52,8 @@ int fitTempoOfFile (const std::filesystem::path& path)
             continue;
         }
 
-        if (hvd::Lane lane; hvd::laneFromName (second, lane))
-            hits.push_back ({ std::stod (first), lane });
+        if (hvd::DrumPart part; hvd::drumPartFromName (second, part))
+            hits.push_back ({ std::stod (first), part });
     }
 
     const auto fit = hvd::fitTempo (hits, options);

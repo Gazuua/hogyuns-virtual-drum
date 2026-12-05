@@ -3,7 +3,7 @@
 #include <array>
 #include <vector>
 
-#include "Chart.h"
+#include "DrumParts.h"
 #include "TempoMap.h"
 
 namespace hvd
@@ -18,7 +18,7 @@ inline constexpr double heldRollGapSeconds = 0.09;
 struct PracticeHit
 {
     double seconds = 0.0;     // 곡 안의 위치
-    Lane lane = Lane::snare;
+    DrumPart part = DrumPart::snare;
     float speed = 1.0f;       // 그때의 재생 속도. 느리게 틀고 쳤으면 1보다 작다
 };
 
@@ -27,7 +27,7 @@ enum class PracticeGroup : std::uint8_t { kick = 0, snare, hihat, ride, crash, t
 
 constexpr int numPracticeGroups = 6;
 
-PracticeGroup practiceGroupOf (Lane lane) noexcept;
+PracticeGroup practiceGroupOf (DrumPart part) noexcept;
 
 /** 타격 무리의 박자 통계.
 
