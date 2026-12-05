@@ -35,6 +35,8 @@
 #include "core/SpscQueue.h"
 #include "core/StandardPads.h"
 #include "core/SyncRing.h"
+#include "core/TempoFit.h"
+#include "core/TempoMap.h"
 #include "core/TrackPlayer.h"
 
 namespace
@@ -4471,19 +4473,8 @@ void testPracticeStats()
         CHECK (none.count == 0 && none.medianMs == 0.0f && none.withinPercent == 0.0f);
     }
 
-    // 템포 120(박 하나 0.5초)의 채보. 노트는 16분음표 자리에 있다.
-    hvd::Chart chart;
-    chart.tempo = 120.0f;
-    chart.firstDownbeat = 0;
-
-    for (int beat = 0; beat < 40; ++beat)
-    {
-        chart.beats.push_back (0.5 * beat);
-        chart.notes.push_back ({ 0.5 * beat, hvd::Lane::kick, 1.0f, static_cast<double> (beat), 0 });
-        chart.notes.push_back ({ 0.5 * beat + 0.125, hvd::Lane::hihat, 0.7f, beat + 0.25, 0 });
-    }
-
-    CHECK (hvd::practiceGridOf (chart) == 4);
+    // 템포 120(박 하나 0.5초), 0초가 첫 마디의 첫 박인 격자
+    const hvd::TempoMap map (120.0, 0.0);
 
     // 친 것: 박에 정확히 / 16분음표 자리보다 20ms 늦게 / 30ms 빠르게 / 절반 속도로 틀고 곡의 시간으로 40ms 늦게(실제로는 80ms)
     std::vector<hvd::PracticeHit> hits;
@@ -4494,7 +4485,7 @@ void testPracticeStats()
     hits.push_back ({ 4.51, hvd::Lane::tomMid, 1.0f });
     hits.push_back ({ 4.99, hvd::Lane::tomFloor, 1.0f });
 
-    const auto report = hvd::analysePractice (hits, chart, 1);
+    const auto report = hvd::analysePractice (hits, map, 4, 1);
     CHECK (report.gridPerBeat == 4 && report.offsetsMs.size() == hits.size());
 
     if (report.offsetsMs.size() == hits.size())
@@ -4525,24 +4516,201 @@ void testPracticeStats()
         CHECK (isNear (report.sections[1].stats.medianMs, 10.0f, 0.01f));
     }
 
-    // 셋잇단 느낌의 곡은 박을 셋으로 나눠 본다: 박의 1/3 자리에 친 것은 벗어난 것이 아니다.
-    hvd::Chart shuffle;
-    shuffle.tempo = 120.0f;
-
-    for (int beat = 0; beat < 40; ++beat)
+    // 첫 박이 0초가 아닌 격자: 구간은 첫 박부터 센다. 그 앞에서 친 것은 앞 구간(음수 박)에 든다.
     {
-        shuffle.beats.push_back (0.5 * beat);
-        shuffle.notes.push_back ({ 0.5 * beat, hvd::Lane::kick, 1.0f, static_cast<double> (beat), 0 });
-        shuffle.notes.push_back ({ 0.5 * beat + 1.0 / 3.0, hvd::Lane::hihat, 0.7f, beat + 2.0 / 3.0, 0 });
+        const hvd::TempoMap late (120.0, 1.0);
+        const auto shifted = hvd::analysePractice ({ { 0.5, hvd::Lane::kick, 1.0f }, { 1.0, hvd::Lane::kick, 1.0f }, { 3.02, hvd::Lane::snare, 1.0f } }, late, 4, 1);
+        CHECK (shifted.sections.size() == 3);
+
+        if (shifted.sections.size() == 3)
+        {
+            CHECK (isNear (static_cast<float> (shifted.sections[0].startSeconds), -1.0f) && isNear (static_cast<float> (shifted.sections[1].startSeconds), 1.0f));
+            CHECK (isNear (static_cast<float> (shifted.sections[2].startSeconds), 3.0f) && isNear (shifted.sections[2].stats.medianMs, 20.0f, 0.01f));
+        }
     }
 
-    CHECK (hvd::practiceGridOf (shuffle) == 3);
-    const auto swung = hvd::analysePractice ({ { 3.0 + 0.5 / 3.0, hvd::Lane::hihat, 1.0f } }, shuffle);
+    // 셋잇단 느낌의 곡은 박을 셋으로 나눠 본다: 박의 1/3 자리에 친 것은 벗어난 것이 아니다.
+    const auto swung = hvd::analysePractice ({ { 3.0 + 0.5 / 3.0, hvd::Lane::hihat, 1.0f } }, map, 3);
     CHECK (swung.gridPerBeat == 3 && swung.offsetsMs.size() == 1 && isNear (swung.offsetsMs[0], 0.0f, 0.01f));
 
-    // 박을 찾지 못한 채보로는 잴 수 없다
-    hvd::Chart noBeats;
-    CHECK (hvd::analysePractice (hits, noBeats).offsetsMs.empty());
+    // 격자가 없으면 잴 수 없다
+    CHECK (hvd::analysePractice (hits, hvd::TempoMap()).offsetsMs.empty());
+}
+
+void testTempoMap()
+{
+    // 격자가 없는 것
+    const hvd::TempoMap none;
+    CHECK (! none.isValid() && none.beatAt (3.0) == 0.0 && none.secondsAt (2.0) == 0.0 && none.bpmAt (1.0) == 0.0);
+    CHECK (! hvd::TempoMap (0.0, 1.0).isValid());
+
+    // 템포가 일정한 격자: 150 BPM(박 하나 0.4초), 2초가 박 0
+    const hvd::TempoMap steady (150.0, 2.0);
+    CHECK (steady.isValid() && steady.beatsPerBar == 4);
+    CHECK (isNear (static_cast<float> (steady.beatAt (2.0)), 0.0f) && isNear (static_cast<float> (steady.beatAt (4.0)), 5.0f));
+    CHECK (isNear (static_cast<float> (steady.beatAt (0.0)), -5.0f));    // 첫 박 앞은 음수 박
+    CHECK (isNear (static_cast<float> (steady.secondsAt (10.0)), 6.0f) && isNear (static_cast<float> (steady.secondsAt (-2.5)), 1.0f));
+    CHECK (isNear (static_cast<float> (steady.beatSecondsAt (100.0)), 0.4f) && isNear (static_cast<float> (steady.bpmAt (-5.0)), 150.0f));
+
+    // 템포가 바뀌는 격자: 1초부터 120 BPM, 5초(박 8)부터 60 BPM. 순서를 섞어 주어도 시각 순으로 쓴다. 템포가 0인 것은 버린다.
+    hvd::TempoMap changing;
+    changing.setAnchors ({ { 5.0, 8.0, 60.0 }, { 1.0, 0.0, 120.0 }, { 3.0, 4.0, 0.0 } });
+    CHECK (changing.getAnchors().size() == 2 && changing.getAnchors().front().seconds == 1.0);
+    CHECK (isNear (static_cast<float> (changing.beatAt (3.0)), 4.0f) && isNear (static_cast<float> (changing.beatAt (7.0)), 10.0f));
+    CHECK (isNear (static_cast<float> (changing.secondsAt (4.0)), 3.0f) && isNear (static_cast<float> (changing.secondsAt (10.0)), 7.0f));
+    CHECK (isNear (static_cast<float> (changing.beatSecondsAt (2.0)), 0.5f) && isNear (static_cast<float> (changing.beatSecondsAt (6.0)), 1.0f));
+
+    // 시각과 박을 오가도 제자리
+    for (const auto seconds : { -2.0, 0.3, 1.0, 4.999, 5.0, 12.25 })
+        CHECK (isNear (static_cast<float> (changing.secondsAt (changing.beatAt (seconds))), static_cast<float> (seconds), 1.0e-4f));
+}
+
+/** 박자 찾기 검사에 쓰는 연주: 8비트(또는 16비트, 셔플) 패턴을 조금씩 어긋나게 친 것. */
+std::vector<hvd::TempoFitHit> makePlayedGroove (double bpm, double firstBeat, int bars, double jitterMs, int style)
+{
+    using hvd::Lane;
+    std::vector<hvd::TempoFitHit> hits;
+    const auto beat = 60.0 / bpm;
+    std::uint32_t state = 0x1234567u + static_cast<std::uint32_t> (bpm * 100.0) + static_cast<std::uint32_t> (style);
+
+    // 어긋남: -1 ~ 1 사이 값 셋을 더해 종 모양에 가깝게
+    const auto wobble = [&state, jitterMs]
+    {
+        auto sum = 0.0;
+
+        for (int i = 0; i < 3; ++i)
+        {
+            state = state * 1664525u + 1013904223u;
+            sum += static_cast<double> (state >> 8) / 8388608.0 - 1.0;
+        }
+
+        return sum / 3.0 * jitterMs * 0.001 * 1.7;
+    };
+
+    const auto add = [&] (int bar, double beats, Lane lane) { hits.push_back ({ firstBeat + (bar * 4 + beats) * beat + wobble(), lane }); };
+
+    for (int bar = 0; bar < bars; ++bar)
+    {
+        if (style == 2)
+        {
+            // 셔플: 하이햇이 박과 박의 2/3 자리
+            for (int i = 0; i < 4; ++i)
+            {
+                add (bar, i, Lane::hihat);
+                add (bar, i + 2.0 / 3.0, Lane::hihat);
+            }
+        }
+        else
+        {
+            // 하이햇: 8분음표(style 0) 또는 16분음표(style 1)
+            const auto step = style == 1 ? 0.25 : 0.5;
+
+            for (auto at = 0.0; at < 3.999; at += step)
+                add (bar, at, bar % 4 == 0 && at == 0.0 ? Lane::crash : Lane::hihat);
+        }
+
+        add (bar, 0.0, Lane::kick);
+        add (bar, 2.0, Lane::kick);
+        add (bar, 1.0, Lane::snare);
+        add (bar, 3.0, Lane::snare);
+
+        if (style != 2 && bar % 2 == 1)
+            add (bar, 2.5, Lane::kick);
+
+        if (style != 2 && bar % 4 == 3)
+        {
+            add (bar, 3.25, Lane::snare);
+            add (bar, 3.5, Lane::tomHigh);
+            add (bar, 3.75, Lane::tomFloor);
+        }
+    }
+
+    return hits;
+}
+
+void testTempoFit()
+{
+    // 마디의 첫 박이 expected와 같은 자리인지 (한 마디 = 네 박을 법으로)
+    const auto sameBarPhase = [] (const hvd::TempoFit& fit, double expected, double toleranceSeconds)
+    {
+        const auto bar = fit.map.beatSecondsAt (0.0) * 4.0;
+        const auto apart = std::remainder (fit.map.secondsAt (0.0) - expected, bar);
+        return std::abs (apart) <= toleranceSeconds;
+    };
+
+    // 130 BPM 8비트를 15ms쯤 어긋나게 64마디. 곡은 5.2155초에서 시작한다.
+    {
+        const auto fit = hvd::fitTempo (makePlayedGroove (130.0, 5.2155, 64, 15.0, 0));
+        CHECK (fit.found && fit.division == 4);
+        CHECK (isNear (static_cast<float> (fit.map.bpmAt (0.0)), 130.0f, 0.02f));
+        CHECK (sameBarPhase (fit, 5.2155, 0.006));
+        CHECK (fit.map.secondsAt (0.0) >= 0.0 && fit.map.secondsAt (0.0) < 4.0 * 60.0 / 130.0);    // 0초 이후의 첫 마디
+        CHECK (fit.strength > 0.5 && fit.medianAbsMs < 12.0);
+    }
+
+    // 빠른 16비트(195 BPM), 정수가 아닌 템포(128.4), 느린 곡(84)
+    {
+        const auto fast = hvd::fitTempo (makePlayedGroove (195.0, 1.0, 96, 12.0, 1));
+        CHECK (fast.found && fast.division == 4 && isNear (static_cast<float> (fast.map.bpmAt (0.0)), 195.0f, 0.03f));
+        CHECK (sameBarPhase (fast, 1.0, 0.006));
+
+        const auto odd = hvd::fitTempo (makePlayedGroove (128.4, 0.3, 64, 15.0, 0));
+        CHECK (odd.found && isNear (static_cast<float> (odd.map.bpmAt (0.0)), 128.4f, 0.03f));    // 정수로 당기지 않는다
+
+        const auto slow = hvd::fitTempo (makePlayedGroove (84.0, 2.0, 48, 18.0, 1));
+        CHECK (slow.found && isNear (static_cast<float> (slow.map.bpmAt (0.0)), 84.0f, 0.03f) && sameBarPhase (slow, 2.0, 0.008));
+    }
+
+    // 셔플: 박을 셋으로 나눈다
+    {
+        const auto fit = hvd::fitTempo (makePlayedGroove (100.0, 0.5, 48, 12.0, 2));
+        CHECK (fit.found && fit.division == 3 && isNear (static_cast<float> (fit.map.bpmAt (0.0)), 100.0f, 0.03f));
+        CHECK (sameBarPhase (fit, 0.5, 0.008));
+    }
+
+    // 알고 있는 템포가 격자와 맞으면 두 배·절반 가운데 그쪽을 고른다. 맞지 않는 값은 무시한다.
+    {
+        const auto hits = makePlayedGroove (100.0, 0.0, 48, 12.0, 0);
+        hvd::TempoFitOptions options;
+
+        options.hintBpm = 200.0;
+        CHECK (isNear (static_cast<float> (hvd::fitTempo (hits, options).map.bpmAt (0.0)), 200.0f, 0.05f));
+
+        options.hintBpm = 50.0;
+        CHECK (isNear (static_cast<float> (hvd::fitTempo (hits, options).map.bpmAt (0.0)), 50.0f, 0.02f));
+
+        options.hintBpm = 137.0;
+        CHECK (isNear (static_cast<float> (hvd::fitTempo (hits, options).map.bpmAt (0.0)), 100.0f, 0.03f));
+    }
+
+    // 시각을 통째로 옮겨도(곡 없이 쳐서 엔진 시계로 잰 것) 템포는 같다
+    {
+        auto hits = makePlayedGroove (142.0, 0.0, 48, 15.0, 0);
+
+        for (auto& hit : hits)
+            hit.seconds += 7234.56;
+
+        const auto fit = hvd::fitTempo (hits);
+        CHECK (fit.found && isNear (static_cast<float> (fit.map.bpmAt (0.0)), 142.0f, 0.03f));
+        CHECK (sameBarPhase (fit, 7234.56, 0.006));
+    }
+
+    // 찾지 못하는 것: 타격이 너무 적다, 너무 짧다, 아무렇게나 쳤다
+    {
+        CHECK (! hvd::fitTempo ({}).found);
+        CHECK (! hvd::fitTempo (makePlayedGroove (120.0, 0.0, 1, 5.0, 0)).found);
+
+        std::vector<hvd::TempoFitHit> scattered;
+        std::uint32_t state = 99u;
+
+        for (int i = 0; i < 400; ++i)
+        {
+            state = state * 1664525u + 1013904223u;
+            scattered.push_back ({ static_cast<double> (state >> 8) / 16777216.0 * 120.0, hvd::Lane::snare });
+        }
+
+        CHECK (! hvd::fitTempo (scattered).found);
+    }
 }
 
 void testTranscriber()
@@ -4856,6 +5024,8 @@ int hvd::runCoreTests (std::string& log)
         testChartVariants,
         testMetronomeTiming,
         testPracticeStats,
+        testTempoMap,
+        testTempoFit,
         testSpeedTrainer,
         testLoudness,
         testLayerSteps,

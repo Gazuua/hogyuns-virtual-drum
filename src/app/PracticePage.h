@@ -9,6 +9,7 @@
 #include "Session.h"
 #include "TrackControls.h"
 #include "Ui.h"
+#include "core/TempoFit.h"
 
 /** 악기마다 박자가 어땠는지 한 줄씩 보여 준다: 가운데(0)가 박, 왼쪽이 빠름, 오른쪽이 늦음.
     띠는 타격의 가운데 80%가 놓인 범위이고, 흰 눈금은 가운뎃값이다. 오른쪽에 치우침(가운뎃값)과 흩어짐을 숫자로 적는다. */
@@ -109,7 +110,15 @@ private:
     {
         PracticeTake take;
         hvd::PracticeReport report;
-        bool hasChart = false;
+        bool hasTiming = false;    // 그 곡의 박 격자를 찾아 박자를 쟀는지
+        double bpm = 0.0;          // 찾은 템포
+    };
+
+    /** 곡 하나의 박 격자. 그 곡을 친 연주들의 타격을 모두 모아 찾는다 (hvd::fitTempo). */
+    struct SongTiming
+    {
+        int numHits = -1;    // 찾을 때 쓴 타격 수. 달라지면 다시 찾는다
+        hvd::TempoFit fit;
     };
 
     struct ParsedLog
@@ -150,6 +159,7 @@ private:
     Session& session;
     std::vector<Row> rows;                          // 새것부터
     std::map<juce::String, ParsedLog> parsedLogs;   // 로그 파일 경로 → 읽어 둔 것 (바뀌지 않은 파일은 다시 읽지 않는다)
+    std::map<juce::String, SongTiming> songTimings; // 곡 파일 경로 → 그 곡의 박 격자
     int shown = -1;
 
     // 고른 연주에 대해 적을 글

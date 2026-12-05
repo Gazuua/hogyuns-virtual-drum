@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "Chart.h"
+#include "TempoMap.h"
 
 namespace hvd
 {
@@ -30,7 +31,7 @@ PracticeGroup practiceGroupOf (Lane lane) noexcept;
 
 /** 타격 무리의 박자 통계.
 
-    차이 = 친 시각 - 박 격자에서 가장 가까운 자리. 음수는 빠름, 양수는 늦음이다.
+    차이 = 친 시각 - 박 격자에서 가장 가까운 칸. 음수는 빠름, 양수는 늦음이다.
     곡을 느리게 틀고 쳤어도 실제로 흐른 시간(ms)으로 센다.
 */
 struct TimingStats
@@ -67,11 +68,9 @@ struct PracticeReport
 /** 차이(ms)들의 통계를 낸다. */
 TimingStats timingStatsOf (std::vector<float> offsetsMs, float tightMs = PracticeReport::tightMs);
 
-/** 채보의 노트가 박 안의 어디에 놓였는지 보고 박 하나를 몇 칸으로 볼지 정한다 (셋잇단이 많으면 3, 아니면 4). */
-int practiceGridOf (const Chart& chart) noexcept;
-
-/** 친 것을 채보의 박 격자와 견준다. 채보에 박이 없으면(8개 미만) 빈 보고서를 돌려준다.
-    barsPerSection은 "곡의 흐름"에서 한 구간으로 묶을 마디 수다. */
-PracticeReport analysePractice (const std::vector<PracticeHit>& hits, const Chart& chart, int barsPerSection = 4);
+/** 친 것을 곡의 박 격자와 견준다. 격자가 없으면(map.isValid()가 false) 빈 보고서를 돌려준다.
+    gridPerBeat는 박 하나의 칸 수(셋잇단 느낌이면 3, 아니면 4), barsPerSection은 "곡의 흐름"에서 한 구간으로 묶을 마디 수다.
+    구간은 박 0(첫 마디의 첫 박)부터 센다. */
+PracticeReport analysePractice (const std::vector<PracticeHit>& hits, const TempoMap& map, int gridPerBeat = 4, int barsPerSection = 4);
 
 } // namespace hvd

@@ -15,6 +15,7 @@ constexpr int portraitToggleWidth = 64;   // 그 왼쪽의 [세로]
 constexpr float axisMs = 80.0f;     // 악기별 줄의 가로 범위: ±80ms
 constexpr float chartMs = 70.0f;    // 흐름의 세로 범위: ±70ms
 constexpr int minSectionHits = 3;   // 타격이 이보다 적은 구간은 그리지 않는다
+constexpr std::size_t maxFitHits = 8000;    // 곡의 박 격자를 찾을 때 쓰는 타격 수의 한도
 
 // 자료를 나타내는 색은 하나만 쓴다. 악기의 색은 이름 옆의 점에만 쓴다 (빨강과 초록이 "나쁨/좋음"으로 읽히지 않게).
 juce::Colour markColour()    { return ui::theme().info; }
@@ -520,7 +521,7 @@ void PracticePage::resized()
     list.setBounds (left);
 
     const auto layout = layoutDetail();
-    const auto showDetail = juce::isPositiveAndBelow (shown, getNumTakes()) && rows[static_cast<std::size_t> (shown)].hasChart;
+    const auto showDetail = juce::isPositiveAndBelow (shown, getNumTakes()) && rows[static_cast<std::size_t> (shown)].hasTiming;
 
     // 제목 줄 오른쪽: [영상 만들기] 그리고 친 때. 그 아랫줄 오른쪽에 만드는 중인지와 결과.
     const auto hasTake = juce::isPositiveAndBelow (shown, getNumTakes());
@@ -552,7 +553,7 @@ void PracticePage::paint (juce::Graphics& g)
     {
         g.setColour (ui::theme().textMuted);
         g.setFont (juce::FontOptions (ui::type::body));
-        g.drawFittedText (ko ("기록 없음\n\n반주 화면이나 리듬 게임에서 곡을 틀고 치면 쌓입니다. 녹음은 필요 없습니다."),
+        g.drawFittedText (ko ("기록 없음\n\n곡을 틀고 치면 쌓입니다. 녹음은 필요 없습니다."),
                           panel.reduced (40), juce::Justification::centred, 6);
         return;
     }
@@ -575,10 +576,10 @@ void PracticePage::paint (juce::Graphics& g)
     g.drawText (subtitleText, videoLabel.getText().isEmpty() ? layout.subtitle : layout.subtitle.withWidth (layout.subtitle.getWidth() / 2 - ui::space::small),
                 juce::Justification::centredLeft, true);
 
-    if (! row.hasChart)
+    if (! row.hasTiming)
     {
         g.setFont (juce::FontOptions (ui::type::body));
-        g.drawFittedText (ko ("채보가 없어 박자를 재지 못했습니다.\n리듬 게임에서 이 곡의 채보를 만들면 나옵니다."),
+        g.drawFittedText (ko ("박자를 찾지 못했습니다.\n타격이 너무 적거나 템포가 고르지 않습니다."),
                           panel.reduced (40).withTrimmedTop (80), juce::Justification::centred, 4);
         return;
     }
@@ -706,7 +707,7 @@ void PracticePage::reload()
                 parsed.modified = file.getLastModificationTime();
                 parsed.takes = readPracticeTakes (file);
 
-                // 리듬 게임 밖에서 드럼 뺀 반주에 맞춰 친 연주도 원곡의 연주로 센다 (이름, 채보, 박에 맞음 추이).
+                // 드럼 뺀 반주에 맞춰 친 연주도 원곡의 연주로 센다 (이름, 박 격자, 박에 맞음 추이).
                 for (auto& take : parsed.takes)
                     take.song = session.getCharts().getOriginalFile (take.song);
             }
@@ -724,25 +725,55 @@ void PracticePage::reload()
 
     parsedLogs = std::move (fresh);
 
-    // 곡마다 채보를 한 번만 읽어 박자를 잰다.
-    std::map<juce::String, std::pair<bool, hvd::Chart>> charts;
+    // 곡마다 그 곡을 친 연주의 타격을 모두 모아 박 격자(템포와 첫 박)를 한 번 찾고, 연주마다 그 격자로 박자를 잰다.
+    // 같은 곡의 연주들이 같은 격자를 쓰므로 서로 견줄 수 있다. 타격 수가 그대로인 곡은 지난번에 찾은 것을 쓴다.
+    std::map<juce::String, std::vector<hvd::TempoFitHit>> hitsOfSong;
+
+    for (const auto& row : rows)
+    {
+        auto& hits = hitsOfSong[row.take.song.getFullPathName()];
+
+        for (const auto& hit : row.take.hits)
+            hits.push_back ({ hit.seconds, hit.lane });
+    }
+
+    for (auto& [key, hits] : hitsOfSong)
+    {
+        auto& timing = songTimings[key];
+
+        if (timing.numHits == static_cast<int> (hits.size()))
+            continue;
+
+        timing.numHits = static_cast<int> (hits.size());
+
+        // 아주 많이 친 곡은 고르게 솎아서 찾는다 (격자는 그대로 드러난다).
+        if (const auto stride = (hits.size() + maxFitHits - 1) / maxFitHits; stride > 1)
+        {
+            std::vector<hvd::TempoFitHit> fewer;
+
+            for (std::size_t i = 0; i < hits.size(); i += stride)
+                fewer.push_back (hits[i]);
+
+            hits = std::move (fewer);
+        }
+
+        hvd::TempoFitOptions options;
+        options.hintBpm = session.getCharts().getTempoHint (juce::File (key));
+        timing.fit = hvd::fitTempo (hits, options);
+    }
+
+    std::erase_if (songTimings, [&hitsOfSong] (const auto& item) { return hitsOfSong.find (item.first) == hitsOfSong.end(); });
 
     for (auto& row : rows)
     {
-        const auto key = row.take.song.getFullPathName();
-        auto found = charts.find (key);
+        const auto& fit = songTimings[row.take.song.getFullPathName()].fit;
+        row.hasTiming = fit.found;
 
-        if (found == charts.end())
+        if (fit.found)
         {
-            hvd::Chart chart;
-            const auto ok = session.getCharts().loadChartForFile (row.take.song, chart) && chart.beats.size() >= 8;
-            found = charts.emplace (key, std::make_pair (ok, std::move (chart))).first;
+            row.bpm = fit.map.bpmAt (0.0);
+            row.report = hvd::analysePractice (row.take.hits, fit.map, fit.division);
         }
-
-        row.hasChart = found->second.first;
-
-        if (row.hasChart)
-            row.report = hvd::analysePractice (row.take.hits, found->second.second);
     }
 
     std::sort (rows.begin(), rows.end(), [] (const Row& a, const Row& b) { return a.take.time > b.take.time; });
@@ -788,7 +819,7 @@ void PracticePage::paintListBoxItem (int rowNumber, juce::Graphics& g, int width
     g.setColour (ui::theme().text);
     g.setFont (juce::FontOptions (ui::type::body));
     g.drawText (row.take.getTitle(), area.removeFromTop (area.getHeight() / 2).withTrimmedRight (ui::space::small), juce::Justification::centredLeft, true);
-    g.drawText (row.hasChart ? ui::formatPercent (row.report.all.withinPercent) : ui::dash(), accuracy, juce::Justification::centredRight);
+    g.drawText (row.hasTiming ? ui::formatPercent (row.report.all.withinPercent) : ui::dash(), accuracy, juce::Justification::centredRight);
 
     g.setColour (ui::theme().textMuted);
     g.setFont (juce::FontOptions (ui::type::caption));
@@ -798,8 +829,8 @@ void PracticePage::paintListBoxItem (int rowNumber, juce::Graphics& g, int width
 
 juce::String PracticePage::getTooltipForRow (int rowNumber)
 {
-    if (! juce::isPositiveAndBelow (rowNumber, getNumTakes()) || ! rows[static_cast<std::size_t> (rowNumber)].hasChart)
-        return ko ("채보가 없어 박자를 재지 못함");
+    if (! juce::isPositiveAndBelow (rowNumber, getNumTakes()) || ! rows[static_cast<std::size_t> (rowNumber)].hasTiming)
+        return ko ("박자를 찾지 못함");
 
     return ko ("박에 맞음 ") + ui::formatPercent (rows[static_cast<std::size_t> (rowNumber)].report.all.withinPercent);
 }
@@ -834,6 +865,9 @@ void PracticePage::showTake (int index)
     if (take.numByMouse > 0)  subtitleText << dot << ko ("마우스 ") << ui::withCommas (take.numByMouse) << ko ("타");
     if (take.numByMidi > 0)   subtitleText << dot << "MIDI " << ui::withCommas (take.numByMidi) << ko ("타");
 
+    if (row.hasTiming)
+        subtitleText << dot << juce::String (row.bpm, std::abs (row.bpm - std::round (row.bpm)) < 0.005 ? 0 : 1) << " BPM";
+
     if (take.slowestSpeed < 0.999f)
         subtitleText << dot << ko ("속도 ") << ui::formatPercent (take.slowestSpeed * 100.0f);
 
@@ -843,7 +877,7 @@ void PracticePage::showTake (int index)
     if (take.numRolled > 0)
         subtitleText << dot << ko ("이어 친 ") << take.numRolled << ko ("타는 뺌");
 
-    if (row.hasChart)
+    if (row.hasTiming)
     {
         const auto& all = row.report.all;
         const auto span = juce::jmax (1.0, take.lastSeconds - take.firstSeconds);
@@ -867,7 +901,7 @@ void PracticePage::showTake (int index)
         std::vector<const Row*> same;
 
         for (const auto& other : rows)
-            if (other.hasChart && other.take.song == take.song)
+            if (other.hasTiming && other.take.song == take.song)
                 same.push_back (&other);
 
         std::sort (same.begin(), same.end(), [] (const Row* a, const Row* b) { return a->take.time < b->take.time; });

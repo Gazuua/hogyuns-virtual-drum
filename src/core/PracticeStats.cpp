@@ -22,19 +22,6 @@ float quantile (const std::vector<float>& sorted, double fraction) noexcept
     return sorted[below] + (sorted[above] - sorted[below]) * weight;
 }
 
-/** seconds가 박 격자의 어디인지 (박 번호 + 박 안에서의 위치)와, 그 자리의 박 하나 길이(초)를 돌려준다.
-    격자 밖이면 가장 가까운 박의 길이로 이어서 센다. */
-double beatPositionOf (const std::vector<double>& beats, double seconds, double& beatSeconds) noexcept
-{
-    const auto next = std::upper_bound (beats.begin(), beats.end(), seconds);
-    auto index = static_cast<std::ptrdiff_t> (next - beats.begin()) - 1;
-    index = std::clamp<std::ptrdiff_t> (index, 0, static_cast<std::ptrdiff_t> (beats.size()) - 2);
-
-    const auto start = beats[static_cast<std::size_t> (index)];
-    beatSeconds = std::max (1.0e-3, beats[static_cast<std::size_t> (index) + 1] - start);
-    return static_cast<double> (index) + (seconds - start) / beatSeconds;
-}
-
 } // namespace
 
 PracticeGroup practiceGroupOf (Lane lane) noexcept
@@ -72,24 +59,18 @@ TimingStats timingStatsOf (std::vector<float> offsetsMs, float tightMs)
     return stats;
 }
 
-int practiceGridOf (const Chart& chart) noexcept
-{
-    // 단계 덜어 내기(makeChartVariant)와 같은 기준이다.
-    return hasTripletFeel (chart.notes) ? 3 : 4;
-}
-
-PracticeReport analysePractice (const std::vector<PracticeHit>& hits, const Chart& chart, int barsPerSection)
+PracticeReport analysePractice (const std::vector<PracticeHit>& hits, const TempoMap& map, int gridPerBeat, int barsPerSection)
 {
     PracticeReport report;
 
-    if (chart.beats.size() < 8)
+    if (! map.isValid())
         return report;
 
-    report.gridPerBeat = practiceGridOf (chart);
+    report.gridPerBeat = std::max (1, gridPerBeat);
     report.offsetsMs.reserve (hits.size());
 
     const auto grid = static_cast<double> (report.gridPerBeat);
-    const auto beatsPerSection = static_cast<double> (std::max (1, barsPerSection) * 4);
+    const auto beatsPerSection = static_cast<double> (std::max (1, barsPerSection) * std::max (1, map.beatsPerBar));
 
     struct Placed
     {
@@ -103,17 +84,16 @@ PracticeReport analysePractice (const std::vector<PracticeHit>& hits, const Char
 
     for (const auto& hit : hits)
     {
-        auto beatSeconds = 0.0;
-        const auto position = beatPositionOf (chart.beats, hit.seconds, beatSeconds);
+        const auto position = map.beatAt (hit.seconds);
         const auto cells = position * grid;
         const auto speed = static_cast<double> (std::clamp (hit.speed, 0.25f, 4.0f));
 
         // 격자 칸에서 벗어난 만큼을 곡의 시간으로 바꾸고, 재생 속도로 나눠 실제로 흐른 시간으로 만든다.
-        const auto offsetMs = static_cast<float> ((cells - std::round (cells)) / grid * beatSeconds * 1000.0 / speed);
+        const auto offsetMs = static_cast<float> ((cells - std::round (cells)) / grid * map.beatSecondsAt (hit.seconds) * 1000.0 / speed);
 
         report.offsetsMs.push_back (offsetMs);
         byGroup[static_cast<std::size_t> (practiceGroupOf (hit.lane))].push_back (offsetMs);
-        placed.push_back ({ static_cast<long> (std::floor ((position - static_cast<double> (chart.firstDownbeat)) / beatsPerSection)), offsetMs });
+        placed.push_back ({ static_cast<long> (std::floor (position / beatsPerSection)), offsetMs });
     }
 
     report.all = timingStatsOf (report.offsetsMs);
@@ -130,14 +110,6 @@ PracticeReport analysePractice (const std::vector<PracticeHit>& hits, const Char
     std::sort (sectionNumbers.begin(), sectionNumbers.end());
     sectionNumbers.erase (std::unique (sectionNumbers.begin(), sectionNumbers.end()), sectionNumbers.end());
 
-    const auto secondsAtBeat = [&chart] (double beat)
-    {
-        // 박 번호(소수 가능)를 곡의 시각으로. 격자 밖은 끝의 박 길이로 이어 간다.
-        const auto last = static_cast<double> (chart.beats.size() - 1);
-        const auto index = static_cast<std::size_t> (std::clamp (std::floor (beat), 0.0, last - 1.0));
-        return chart.beats[index] + (beat - static_cast<double> (index)) * (chart.beats[index + 1] - chart.beats[index]);
-    };
-
     for (const auto number : sectionNumbers)
     {
         std::vector<float> offsets;
@@ -147,9 +119,9 @@ PracticeReport analysePractice (const std::vector<PracticeHit>& hits, const Char
                 offsets.push_back (item.offsetMs);
 
         PracticeSection section;
-        const auto firstBeat = static_cast<double> (chart.firstDownbeat) + static_cast<double> (number) * beatsPerSection;
-        section.startSeconds = secondsAtBeat (firstBeat);
-        section.endSeconds = secondsAtBeat (firstBeat + beatsPerSection);
+        const auto firstBeat = static_cast<double> (number) * beatsPerSection;
+        section.startSeconds = map.secondsAt (firstBeat);
+        section.endSeconds = map.secondsAt (firstBeat + beatsPerSection);
         section.stats = timingStatsOf (std::move (offsets));
         report.sections.push_back (section);
     }

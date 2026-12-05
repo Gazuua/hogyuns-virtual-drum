@@ -138,6 +138,10 @@ public:
     /** 드럼을 뺀 반주 파일. 없으면 빈 File. */
     juce::File getBackingFile (int songIndex) const;
 
+    /** 그 곡(또는 그 곡의 드럼을 뺀 반주 파일)의 알고 있는 템포: 색인에 적힌 것. 모르면 0.
+        연주에서 박 격자를 찾을 때 두 배·절반을 고르는 데 쓴다 (hvd::TempoFitOptions::hintBpm). */
+    float getTempoHint (const juce::File& songFile) const;
+
     /** 한 판의 결과를 적어 둔다. 지금까지의 최고 점수보다 높으면 바꾸고 바로 저장한다. */
     void recordResult (int songIndex, int level, int score, char grade);
 

@@ -30,6 +30,11 @@ LoopTrainer::Settings LoopTrainer::Settings::fromVar (const juce::var& value)
     return settings;
 }
 
+namespace
+{
+constexpr std::size_t maxSongHits = 4000;    // 박 격자를 찾는 데 쓰는 타격 수의 한도
+}
+
 LoopTrainer::LoopTrainer (hvd::TrackPlayer& trackToDrive, const ChartLibrary& chartsToRead)
     : track (trackToDrive),
       charts (chartsToRead)
@@ -63,7 +68,9 @@ bool LoopTrainer::start (const juce::File& songFile)
         return false;
 
     song = songFile;
-    hasChart = charts.loadChartForFile (song, chart) && chart.beats.size() >= 8;
+    tempoHint = charts.getTempoHint (song);
+    timing = {};
+    songHits.clear();
 
     rule.start();
     track.setSpeed (rule.speed);
@@ -94,8 +101,13 @@ void LoopTrainer::addHit (const hvd::HitEvent& event, const hvd::Kit& kit, doubl
 
     ++lapPlayed;
 
-    if (hvd::Lane lane; hasChart && hvd::laneForPadId (kit.pads[event.pad].id, lane))
+    if (hvd::Lane lane; hvd::laneForPadId (kit.pads[event.pad].id, lane))
+    {
         lapHits.push_back ({ songSeconds, lane, track.getSpeed() });
+
+        if (songHits.size() < maxSongHits)
+            songHits.push_back ({ songSeconds, lane });
+    }
 }
 
 void LoopTrainer::update (const juce::File& currentSong)
@@ -129,12 +141,16 @@ void LoopTrainer::finishLap()
 {
     auto percent = -1.0f;
 
-    if (hasChart && ! lapHits.empty())
+    // 박 격자는 켠 뒤로 친 것 전부에서 찾는다. 못 찾으면(아직 적게 쳤거나 고르지 않다) 박자를 재지 않는다.
+    if (! lapHits.empty())
     {
-        const auto report = hvd::analysePractice (lapHits, chart);
+        hvd::TempoFitOptions options;
+        options.hintBpm = tempoHint;
+        timing = hvd::fitTempo (songHits, options);
 
-        if (report.all.count > 0)
-            percent = report.all.withinPercent;
+        if (timing.found)
+            if (const auto report = hvd::analysePractice (lapHits, timing.map, timing.division); report.all.count > 0)
+                percent = report.all.withinPercent;
     }
 
     if (rule.finishLap (lapPlayed, percent))
@@ -155,8 +171,8 @@ juce::String LoopTrainer::getStatusText() const
     if (rule.atTarget())
         return text + dot + ko ("끝 속도");
 
-    if (! hasChart)
-        return text + dot + ko ("채보 없음, 두 바퀴마다 올림");
+    if (! timing.found)
+        return text + dot + ko ("박자 찾는 중, 두 바퀴마다 올림");
 
     if (rule.lastPercent >= 0.0f)
         text << dot << ko ("지난 바퀴 ") << ui::formatPercent (rule.lastPercent);

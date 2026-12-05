@@ -799,6 +799,12 @@ juce::File ChartLibrary::getBackingFile (int songIndex) const
     return file.existsAsFile() ? file : juce::File();
 }
 
+float ChartLibrary::getTempoHint (const juce::File& songFile) const
+{
+    const auto backingId = backingIdOf (songFile);
+    return static_cast<float> (static_cast<double> (entryOf (backingId.isNotEmpty() ? backingId : makeId (songFile))["tempo"]));
+}
+
 void ChartLibrary::recordResult (int songIndex, int level, int score, char grade)
 {
     if (songIndex < 0 || songIndex >= getNumSongs() || level < 0 || level >= hvd::numChartLevels)

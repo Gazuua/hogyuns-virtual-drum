@@ -1530,6 +1530,20 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
     return ok;
 }
 
+/** 채보의 박들을 그대로 따르는 박 격자 (박마다 기준점 하나). 첫 마디의 첫 박이 박 0이다. */
+hvd::TempoMap tempoMapOf (const hvd::Chart& chart)
+{
+    std::vector<hvd::TempoAnchor> anchors;
+
+    for (std::size_t i = 0; i + 1 < chart.beats.size(); ++i)
+        anchors.push_back ({ chart.beats[i], static_cast<double> (i) - static_cast<double> (chart.firstDownbeat),
+                             60.0 / std::max (1.0e-3, chart.beats[i + 1] - chart.beats[i]) });
+
+    hvd::TempoMap map;
+    map.setAnchors (std::move (anchors));
+    return map;
+}
+
 /** 연습 기록: 아는 내용의 로그를 로그 기록기로 직접 써 놓고, 연주로 제대로 읽히는지와 박자가 맞게 재지는지 본다.
     song은 채보가 있는 곡, chart는 그 채보다. 로그는 folder에 남긴다 (연습 기록 화면이 이어서 읽는다). */
 bool checkPracticeLog (const juce::File& folder, const juce::File& song, const hvd::Chart& chart, juce::String& report)
@@ -1622,8 +1636,9 @@ bool checkPracticeLog (const juce::File& folder, const juce::File& song, const h
     expect (std::abs (first.time.toMilliseconds() - juce::Time::fromISO8601 ("2026-11-25T21:00:00.000+09:00").toMilliseconds() - 500) < 5,
             "the take knows when it was played");
 
-    const auto firstReport = hvd::analysePractice (first.hits, chart);
-    const auto secondReport = hvd::analysePractice (second.hits, chart);
+    const auto grid = tempoMapOf (chart);
+    const auto firstReport = hvd::analysePractice (first.hits, grid);
+    const auto secondReport = hvd::analysePractice (second.hits, grid);
     report << "first take: median " << juce::String (firstReport.all.medianMs, 1) << " ms, within " << juce::String (hvd::PracticeReport::tightMs, 0) << " ms " << juce::String (firstReport.all.withinPercent, 0)
            << "%, sections " << static_cast<int> (firstReport.sections.size()) << "; second take: median " << juce::String (secondReport.all.medianMs, 1)
            << " ms at speed " << juce::String (second.slowestSpeed, 2) << "\n";

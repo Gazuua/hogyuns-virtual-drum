@@ -10,12 +10,13 @@
 #include "core/Kit.h"
 #include "core/PracticeStats.h"
 #include "core/SpeedTrainer.h"
+#include "core/TempoFit.h"
 #include "core/TrackPlayer.h"
 
 class ChartLibrary;
 
 /** 반주의 반복 구간을 돌며 속도를 올린다 (규칙은 hvd::SpeedTrainer). 바퀴마다 사람이 친 타격의 박자를
-    곡의 채보로 잰다 (연습 기록과 같은 analysePractice). Session이 갖고, 화면 스레드에서
+    켠 뒤로 친 것에서 찾은 박 격자로 잰다 (hvd::fitTempo, 연습 기록과 같은 analysePractice). Session이 갖고, 화면 스레드에서
     타격마다 addHit()를, 타격을 다 넘긴 뒤 reachLap()을, poll마다 update()를 부른다.
     바퀴는 반주기가 이음매를 낼 때 센다 (hvd::TrackPlayer::getLapCount). 켜 둔 동안 속도를 손으로 바꾸면 거기서 이어 간다. */
 class LoopTrainer
@@ -39,7 +40,7 @@ public:
     void setSettings (const Settings& newSettings);
     Settings getSettings() const;
 
-    /** 켠다. 반복 구간이 없으면 false. songFile은 지금 열린 곡이다 (채보를 찾는다). */
+    /** 켠다. 반복 구간이 없으면 false. songFile은 지금 열린 곡이다 (알고 있는 템포를 찾는다). */
     bool start (const juce::File& songFile);
     void stop();
     bool isOn() const noexcept                         { return on; }
@@ -59,7 +60,7 @@ public:
     juce::String getStatusText() const;
 
     const hvd::SpeedTrainer& getRule() const noexcept  { return rule; }
-    bool hasTiming() const noexcept                    { return hasChart; }
+    bool hasTiming() const noexcept                    { return timing.found; }
 
 private:
     void finishLap();
@@ -67,11 +68,13 @@ private:
     hvd::TrackPlayer& track;
     const ChartLibrary& charts;
     hvd::SpeedTrainer rule;
-    hvd::Chart chart;
     juce::File song;
-    bool on = false, hasChart = false;
+    bool on = false;
+    float tempoHint = 0.0f;                   // 그 곡의 알고 있는 템포 (없으면 0)
+    hvd::TempoFit timing;                     // 켠 뒤로 친 것에서 찾은 박 격자. 바퀴를 마칠 때마다 다시 찾는다
     std::uint32_t lap = 0;                    // 지금 바퀴의 번호 (반주기가 이어 돈 횟수)
 
     std::vector<hvd::PracticeHit> lapHits;    // 이번 바퀴에 박자를 잴 타격
+    std::vector<hvd::TempoFitHit> songHits;   // 켠 뒤로 사람이 친 타격 (곡 위치). 구간을 돌수록 쌓여 격자가 정확해진다
     int lapPlayed = 0;                        // 이번 바퀴에 사람이 친 타격 (누르고 있어 이어진 것은 뺀다)
 };
