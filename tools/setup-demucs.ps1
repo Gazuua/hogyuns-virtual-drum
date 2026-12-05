@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-# 드럼 분리 도구(Demucs)를 tools/demucs-env 에 설치한다. 리듬 게임의 채보를 정밀하게 만들 때 쓴다.
+# 드럼 분리 도구(Demucs)를 tools/demucs-env 에 설치한다. 곡에서 드럼을 뺀 반주를 만들 때 쓴다.
 #
 #   pwsh tools/setup-demucs.ps1          # 설치. NVIDIA 그래픽 카드가 있으면 GPU용(약 4.4GB), 없으면 CPU용(약 1.3GB)
 #   pwsh tools/setup-demucs.ps1 -Cpu     # 그래픽 카드가 있어도 CPU용으로 설치
@@ -7,7 +7,7 @@
 #
 # 이 PC 전체가 아니라 이 폴더 안의 가상환경에만 설치한다. 폴더를 지우면 원래대로 돌아간다.
 # 분리 모델(htdemucs)은 처음 쓸 때 한 번 내려받아 사용자 폴더의 .cache\torch 에 둔다 (약 80MB).
-# 설치돼 있지 않으면 프로그램은 완성곡에서 바로 받아 적는다 (덜 정확하다).
+# 설치돼 있지 않으면 프로그램은 드럼 뺀 반주를 만들지 못한다.
 #
 # 4분짜리 곡 하나를 분리하는 데 GPU(RTX 5060)로 약 6초, CPU(Ryzen 9 9950X)로 약 30초 걸린다.
 #

@@ -26,9 +26,12 @@ __pycache__/
 # 킷을 가져오는 동안 쓰는 임시 폴더
 /kits/.importing/
 
-# 리듬 게임: 곡에서 받아 적은 채보와 드럼을 뺀 반주, 드럼 분리 도구의 가상환경
-/charts/
+# 드럼을 뺀 반주, 드럼 분리 도구의 가상환경
+/backings/
 /tools/demucs-env/
+
+# 리듬 게임이 있던 때의 것: 채보와 반주, 채보를 한꺼번에 만들던 실행 파일
+/charts/
 /tools/chartmaker/
 
 # 작업 메모 (이 PC에만 둔다)

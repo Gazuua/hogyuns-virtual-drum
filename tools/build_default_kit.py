@@ -296,7 +296,7 @@ def write_credits(out_dir: Path, commit: str) -> bool:
 
 def merge_pad(pad: dict, layers: list[dict], previous_pad: dict) -> dict:
     """다시 만든 패드 항목. 이 도구가 만드는 것(id, 샘플 구성, 초크 설정)만 새로 쓰고, 사용자가 화면이나 kit.json에서
-    손본 값(이름, 음량, 그림 위의 자리 등)과 이 도구가 모르는 항목(lane 같은 것)은 지난번 킷에서 그대로 둔다."""
+    손본 값(이름, 음량, 그림 위의 자리 등)과 이 도구가 모르는 항목(reverbSend 같은 것)은 지난번 킷에서 그대로 둔다."""
     entry = {"id": pad["id"], "name": pad["name"], "volume": 1.0, "pan": 0.0, "pitch": 0.0}
     entry.update(previous_pad)
     entry["id"] = pad["id"]
