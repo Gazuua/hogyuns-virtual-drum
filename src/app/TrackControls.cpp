@@ -170,8 +170,8 @@ void TrackStrip::update()
         for (auto* component : std::initializer_list<juce::Component*> { &playButton, &rewindButton, &nameLabel, &timeLabel, &bar })
             component->setVisible (hasTrack);
 
-        // 리듬 게임의 드럼 뺀 반주는 파일 이름이 16진수라 원곡의 이름을 보인다.
-        const auto original = session.getCharts().getOriginalFile (shownFile);
+        // 드럼 뺀 반주는 파일 이름이 16진수라 원곡의 이름을 보인다.
+        const auto original = session.getBackings().getOriginalFile (shownFile);
         nameLabel.setText (original.getFileNameWithoutExtension(), juce::dontSendNotification);
         nameLabel.setTooltip (original.getFileName() + (original != shownFile ? ui::separator() + ko ("드럼 뺀 반주") : juce::String()));
         tickCount = 0;

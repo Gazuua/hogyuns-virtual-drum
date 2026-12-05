@@ -1,6 +1,6 @@
 #include "LoopTrainer.h"
 
-#include "ChartLibrary.h"
+#include "BackingLibrary.h"
 #include "Format.h"
 #include "Text.h"
 
@@ -35,9 +35,9 @@ namespace
 constexpr std::size_t maxSongHits = 4000;    // 박 격자를 찾는 데 쓰는 타격 수의 한도
 }
 
-LoopTrainer::LoopTrainer (hvd::TrackPlayer& trackToDrive, const ChartLibrary& chartsToRead)
+LoopTrainer::LoopTrainer (hvd::TrackPlayer& trackToDrive, const BackingLibrary& backingsToRead)
     : track (trackToDrive),
-      charts (chartsToRead)
+      backings (backingsToRead)
 {
 }
 
@@ -68,7 +68,7 @@ bool LoopTrainer::start (const juce::File& songFile)
         return false;
 
     song = songFile;
-    tempoHint = charts.getTempoHint (song);
+    tempoHint = backings.getTempoHint (song);
     timing = {};
     songHits.clear();
 

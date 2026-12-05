@@ -79,8 +79,8 @@ Session::Session (const Options& options)
     : dataRoot (options.dataRoot),
       remember (options.rememberSettings),
       appSettings (options.rememberSettings),
-      charts (options.dataRoot, options.chartsFolder),
-      loopTrainer (track, charts)
+      backings (options.dataRoot, options.backingsFolder),
+      loopTrainer (track, backings)
 {
     startuptrace::mark ("session");    // 여기까지: 화면 틀과 세션의 멤버 만들기 (설정 읽기, 오디오 장치 관리자, 엔진 등)
 
@@ -110,12 +110,6 @@ Session::Session (const Options& options)
         if (! keymapFile.existsAsFile())
             keymapFile = getKeymapsFolder().getChildFile ("default.json");
     }
-
-    // 음악 폴더는 여기서 정하기만 하고, 곡 목록은 리듬 게임 화면을 처음 열 때 만든다.
-    if (options.musicFolder != juce::File())
-        charts.setMusicFolderWithoutScan (options.musicFolder);
-    else if (const auto saved = getSetting ("musicFolder", {}).toString(); saved.isNotEmpty() && juce::File (saved).isDirectory())
-        charts.setMusicFolderWithoutScan (juce::File (saved));
 
     audio.setMasterGain (juce::jlimit (0.0f, AudioHost::maxMasterGain,
                                        static_cast<float> (numberOr (getSetting ("masterGain", {}), AudioHost::defaultMasterGain))));
@@ -233,7 +227,7 @@ void Session::poll()
     loopTrainer.update (trackFile);
     sessionLog.flushIfDue();
 
-    charts.poll();
+    backings.poll();
     outputPeak = audio.takePeak();
 
     // 녹음 중에 장치가 다른 샘플레이트로 다시 열렸다. 그때까지 녹음한 것으로 파일을 닫는다.
@@ -1231,7 +1225,10 @@ juce::String Session::startVideo (const juce::File& logFile, double startSeconds
     request.trackGain = track.getGain();
     request.smoothLayers = static_cast<bool> (getSetting ("smoothLayers", true));
     request.showLabels = static_cast<bool> (getSetting ("kitLabels", true));
-    request.trackTitle = [this] (const juce::File& file) { return charts.getOriginalFile (file).getFileNameWithoutExtension(); };
+    request.trackTitle = [this] (const juce::File& file) { return backings.getOriginalFile (file).getFileNameWithoutExtension(); };
+
+    // 반주는 영상을 준비하는 스레드가 찾는다. 세션을 붙잡지 않게 폴더만 넘긴다.
+    request.locateTrack = [folder = backings.getFolder()] (const juce::File& file) { return BackingLibrary::locateIn (folder, file); };
 
     // 세로 영상(쇼츠용): 1080 x 1920
     if (static_cast<bool> (getSetting ("videoPortrait", false)))
@@ -1289,7 +1286,7 @@ juce::String Session::endVideoMark()
     if (log == juce::File())
         return ko ("친 것이 없습니다");
 
-    return startVideo (log, start, end, charts.getOriginalFile (trackFile).getFileNameWithoutExtension());
+    return startVideo (log, start, end, backings.getOriginalFile (trackFile).getFileNameWithoutExtension());
 }
 
 void Session::cancelVideo()

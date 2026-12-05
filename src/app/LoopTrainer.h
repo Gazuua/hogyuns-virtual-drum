@@ -4,7 +4,6 @@
 
 #include <vector>
 
-#include "core/Chart.h"
 #include "core/Engine.h"
 #include "core/KeyCode.h"
 #include "core/Kit.h"
@@ -13,7 +12,7 @@
 #include "core/TempoFit.h"
 #include "core/TrackPlayer.h"
 
-class ChartLibrary;
+class BackingLibrary;
 
 /** 반주의 반복 구간을 돌며 속도를 올린다 (규칙은 hvd::SpeedTrainer). 바퀴마다 사람이 친 타격의 박자를
     켠 뒤로 친 것에서 찾은 박 격자로 잰다 (hvd::fitTempo, 연습 기록과 같은 analysePractice). Session이 갖고, 화면 스레드에서
@@ -34,7 +33,7 @@ public:
         static Settings fromVar (const juce::var& value);
     };
 
-    LoopTrainer (hvd::TrackPlayer& trackToDrive, const ChartLibrary& chartsToRead);
+    LoopTrainer (hvd::TrackPlayer& trackToDrive, const BackingLibrary& backingsToRead);
 
     /** 켜 둔 동안 바꿔도 된다. 시작 속도는 다음에 켤 때부터. */
     void setSettings (const Settings& newSettings);
@@ -66,7 +65,7 @@ private:
     void finishLap();
 
     hvd::TrackPlayer& track;
-    const ChartLibrary& charts;
+    const BackingLibrary& backings;
     hvd::SpeedTrainer rule;
     juce::File song;
     bool on = false;

@@ -709,7 +709,7 @@ void PracticePage::reload()
 
                 // 드럼 뺀 반주에 맞춰 친 연주도 원곡의 연주로 센다 (이름, 박 격자, 박에 맞음 추이).
                 for (auto& take : parsed.takes)
-                    take.song = session.getCharts().getOriginalFile (take.song);
+                    take.song = session.getBackings().getOriginalFile (take.song);
             }
 
             for (const auto& take : parsed.takes)
@@ -758,7 +758,7 @@ void PracticePage::reload()
         }
 
         hvd::TempoFitOptions options;
-        options.hintBpm = session.getCharts().getTempoHint (juce::File (key));
+        options.hintBpm = session.getBackings().getTempoHint (juce::File (key));
         timing.fit = hvd::fitTempo (hits, options);
     }
 
@@ -1043,9 +1043,10 @@ void PracticePage::practiceSection (const hvd::PracticeSection& section)
     if (! juce::isPositiveAndBelow (shown, static_cast<int> (rows.size())))
         return;
 
-    // 그때 틀어 둔 파일(리듬 게임이면 드럼 뺀 반주)로 연다. 없으면 원래 곡.
+    // 그때 틀어 둔 파일로 연다 (드럼 뺀 반주는 옮긴 뒤의 반주 폴더에서도 찾는다). 없으면 원래 곡.
     const auto& take = rows[static_cast<std::size_t> (shown)].take;
-    const auto file = take.track.existsAsFile() ? take.track : take.song;
+    const auto played = session.getBackings().locate (take.track);
+    const auto file = played.existsAsFile() ? played : take.song;
 
     if (! file.existsAsFile())
     {

@@ -131,8 +131,7 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
     options.keymapFile = keymapFile;
     options.rememberSettings = false;
     options.startKeyboard = false;
-    options.musicFolder = root;
-    options.chartsFolder = root.getChildFile ("charts");
+    options.backingsFolder = root.getChildFile ("backings");
     options.backupsFolder = root.getChildFile ("backups");
 
     MainComponent main (options);

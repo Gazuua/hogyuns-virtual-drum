@@ -585,11 +585,13 @@ juce::String VideoExport::prepare (Prepared& p)
     // 3. 반주. 못 읽는 곡(옮겼거나 지운 파일)은 빼고 드럼만 낸다.
     for (int index = 0; index < trackPaths.size(); ++index)
     {
-        const juce::File file (trackPaths[index]);
-        p.trackFiles.add (file);
+        const juce::File logged (trackPaths[index]);
+        p.trackFiles.add (logged);
 
         // 로그에는 앞서 틀었던 곡도 있다. 이 구간에서 튼 곡만 읽는다.
+        // 로그에 적힌 자리에 없는 드럼 뺀 반주(반주 폴더를 옮김)는 부른 쪽이 지금 자리를 알려 준다.
         const auto used = std::any_of (p.transport.begin(), p.transport.end(), [index] (const Transport& state) { return state.track == index; });
+        const auto file = used && request.locateTrack != nullptr ? request.locateTrack (logged) : logged;
         juce::String trackError;
         p.tracks.push_back (used ? readTrackData (file, maxTrackSeconds, trackError) : nullptr);
 
@@ -1000,7 +1002,7 @@ void VideoExport::beginDrawing()
     d.state = p.transport.front();
     d.nextTransport = 1;
 
-    // 곡 이름. 리듬 게임의 드럼 뺀 반주는 파일 이름이 16진수라 부른 쪽이 원곡의 이름을 알려 준다.
+    // 곡 이름. 드럼 뺀 반주는 파일 이름이 16진수라 부른 쪽이 원곡의 이름을 알려 준다.
     for (const auto& file : p.trackFiles)
         d.trackTitles.add (request.trackTitle != nullptr ? request.trackTitle (file) : file.getFileNameWithoutExtension());
 }

@@ -146,9 +146,9 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/AccessibilityKeys.cpp
     src/app/AppSettings.cpp
     src/app/AudioHost.cpp
+    src/app/BackingLibrary.cpp
     src/app/Backups.cpp
     src/app/ChartFile.cpp
-    src/app/ChartLibrary.cpp
     src/app/ChartTools.cpp
     src/app/DocumentBar.cpp
     src/app/Documents.cpp

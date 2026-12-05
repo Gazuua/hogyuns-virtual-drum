@@ -41,6 +41,9 @@ public:
 
         /** 반주 파일 → 영상 아래 줄에 적을 곡 이름. 화면 스레드에서 부른다. 없으면 파일 이름(확장자 없이). */
         std::function<juce::String (const juce::File&)> trackTitle;
+
+        /** 로그에 적힌 반주 파일 → 지금 읽을 파일 (옮긴 드럼 뺀 반주). 준비하는 스레드에서 부른다. 없으면 그대로 읽는다. */
+        std::function<juce::File (const juce::File&)> locateTrack;
     };
 
     /** 연주 하나를 영상으로 만들 때 첫 타격 앞과 마지막 타격 뒤에 두는 시간(초). 뒤는 심벌이 사라질 만큼. */

@@ -11,8 +11,8 @@
 
 #include "AppSettings.h"
 #include "AudioHost.h"
+#include "BackingLibrary.h"
 #include "Backups.h"
-#include "ChartLibrary.h"
 #include "LoopTrainer.h"
 #include "Documents.h"
 #include "PlayLog.h"
@@ -45,8 +45,7 @@ public:
         juce::File keymapFile;              // 비어 있으면 설정에 저장된 키 배열(없으면 keymaps/default.json)
         bool rememberSettings = true;       // 장치 설정과 프로그램 설정을 불러오고 저장할지
         bool startKeyboard = true;          // 키보드 입력 스레드를 시작할지
-        juce::File musicFolder;             // 리듬 게임의 곡을 찾을 폴더. 비어 있으면 설정에 저장된 폴더(없으면 사용자의 음악 폴더)
-        juce::File chartsFolder;            // 채보를 둘 폴더. 비어 있으면 dataRoot/charts
+        juce::File backingsFolder;          // 드럼 뺀 반주를 둘 폴더. 비어 있으면 dataRoot/backings
         juce::File playLogFolder;           // 연주 로그를 두는 폴더. 비어 있으면 로그를 남기지 않는다
         bool writePlayLog = true;           // false이면 그 폴더의 로그를 읽기만 하고(연습 기록 화면) 새로 남기지는 않는다
         juce::File backupsFolder;           // 킷과 키 배열의 이전 내용을 둘 폴더. 비어 있으면 남기지 않는다
@@ -64,7 +63,7 @@ public:
     hvd::TrackPlayer& getTrack() noexcept                    { return track; }
     AudioHost& getAudio() noexcept                           { return audio; }
     hvd::RawKeyboard& getKeyboard() noexcept                 { return keyboard; }
-    ChartLibrary& getCharts() noexcept                       { return charts; }
+    BackingLibrary& getBackings() noexcept                   { return backings; }
     LoopTrainer& getLoopTrainer() noexcept                   { return loopTrainer; }
     juce::File getDataRoot() const                           { return dataRoot; }
 
@@ -490,11 +489,11 @@ private:
     juce::File playLogFolder;
     juce::File startupLogFile;    // 켜지는 시간 기록. 평소처럼 켜고 연주 로그를 남길 때만
 
-    // 리듬 게임의 곡 목록과 채보
-    ChartLibrary charts;
+    // 드럼 뺀 반주
+    BackingLibrary backings;
 
     // 반주 구간을 돌며 속도 올리기
-    LoopTrainer loopTrainer;    // charts 다음에 만든다 (생성자)
+    LoopTrainer loopTrainer;    // backings 다음에 만든다 (생성자)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Session)
 };
