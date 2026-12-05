@@ -1,0 +1,99 @@
+#pragma once
+
+#include <array>
+#include <vector>
+
+#include "AudioHost.h"
+#include "core/DrumParts.h"
+#include "core/Engine.h"
+#include "core/Score.h"
+#include "core/TrackPlayer.h"
+
+/** 악보를 드럼으로 대신 친다 (자동연주).
+
+    화면 스레드가 poll마다 pump()를 부르면, 곧(0.3초 안에) 울릴 음표를 엔진 시계의 정확한 시각으로 미리 넘긴다 (hitAt).
+    그래서 화면이 잠깐 늦어져도 타이밍은 샘플 단위로 맞는다. 타격의 출처는 autoplay다 (연주 로그의 "auto").
+
+    두 가지로 돈다.
+    - 곡을 따라가기: 악보에 이어진 곡이 반주로 진행되는 동안 곡의 자리를 따라 친다. 재생·멈춤·옮기기·속도·구간 반복은
+      반주가 하고, 여기서는 그 자리를 보고 따라간다. 구간이 끝에서 처음으로 도는 이음매는 미리 넘겨 둔다.
+    - 곡 없이: 악보의 템포로 엔진 시계에 맞춰 친다 (startFree / stopFree). 끝까지 치면 멈춘다.
+*/
+class ScorePlayer
+{
+public:
+    ScorePlayer (hvd::Engine& engineToUse, hvd::TrackPlayer& trackToFollow, AudioHost& audioToUse);
+
+    /** 자동연주를 켜거나 끈다. 끄면 다음 pump가 넘겨 둔 타격(0.3초 안쪽)을 지운다. */
+    void setEnabled (bool shouldPlay) noexcept        { enabled = shouldPlay; }
+    bool isEnabled() const noexcept                   { return enabled; }
+
+    /** 대신 칠 악기 묶음 (hvd::DrumPart 순). 기본은 전부. 어느 묶음인지 모르는 패드는 늘 친다. */
+    void setParts (const std::array<bool, hvd::numDrumParts>& partsToPlay);
+    const std::array<bool, hvd::numDrumParts>& getParts() const noexcept    { return parts; }
+
+    /** 곡 없이 fromTick부터 친다. speed는 템포에 곱하는 배율이다. 자동연주가 꺼져 있어도 재생선은 흐른다. */
+    void startFree (double fromTick, double speed = 1.0);
+    void stopFree();
+    bool isFree() const noexcept                      { return freeRunning; }
+
+    /** 곡 없이 치는 동안의 재생선(틱). */
+    double getFreeTick (const hvd::Score& score) const;
+
+    struct Context
+    {
+        const hvd::Score* score = nullptr;    // 지금 악보. 없으면 아무것도 하지 않는다
+        std::uint32_t scoreSerial = 0;        // 악보가 바뀔 때마다 달라지는 번호
+        bool followsTrack = false;            // 지금 반주가 이 악보의 곡인지
+        const hvd::Kit* kit = nullptr;
+    };
+
+    /** poll마다 부른다. */
+    void pump (const Context& context);
+
+    /** 지금까지 넘긴 타격 수 (검사용). */
+    int getNumPosted() const noexcept                 { return numPosted; }
+
+private:
+    /** 넘길 타격 하나: 악보의 시각(곡을 따르면 곡 안의 위치, 아니면 틱 0부터 흐른 초)과 킷의 패드. */
+    struct Event
+    {
+        double seconds = 0.0;
+        std::uint16_t pad = 0;
+        float velocity = 1.0f;
+    };
+
+    void rebuildEvents (const Context& context);
+    void follow (const Context& context);
+    void runFree (const Context& context);
+
+    /** 악보 시각 from 초과 to 이하의 타격을 넘긴다. from은 지금(엔진 시계 clock)에서 aheadSeconds 뒤에 울릴 자리다.
+        speed는 악보의 1초가 실제 1 / speed초라는 뜻이다. 큐가 차서 다 못 넘겼으면 넘긴 데까지의 시각을 돌려준다. */
+    double post (double from, double to, double aheadSeconds, double speed, std::uint64_t clock, double sampleRate);
+    void dropPosted();
+    void stopFollowing();    // 따라가기를 그만두고 넘겨 둔 타격을 지운다
+
+    hvd::Engine& engine;
+    hvd::TrackPlayer& track;
+    AudioHost& audio;
+
+    bool enabled = false;
+    bool wasEnabled = false;                // 지난 runFree 때 켜져 있었는지
+    std::array<bool, hvd::numDrumParts> parts;
+
+    std::vector<Event> events;              // seconds 순
+    std::uint32_t eventsScoreSerial = 0, eventsKitSerial = 0;
+    bool eventsBuilt = false, eventsStale = false;
+
+    // 곡을 따라가기
+    bool following = false;
+    double postedUntil = 0.0;               // 이 곡 위치까지의 타격은 넘겼다
+    bool wrapPosted = false;                // 구간의 이음매를 넘어 처음 쪽까지 넘겨 뒀다 (postedUntil이 이음매 뒤의 자리다)
+
+    // 곡 없이
+    bool freeRunning = false;
+    std::uint64_t freeStartClock = 0;
+    double freeStartSeconds = 0.0, freeSpeed = 1.0;
+
+    int numPosted = 0;
+};

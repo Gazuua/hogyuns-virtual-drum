@@ -80,7 +80,9 @@ Session::Session (const Options& options)
       remember (options.rememberSettings),
       appSettings (options.rememberSettings),
       backings (options.dataRoot, options.backingsFolder),
-      loopTrainer (track, backings)
+      loopTrainer (track, backings),
+      scores (options.scoresFolder != juce::File() ? options.scoresFolder : options.dataRoot.getChildFile ("scores"), backups),
+      scorePlayer (engine, track, audio)
 {
     startuptrace::mark ("session");    // 여기까지: 화면 틀과 세션의 멤버 만들기 (설정 읽기, 오디오 장치 관리자, 엔진 등)
 
@@ -268,6 +270,21 @@ void Session::poll()
     if (takes.isPlaying() && ! takes.pump())
         sendChangeMessage();    // 다시 재생이 끝났다
 
+    // 지난번에 고른 악보를 다시 고른다 (켤 때가 아니라 창이 뜬 뒤에 읽는다).
+    if (std::exchange (scoreRestorePending, false) && scores.getCurrent() == nullptr)
+        if (const auto name = getSetting ("score", {}).toString(); name.isNotEmpty() && scores.getNames().contains (name))
+            if (scores.select (name).isEmpty())
+                scoreChanged();
+
+    // 악보의 자동연주: 곧 울릴 음표를 엔진에 넘긴다. 곡이 멈췄거나 끝까지 쳤으면 그만둔다.
+    scorePlayer.pump ({ scores.getCurrent(), scores.getSerial(), isTrackOfScore(), shownKit });
+
+    if (scoreArmed && ! (scoreFree ? scorePlayer.isFree() : isTrackOfScore() && track.isPlaying()))
+    {
+        endScoreAutoplay();
+        sendChangeMessage();
+    }
+
     if (kitNotPosted)
         postKitToEngine();
 
@@ -282,6 +299,8 @@ void Session::poll()
             reloadKit();
         else if (keymapFile.getLastModificationTime() != keymapFileTime)
             reloadKeymap();
+        else if (scores.reloadIfChanged())
+            sendChangeMessage();
     }
 }
 
@@ -1211,17 +1230,211 @@ juce::String Session::loadTrack (const juce::File& file)
     const auto backing = drumless && isSong ? backings.getBackingFile (file) : juce::File();
     drumlessProblem.clear();
 
+    // 곡을 새로 열면 자동연주는 그만둔다. 그 곡에 이어진 악보가 있으면 고른다.
+    endScoreAutoplay();
+
     if (backing != juce::File() && setTrackFrom (backing, false).isEmpty())
+    {
+        useScoreOfSong();
         return {};
+    }
 
     if (const auto error = setTrackFrom (file, false); error.isNotEmpty())
         return error;
+
+    useScoreOfSong();
 
     // 아직 없으면 원곡을 틀어 두고 만든다. 다 되면 poll()이 바꿔 튼다.
     if (drumless && isSong)
         startMakingBacking (file);
 
     return {};
+}
+
+//==============================================================================
+namespace
+{
+
+// 자동연주는 고른 자리보다 이만큼 앞에서 곡을 튼다. 첫 음표를 엔진에 미리 넘길 틈이다.
+constexpr double scoreLeadInSeconds = 0.25;
+
+juce::File songFileOf (const hvd::Score& score)
+{
+    return juce::File::createFileWithoutCheckingPath (juce::String (juce::CharPointer_UTF8 (score.songFile.c_str())));
+}
+
+} // namespace
+
+bool Session::isTrackOfScore() const
+{
+    if (trackOfScoreKnown && trackOfScoreFile == trackFile && trackOfScoreSerial == scores.getSerial())
+        return trackOfScore;
+
+    trackOfScoreKnown = true;
+    trackOfScoreFile = trackFile;
+    trackOfScoreSerial = scores.getSerial();
+    trackOfScore = false;
+
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr || ! score->hasSong() || trackFile == juce::File())
+        return false;
+
+    // 경로가 같거나, 파일 이름과 크기가 같으면(음악 폴더를 옮긴 곡) 그 곡이다.
+    const auto song = getSongFile();
+    const auto linked = songFileOf (*score);
+    trackOfScore = song == linked
+                || (song.getFileName().equalsIgnoreCase (linked.getFileName()) && score->songSize > 0 && song.getSize() == score->songSize);
+    return trackOfScore;
+}
+
+double Session::getScoreTick() const
+{
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr)
+        return -1.0;
+
+    if (scorePlayer.isFree())
+        return scorePlayer.getFreeTick (*score);
+
+    return isTrackOfScore() ? score->tickOfSeconds (track.getPosition()) : -1.0;
+}
+
+juce::String Session::playScore (double fromTick)
+{
+    if (scores.getCurrent() == nullptr)
+        return ko ("고른 악보가 없습니다");
+
+    endScoreAutoplay();
+
+    if (scores.getCurrent()->hasSong() && ! isTrackOfScore())
+    {
+        // 악보의 곡이 열려 있지 않으면 연다. 곡을 열면서 그 곡의 다른 악보가 골라졌으면 듣자고 한 악보로 되돌린다.
+        const auto song = songFileOf (*scores.getCurrent());
+        const auto name = scores.getCurrentName();
+
+        if (song.existsAsFile() && loadTrack (song).isEmpty() && scores.getCurrentName() != name)
+            scores.select (name);
+    }
+
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr)
+        return ko ("고른 악보가 없습니다");
+
+    const auto from = std::max (0.0, fromTick);
+    scoreArmed = true;
+    scoreFree = ! isTrackOfScore();
+    scorePlayer.setEnabled (true);
+
+    if (scoreFree)
+    {
+        // 곡이 없는 악보이거나 곡 파일을 찾지 못했다: 드럼만 친다.
+        track.setPlaying (false);
+        scorePlayer.startFree (from);
+    }
+    else
+    {
+        // 곡의 처음 가까이면 그만큼 무음이 먼저 나온다.
+        track.seekWithLeadIn (score->secondsOfTick (from) - scoreLeadInSeconds);
+        track.setPlaying (true);
+    }
+
+    applyScoreTempo();
+    sendChangeMessage();
+    return {};
+}
+
+void Session::stopScore()
+{
+    if (! scoreArmed)
+        return;
+
+    if (! scoreFree && isTrackOfScore())
+        track.setPlaying (false);
+
+    endScoreAutoplay();
+    sendChangeMessage();
+}
+
+void Session::endScoreAutoplay()
+{
+    scoreArmed = false;
+    scorePlayer.stopFree();
+    scorePlayer.setEnabled (false);    // 다음 pump가 넘겨 둔 타격을 지운다
+}
+
+void Session::scoreChanged()
+{
+    setSetting ("score", scores.getCurrentName());
+    applyScoreTempo();
+    sendChangeMessage();
+}
+
+juce::String Session::selectScore (const juce::String& name)
+{
+    endScoreAutoplay();
+    const auto error = scores.select (name);
+    scoreChanged();
+    return error;
+}
+
+juce::String Session::addScore (hvd::Score score, const juce::String& wantedName)
+{
+    endScoreAutoplay();
+    const auto error = scores.add (std::move (score), wantedName);
+    scoreChanged();
+    return error;
+}
+
+juce::String Session::duplicateScore (const juce::String& newName)
+{
+    endScoreAutoplay();
+    const auto error = scores.duplicate (newName);
+    scoreChanged();
+    return error;
+}
+
+juce::String Session::removeScore()
+{
+    endScoreAutoplay();
+    const auto error = scores.removeCurrent();
+    scoreChanged();
+    return error;
+}
+
+juce::String Session::restoreScoreBackup (const juce::File& backup)
+{
+    endScoreAutoplay();
+    const auto error = scores.restore (backup);
+    scoreChanged();
+    return error;
+}
+
+juce::String Session::changeScore (const std::function<void (hvd::Score&)>& edit)
+{
+    // 박 격자를 고치면 넘겨 둔 타격의 자리가 달라진다. 자동연주는 그만두고 다시 듣게 한다.
+    endScoreAutoplay();
+    const auto error = scores.change (edit);
+    scoreChanged();
+    return error;
+}
+
+void Session::useScoreOfSong()
+{
+    if (const auto name = scores.findForSong (getSongFile()); name.isNotEmpty() && name != scores.getCurrentName())
+        if (scores.select (name).isEmpty())
+            setSetting ("score", name);
+
+    applyScoreTempo();
+}
+
+void Session::applyScoreTempo()
+{
+    // 메트로놈과 템포를 따르는 주법(1/16 반복)이 곡에 맞게 된다.
+    if (const auto* score = scores.getCurrent(); score != nullptr && score->tempo.isValid() && (isTrackOfScore() || ! score->hasSong()))
+        engine.setTempo (static_cast<float> (score->tempo.bpmAt (isTrackOfScore() ? track.getPosition() : 0.0)));
 }
 
 juce::String Session::setTrackFrom (const juce::File& file, bool keepPlace)

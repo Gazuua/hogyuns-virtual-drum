@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/PracticeStats.h"
+#include "core/ScoreQuantize.h"
 
 /** 연주 로그에서 읽어 낸 "연주" 하나: 곡 하나를 틀어 두고 그에 맞춰 친 것.
 
@@ -52,3 +53,7 @@ bool logRangeOf (const PracticeTake& take, double songStart, double songEnd, dou
 
 /** 로그 파일 하나에서 연주들을 읽는다. 시간 순이다. 타격이 minimumHits보다 적은 연주는 버린다. */
 std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int minimumHits = 20);
+
+/** 그 연주의 타격을 패드와 세기까지 읽는다 (악보로 만들 때): 곡 위치가 붙은, 사람이 친 타격과 거기에 이어서 난 타격
+    (PlayedHit::generated)이다. 프로그램이 대신 친 것, 다시 재생한 것, 편집 화면에서 들어 본 것은 뺀다. 로그의 순서 그대로다. */
+std::vector<hvd::PlayedHit> readTakeHits (const PracticeTake& take);

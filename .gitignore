@@ -26,6 +26,9 @@ __pycache__/
 # 킷을 가져오는 동안 쓰는 임시 폴더
 /kits/.importing/
 
+# 악보 (곡 이름과 곡 파일의 경로가 들어 있다)
+/scores/
+
 # 드럼을 뺀 반주, 드럼 분리 도구의 가상환경
 /backings/
 /tools/demucs-env/

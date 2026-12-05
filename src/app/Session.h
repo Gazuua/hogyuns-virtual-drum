@@ -16,6 +16,8 @@
 #include "LoopTrainer.h"
 #include "Documents.h"
 #include "RawKeyboard.h"
+#include "ScorePlayer.h"
+#include "ScoreStore.h"
 #include "SessionLog.h"
 #include "TakeRecorder.h"
 #include "KitLoader.h"
@@ -45,6 +47,7 @@ public:
         bool rememberSettings = true;       // 장치 설정과 프로그램 설정을 불러오고 저장할지
         bool startKeyboard = true;          // 키보드 입력 스레드를 시작할지
         juce::File backingsFolder;          // 드럼 뺀 반주를 둘 폴더. 비어 있으면 dataRoot/backings
+        juce::File scoresFolder;            // 악보를 둘 폴더. 비어 있으면 dataRoot/scores
         juce::File playLogFolder;           // 연주 로그를 두는 폴더. 비어 있으면 로그를 남기지 않는다
         bool writePlayLog = true;           // false이면 그 폴더의 로그를 읽기만 하고(연습 기록 화면) 새로 남기지는 않는다
         juce::File backupsFolder;           // 킷과 키 배열의 이전 내용을 둘 폴더. 비어 있으면 남기지 않는다
@@ -309,6 +312,32 @@ public:
     void setTrackGain (float gain);
 
     //==============================================================================
+    // 악보: 악보 파일들과 지금 고른 악보(ScoreStore), 자동연주(ScorePlayer).
+    // 고르기·더하기·고치기는 아래 함수로 한다 (자동연주를 그만두고, 고른 악보를 설정에 적고, 화면에 알린다).
+    const ScoreStore& getScores() const noexcept             { return scores; }
+    ScorePlayer& getScorePlayer() noexcept                   { return scorePlayer; }
+
+    juce::String selectScore (const juce::String& name);                          // 빈 이름이면 고른 것을 푼다
+    juce::String addScore (hvd::Score score, const juce::String& wantedName);     // 새 악보를 저장하고 고른다
+    juce::String duplicateScore (const juce::String& newName);
+    juce::String removeScore();                                                   // 지금 악보를 지운다 (백업은 남는다)
+    juce::String restoreScoreBackup (const juce::File& backup);
+    juce::String changeScore (const std::function<void (hvd::Score&)>& edit);     // 지금 악보를 고쳐 저장한다
+
+    /** 지금 반주가 지금 악보에 이어진 곡인지 (원곡이든 그 곡의 드럼 뺀 반주든). */
+    bool isTrackOfScore() const;
+
+    /** 악보의 재생선(틱): 자동연주가 곡 없이 치는 중이면 그 자리, 지금 반주가 악보의 곡이면 들리는 곡의 자리. 둘 다 아니면 음수. */
+    double getScoreTick() const;
+
+    /** 자동연주: 지금 악보를 fromTick부터 드럼이 대신 친다. 곡이 이어진 악보는 그 곡을 (열려 있지 않으면 열어) 그 자리
+        조금 앞에서 함께 틀고, 곡이 없거나 곡 파일을 찾지 못한 악보는 드럼만 친다. 곡이 멈추거나 끝나면, 다른 곡을 열거나
+        다른 악보를 고르면 그만둔다. 그냥 곡을 틀었을 때(반주 줄의 [재생])는 치지 않고 재생선만 간다. 실패하면 이유. */
+    juce::String playScore (double fromTick);
+    void stopScore();
+    bool isScoreAutoplaying() const noexcept                 { return scoreArmed; }
+
+    //==============================================================================
     // 녹음 (WAV)
     juce::String startRecording (bool includeTrack);
     void stopRecording();
@@ -392,6 +421,10 @@ private:
     /** file을 읽어 반주로 건다. keepPlace이면 자리, 재생, 구간을 그대로 둔다 (같은 곡의 원곡과 드럼 뺀 반주를 바꿀 때). */
     juce::String setTrackFrom (const juce::File& file, bool keepPlace);
     void startMakingBacking (const juce::File& song);
+    void useScoreOfSong();       // 연 곡에 이어진 악보가 있으면 고른다
+    void applyScoreTempo();      // 지금 반주가 악보의 곡이면(곡이 없는 악보도) 프로그램 템포를 악보의 템포로
+    void endScoreAutoplay();     // 자동연주를 그만둔다 (반주는 건드리지 않는다)
+    void scoreChanged();         // 악보를 고르거나 고친 뒤: 고른 악보를 설정에 적고 템포를 맞추고 알린다
     void backingMade (const juce::File& song, const juce::String& error);
 
     void applyKeymap();
@@ -508,6 +541,18 @@ private:
 
     // 반주 구간을 돌며 속도 올리기
     LoopTrainer loopTrainer;    // backings 다음에 만든다 (생성자)
+
+    // 악보
+    ScoreStore scores;          // backups 다음에 만든다 (생성자)
+    ScorePlayer scorePlayer;
+    bool scoreArmed = false;            // 자동연주 중이다 (playScore부터 곡이 멈추거나 끝까지 칠 때까지)
+    bool scoreFree = false;             // 그 자동연주가 곡 없이 드럼만 치는 것인지
+    bool scoreRestorePending = true;    // 지난번에 고른 악보(설정의 "score")를 첫 poll에 다시 고른다
+
+    // isTrackOfScore()의 답. 반주 파일이나 악보가 바뀔 때만 다시 셈한다 (파일 크기를 묻는다).
+    mutable juce::File trackOfScoreFile;
+    mutable std::uint32_t trackOfScoreSerial = 0;
+    mutable bool trackOfScore = false, trackOfScoreKnown = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Session)
 };

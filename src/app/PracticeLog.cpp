@@ -246,3 +246,66 @@ bool logRangeOf (const PracticeTake& take, double songStart, double songEnd, dou
     logEnd = last->logSeconds + (songEnd - last->songSeconds) / juce::jmax (0.25f, last->speed);
     return logEnd > logStart;
 }
+
+std::vector<hvd::PlayedHit> readTakeHits (const PracticeTake& take)
+{
+    std::vector<hvd::PlayedHit> hits;
+
+    juce::StringArray lines;
+    lines.addLines (take.logFile.loadFileAsString());
+
+    auto version = 1;
+
+    struct LastHit
+    {
+        double seconds = -1.0e9;
+        juce::String key;
+    };
+
+    std::map<juce::String, LastHit> lastHits;    // 패드마다 직전 타격 (옛 로그에서 이어진 타격을 짐작할 때)
+
+    for (const auto& line : lines)
+    {
+        const auto event = wordIn (line, "\"e\":\"");
+
+        if (event == "start")
+        {
+            auto value = 1.0;
+
+            if (numberIn (line, "\"version\":", value))
+                version = static_cast<int> (value);
+
+            continue;
+        }
+
+        if (event != "hit")
+            continue;
+
+        auto seconds = 0.0, song = 0.0, velocity = 1.0;
+        numberIn (line, "\"t\":", seconds);
+
+        // 이 연주의 것만: 첫 타격부터 마지막 타격까지 (조금 넉넉히 본다. 이어서 난 타격이 마지막 뒤에 올 수 있다)
+        if (seconds < take.logStartSeconds - 1.0e-6 || seconds > take.logEndSeconds + 1.0e-6 || ! numberIn (line, "\"song\":", song))
+            continue;
+
+        const auto source = wordIn (line, "\"src\":\"");
+
+        if (source != "key" && source != "mouse" && source != "midi")
+            continue;
+
+        const auto pad = wordIn (line, "\"pad\":\"");
+        const auto key = wordIn (line, "\"key\":\"");
+        numberIn (line, "\"v\":", velocity);
+
+        // 이어서 난 타격: version 3부터는 gen으로 적혀 있고, 그 전 로그는 같은 키로 같은 패드를 아주 촘촘하게 친 것으로 짐작한다.
+        auto& last = lastHits[pad];
+        const auto generated = version >= 3 ? line.contains ("\"gen\":1")
+                                            : source == "key" && key.isNotEmpty() && key == last.key && seconds - last.seconds < hvd::heldRollGapSeconds;
+        last.seconds = seconds;
+        last.key = key;
+
+        hits.push_back ({ song, pad.toStdString(), static_cast<float> (juce::jlimit (0.0, 1.0, velocity)), generated });
+    }
+
+    return hits;
+}
