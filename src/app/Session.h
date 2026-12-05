@@ -28,6 +28,7 @@
 #include "core/MetronomeTiming.h"
 #include "core/MouseTargets.h"
 #include "core/Performer.h"
+#include "core/ScoreQuantize.h"
 #include "core/SpscQueue.h"
 #include "core/TrackPlayer.h"
 
@@ -343,6 +344,30 @@ public:
     void stopScore();
     bool isScoreAutoplaying() const noexcept                 { return scoreArmed; }
 
+    /** 받아 적기: 친 것이 악보가 된다. 무엇을 하게 되는지는 그때의 곡과 악보로 정해진다 (getScoreRecordingTarget).
+
+        - overdub: 고른 악보에 더한다. 악보의 곡이 열려 있을 때(곡과 함께), 곡 없는 악보에 음표가 있을 때(드럼만).
+          fromTick부터 자동연주와 함께 틀고(이미 적힌 음표는 드럼이 쳐 준다), 사람이 친 것을 1초쯤마다 칸에 놓아 악보에 얹는다.
+          구간을 돌리면 바퀴마다 쌓인다. 받아 적은 것 전체가 되돌리기 한 번이다. 곡이 멈추거나 끝나면 저절로 마친다.
+        - newForSong: 열려 있는 곡의 새 악보를 만든다 (그 곡의 악보를 고르지 않았을 때, 곡 없는 빈 악보를 골라 둔 때도).
+          곡을 지금 자리에서 틀고, 마칠 때 친 것에서 템포와 첫 박을 찾는다 (연주 가져오기와 같은 길). 곡이 멈추면 마친다.
+        - freehand: 곡 없는 빈 악보에 적는다 (열린 곡이 없을 때). 아무것도 틀지 않는다. 마칠 때 친 것에서 템포와 첫 박을
+          찾아 그 악보를 채운다. 박자를 찾지 못하면 프로그램 템포로, 처음 친 것을 첫 박에 놓는다.
+
+        시작하지 못하면 이유를 돌려준다. */
+    enum class ScoreRecording { none, overdub, newForSong, freehand };
+    ScoreRecording getScoreRecordingTarget() const;
+    juce::String startScoreRecording (double fromTick);
+
+    /** 받아 적기를 마친다: 남은 것을 악보에 넣고 곡을 멈춘다. 악보를 만들지 못했으면 이유를 돌려준다. */
+    juce::String stopScoreRecording();
+    bool isScoreRecording() const noexcept                   { return recordingKind != ScoreRecording::none; }
+    ScoreRecording getScoreRecordingKind() const noexcept    { return recordingKind; }
+    int getNumRecordedHits() const noexcept                  { return numRecorded; }
+
+    /** 받아 적기가 저절로 끝나며(곡이 끝남) 악보를 만들지 못한 이유. 읽으면 지워진다. */
+    juce::String takeRecordingMessage()                      { return std::exchange (recordingMessage, {}); }
+
     /** 재생선을 마디 단위로 옮긴다 (좌우 방향키): direction이 양수면 다음 마디의 처음으로, 음수면 앞으로.
         앞으로 갈 때 마디의 처음에서 반 박 넘게 지나 있으면 그 마디의 처음으로 간다 (한 번 더 누르면 앞 마디).
         지금 반주가 악보의 곡이거나 자동연주가 드럼만 치는 중일 때만 옮긴다. 옮겨 간 마디(0부터)를 돌려주고, 아니면 -1. */
@@ -440,6 +465,9 @@ private:
     void useScoreOfSong();       // 연 곡에 이어진 악보가 있으면 고른다
     void applyScoreTempo();      // 지금 반주가 악보의 곡이면(곡이 없는 악보도) 프로그램 템포를 악보의 템포로
     void endScoreAutoplay();     // 자동연주를 그만둔다 (반주는 건드리지 않는다)
+    void noteRecordedHit (const hvd::HitEvent& event);    // 받아 적는 중에 사람이 친 것
+    void commitRecording (bool everything);               // 받아 적은 것을 악보에 얹는다 (everything이 아니면 방금 친 것은 다음에)
+    juce::String fillScoreFromRecording (const std::vector<hvd::PlayedHit>& hits);    // 곡 없는 빈 악보를 친 것으로 채운다
     void scoreChanged();         // 악보를 고르거나 고친 뒤: 고른 악보를 설정에 적고 템포를 맞추고 알린다
     void backingMade (const juce::File& song, const juce::String& error);
 
@@ -569,6 +597,29 @@ private:
     bool scoreArmed = false;            // 자동연주 중이다 (playScore부터 곡이 멈추거나 끝까지 칠 때까지)
     bool scoreFree = false;             // 그 자동연주가 곡 없이 드럼만 치는 것인지
     bool scoreRestorePending = true;    // 지난번에 고른 악보(설정의 "score")를 첫 poll에 다시 고른다
+
+    // 받아 적기
+    struct RecordedHit
+    {
+        hvd::PlayedHit hit;
+        std::uint64_t time = 0;         // 엔진 시계
+        int pass = 0;                   // 이어서 친 토막의 번호: 구간이 한 바퀴 돌거나 곡을 옮기면 달라진다
+    };
+
+    ScoreRecording recordingKind = ScoreRecording::none;
+    std::vector<RecordedHit> recordedHits;
+    std::size_t recordedCommitted = 0;      // 이만큼은 악보에 얹었다 (overdub)
+    int numRecorded = 0;                    // 받아 적은 타격 수 (화면에 보인다)
+    hvd::Score recordingBase;               // 받아 적기 전의 악보 (overdub)
+    juce::String recordingName;             // 받아 적는 악보 (overdub, freehand)
+    juce::File recordingSong;               // 받아 적는 곡 (newForSong)
+    std::uint32_t recordingSerial = 0;      // 마지막으로 얹은 뒤의 악보 번호. 달라졌으면 다른 길로 고쳐진 것이다
+    std::uint64_t recordingStartClock = 0;  // 시작한 때의 엔진 시계 (freehand)
+    int recordingGroup = 0;                 // 되돌리기 한 번으로 묶는 번호
+    int recordingPass = 0;                  // 지금 치는 토막의 번호
+    std::uint64_t recordingPassKey = 0;     // 그 토막의 표: 반주의 요청 번호와 바퀴 수, 곡 없이 칠 때는 시작한 횟수
+    double recordingCommittedAt = 0.0;      // 마지막으로 얹은 때 (ms)
+    juce::String recordingMessage;
 
     // isTrackOfScore()의 답. 반주 파일이나 악보가 바뀔 때만 다시 셈한다 (파일 크기를 묻는다).
     mutable juce::File trackOfScoreFile;

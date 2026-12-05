@@ -93,6 +93,7 @@ void ScoreStore::clearHistory()
 {
     undoStack.clear();
     redoStack.clear();
+    undoGroup = 0;
 }
 
 juce::String ScoreStore::select (const juce::String& name)
@@ -182,7 +183,7 @@ juce::String ScoreStore::replaceCurrent (hvd::Score next)
     return {};
 }
 
-juce::String ScoreStore::change (const std::function<void (hvd::Score&)>& edit)
+juce::String ScoreStore::change (const std::function<void (hvd::Score&)>& edit, int group)
 {
     if (! current.has_value())
         return ko ("고른 악보가 없습니다");
@@ -200,11 +201,16 @@ juce::String ScoreStore::change (const std::function<void (hvd::Score&)>& edit)
     if (const auto error = replaceCurrent (std::move (changed)); error.isNotEmpty())
         return error;
 
-    undoStack.push_back (std::move (before));
+    // 같은 묶음으로 잇달아 고친 것은 처음 고치기 전의 모습 하나만 남긴다.
+    if (group == 0 || group != undoGroup || undoStack.empty())
+    {
+        undoStack.push_back (std::move (before));
 
-    if (undoStack.size() > maxUndo)
-        undoStack.erase (undoStack.begin());
+        if (undoStack.size() > maxUndo)
+            undoStack.erase (undoStack.begin());
+    }
 
+    undoGroup = group;
     redoStack.clear();
     return {};
 }
@@ -221,6 +227,7 @@ juce::String ScoreStore::undo()
 
     undoStack.pop_back();
     redoStack.push_back (std::move (now));
+    undoGroup = 0;
     return {};
 }
 
@@ -236,6 +243,7 @@ juce::String ScoreStore::redo()
 
     redoStack.pop_back();
     undoStack.push_back (std::move (now));
+    undoGroup = 0;
     return {};
 }
 

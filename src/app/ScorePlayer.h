@@ -37,8 +37,15 @@ public:
     void stopFree();
     bool isFree() const noexcept                      { return freeRunning; }
 
+    /** startFree를 부른 횟수. 받아 적기가 다시 시작한 것(다른 마디부터)을 알아보는 데 쓴다. */
+    int getFreeRun() const noexcept                   { return freeRun; }
+
     /** 곡 없이 치는 동안의 재생선(틱). */
     double getFreeTick (const hvd::Score& score) const;
+
+    /** 곡 없이 치는 동안, 엔진 시계가 clock일 때의 악보의 시각(초). 받아 적기가 친 때를 악보의 자리로 바꿀 때 쓴다.
+        아직 시작하지 않았으면(startFree 뒤 첫 pump 전) false. */
+    bool freeSecondsAt (std::uint64_t clock, double& seconds) const;
 
     struct Context
     {
@@ -99,6 +106,7 @@ private:
     bool freeRunning = false;
     std::uint64_t freeStartClock = 0;
     double freeStartSeconds = 0.0, freeSpeed = 1.0;
+    int freeRun = 0;
 
     int numPosted = 0;
 };

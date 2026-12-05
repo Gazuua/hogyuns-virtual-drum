@@ -15,6 +15,21 @@ namespace
 // 곡의 자리가 이보다 더 뒤로 가면 같은 곳을 다시 치기 시작한 것이다 (구간 반복, 되감기).
 constexpr double replaySeconds = 1.0;
 
+/** 악보가 박을 셋으로 나눠 적은 것인지 (셔플): 셋잇단 자리(박의 1/3, 2/3)의 음표가 16분음표 자리(1/4, 3/4)의 음표보다 많다. */
+int divisionOf (const hvd::Score& score)
+{
+    auto triplets = 0, sixteenths = 0;
+
+    for (const auto& note : score.notes)
+    {
+        const auto inBeat = ((note.tick % hvd::ticksPerBeat) + hvd::ticksPerBeat) % hvd::ticksPerBeat;
+        triplets += inBeat == hvd::ticksPerBeat / 3 || inBeat == 2 * hvd::ticksPerBeat / 3 ? 1 : 0;
+        sixteenths += inBeat == hvd::ticksPerBeat / 4 || inBeat == 3 * hvd::ticksPerBeat / 4 ? 1 : 0;
+    }
+
+    return triplets > sixteenths ? 3 : 4;
+}
+
 /** 두 박 격자의 템포가 같은지: 같거나 두 배·절반이면(1% 안) 같은 곡의 같은 격자를 달리 센 것으로 본다. */
 bool sameTempo (const hvd::TempoMap& a, const hvd::TempoMap& b)
 {
@@ -92,14 +107,20 @@ int keepLastPasses (std::vector<hvd::PlayedHit>& hits)
 
 ScoreImport makeScoreFromTake (const PracticeTake& take, const juce::File& song, double hintBpm, const hvd::Score* sameSong)
 {
+    return makeScoreFromHits (readTakeHits (take), song, hintBpm, sameSong);
+}
+
+ScoreImport makeScoreFromHits (std::vector<hvd::PlayedHit> hits, const juce::File& song, double hintBpm, const hvd::Score* sameSong)
+{
     ScoreImport result;
 
-    // 박 격자: 사람이 친 타격에서 찾는다 (같은 곳을 여러 번 친 것도 모두 쓴다).
+    // 박 격자: 사람이 친 타격에서 찾는다 (같은 곳을 여러 번 친 것도 모두 쓴다). 어느 악기인지 모르는 패드는 뺀다.
     std::vector<hvd::TempoFitHit> played;
-    played.reserve (take.hits.size());
+    played.reserve (hits.size());
 
-    for (const auto& hit : take.hits)
-        played.push_back ({ hit.seconds, hit.part });
+    for (const auto& hit : hits)
+        if (hvd::DrumPart part; ! hit.generated && hvd::drumPartOfPad (hit.pad, part))
+            played.push_back ({ hit.seconds, part });
 
     hvd::TempoFitOptions fitOptions;
     fitOptions.hintBpm = hintBpm;
@@ -119,11 +140,10 @@ ScoreImport makeScoreFromTake (const PracticeTake& take, const juce::File& song,
     }
     else
     {
-        result.error = ko ("박자를 찾지 못했습니다. 더 길게 친 연주를 고르세요.");
+        result.error = ko ("박자를 찾지 못했습니다. 더 길게 친 연주여야 합니다.");
         return result;
     }
 
-    auto hits = readTakeHits (take);
     result.numReplayed = keepLastPasses (hits);
 
     // 셋잇단 느낌의 곡(셔플)은 박을 셋으로 나눠 놓는다. 넷으로 놓으면 박의 2/3 자리에 친 것이 점8분음표 뒤의 16분음표가 된다.
@@ -157,15 +177,96 @@ ScoreImport makeScoreFromTake (const PracticeTake& take, const juce::File& song,
     return result;
 }
 
+ScoreImport makeFreeScoreFromHits (const std::vector<hvd::PlayedHit>& hits, double programBpm)
+{
+    auto result = makeScoreFromHits (hits, juce::File(), programBpm, nullptr);
+
+    if (result.error.isNotEmpty())
+    {
+        // 박자를 찾지 못했다 (짧게 쳤다): 프로그램 템포로, 사람이 처음 친 것을 첫 박에 놓는다.
+        const auto first = std::find_if (hits.begin(), hits.end(), [] (const hvd::PlayedHit& hit) { return ! hit.generated; });
+
+        if (first == hits.end())
+            return result;
+
+        const hvd::TempoMap grid (juce::jlimit (30.0, 300.0, programBpm), first->seconds);
+        const auto quantized = hvd::quantizeHits (hits, grid);
+
+        if (quantized.notes.empty())
+            return result;
+
+        result = {};
+        result.score.tempo = grid;
+        result.score.notes = quantized.notes;
+        hvd::keepNotesInBars (result.score);
+        result.score.sortNotes();
+        result.numUncertain = quantized.numUncertain;
+        result.numMerged = quantized.numMerged;
+        result.leanMs = quantized.leanMs;
+    }
+
+    // 곡이 없는 악보는 박 0이 0초다. 앞의 빈 마디는 뺀다 (하나 둘 셋 넷을 세고 들어간 마디).
+    auto& score = result.score;
+    const auto bpm = score.tempo.bpmAt (hits.empty() ? 0.0 : hits.front().seconds);
+    const auto beatsPerBar = score.tempo.beatsPerBar;
+
+    if (! score.notes.empty())
+    {
+        const auto lead = static_cast<std::int64_t> (score.barOfTick (score.notes.front().tick)) * score.ticksPerBar();
+
+        for (auto& note : score.notes)
+            note.tick -= lead;
+    }
+
+    score.tempo = hvd::TempoMap (bpm, 0.0);
+    score.tempo.beatsPerBar = beatsPerBar;
+    score.name.clear();
+    score.songFile.clear();
+    score.songSize = 0;
+    score.songSeconds = 0.0;
+    score.numBars = 0;
+    return result;
+}
+
+int addHitsToScore (hvd::Score& base, const std::vector<std::vector<hvd::PlayedHit>>& passes)
+{
+    hvd::QuantizeOptions options;
+    options.division = divisionOf (base);
+    auto added = 0;
+
+    for (const auto& pass : passes)
+    {
+        const auto quantized = hvd::quantizeHits (pass, base.tempo, options);
+
+        for (const auto& note : quantized.notes)
+        {
+            if (note.tick < 0)
+                continue;    // 첫 마디 앞에서 친 것은 버린다 (받아 적는 동안에는 마디를 앞당기지 않는다)
+
+            if (const auto existing = hvd::findNote (base, note.tick, note.pad); existing >= 0)
+                base.notes[static_cast<std::size_t> (existing)] = note;
+            else
+                base.notes.push_back (note);
+
+            ++added;
+        }
+    }
+
+    base.sortNotes();
+    return added;
+}
+
 juce::String importTakeAsScore (Session& session, const PracticeTake& take, ScoreImport* made)
 {
-    // 드럼 뺀 반주에 맞춰 친 연주도 원곡의 악보로 만든다.
-    const auto song = session.getBackings().getOriginalFile (take.song);
+    return importHitsAsScore (session, readTakeHits (take), session.getBackings().getOriginalFile (take.song), made);
+}
 
+juce::String importHitsAsScore (Session& session, std::vector<hvd::PlayedHit> hits, const juce::File& song, ScoreImport* made)
+{
     hvd::Score other;
     const auto hasOther = session.getScores().read (session.getScores().findForSong (song), other);
 
-    auto result = makeScoreFromTake (take, song, session.getBackings().getTempoHint (song), hasOther ? &other : nullptr);
+    auto result = makeScoreFromHits (std::move (hits), song, session.getBackings().getTempoHint (song), hasOther ? &other : nullptr);
 
     if (result.error.isNotEmpty())
         return result.error;

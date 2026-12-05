@@ -41,5 +41,24 @@ int keepLastPasses (std::vector<hvd::PlayedHit>& hits);
     첫 마디 앞에서 친 것이 있으면 첫 마디를 마디 단위로 앞당겨 모든 음표가 악보 안에 들게 한다. */
 ScoreImport makeScoreFromTake (const PracticeTake& take, const juce::File& song, double hintBpm, const hvd::Score* sameSong);
 
-/** 연주를 악보로 만들어 저장하고 고른다. 실패하면 이유를 돌려준다. made에 만든 결과를 받을 수 있다. */
+/** 같은 일을 친 타격들로 한다 (받아 적기: 곡을 틀고 친 것). hits는 친 순서이고 seconds가 곡 안의 위치다. */
+ScoreImport makeScoreFromHits (std::vector<hvd::PlayedHit> hits, const juce::File& song, double hintBpm, const hvd::Score* sameSong);
+
+/** 곡 없이 친 것으로 곡 없는 악보를 만든다 (받아 적기: 빈 악보에 친 것). hits의 seconds는 받아 적기 시작한 뒤로 흐른 시간이다.
+    친 것에서 템포와 첫 박을 찾고(programBpm은 두 배·절반을 고르는 데 쓴다), 찾지 못하면(짧게 쳤다) programBpm으로
+    처음 친 것을 첫 박에 놓는다. 앞의 빈 마디는 빼고, 박 0을 0초로 둔다. 악보의 이름은 비어 있다. */
+ScoreImport makeFreeScoreFromHits (const std::vector<hvd::PlayedHit>& hits, double programBpm);
+
+/** 받아 적은 타격을 악보에 더한다: base의 박 격자로 칸에 놓고(hvd::quantizeHits) base의 음표에 얹는다.
+    같은 칸에 같은 패드가 이미 있으면 새로 친 것으로 바꾼다. base가 박을 셋으로 나눠 적은 악보(셔플)이면 셋으로 나눠 놓는다.
+    passes는 이어서 친 토막들이다 (구간 반복의 한 바퀴, 곡을 옮기기 전과 후). 토막마다 따로 칸에 놓고 차례로 얹으므로
+    구간을 돌며 친 것은 바퀴마다 쌓인다. 한꺼번에 놓으면 다른 바퀴에 친 같은 음표가 플램이나 촘촘한 연타로 읽힌다.
+    첫 마디 앞에서 친 것은 버린다. 더한 음표 수를 돌려준다. */
+int addHitsToScore (hvd::Score& base, const std::vector<std::vector<hvd::PlayedHit>>& passes);
+
+/** 친 것을 그 곡의 새 악보로 만들어 저장하고 고른다 (연주 가져오기, 받아 적기). song은 원래 곡이다.
+    실패하면 이유를 돌려준다. made에 만든 결과를 받을 수 있다. */
+juce::String importHitsAsScore (Session& session, std::vector<hvd::PlayedHit> hits, const juce::File& song, ScoreImport* made = nullptr);
+
+/** 연주 로그의 연주를 그렇게 한다. 드럼 뺀 반주에 맞춰 친 연주도 원곡의 악보가 된다. */
 juce::String importTakeAsScore (Session& session, const PracticeTake& take, ScoreImport* made = nullptr);

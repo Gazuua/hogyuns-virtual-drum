@@ -5,6 +5,7 @@
 #include "MixerPage.h"
 #include "PlayPage.h"
 #include "PracticePage.h"
+#include "ScoreControls.h"
 #include "ScorePage.h"
 #include "StartupTrace.h"
 #include "TrackPage.h"
@@ -645,6 +646,9 @@ void MainComponent::refreshStatus()
     if (audio.isRecording())
         text << ui::separator() << ko ("● 녹음 중");
 
+    if (session.isScoreRecording())
+        text << ui::separator() << ko ("● ") << scorecontrols::recordingText (session);
+
     if (session.isVideoMarking())
         text << ui::separator() << ko ("● 녹화 중");
     else if (session.isMakingVideo())
@@ -793,6 +797,10 @@ void MainComponent::timerCallback()
     {
         refreshStatus();
         updateTempoControls();    // 키로 템포나 메트로놈을 바꿨을 때 화면에 반영한다
+
+        // 받아 적기가 저절로 끝났는데(곡이 끝남) 악보를 만들지 못했으면 어느 화면에서든 알린다.
+        if (const auto message = session.takeRecordingMessage(); message.isNotEmpty())
+            ui::showMessage (ko ("악보를 만들지 못했습니다"), message);
     }
 
     // 창이 다시 만들어져 핸들이 바뀌는 경우에 대비해 주기적으로 맞춰 둔다.

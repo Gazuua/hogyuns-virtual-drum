@@ -234,6 +234,7 @@ void ScorePlayer::follow (const Context& context)
 void ScorePlayer::startFree (double fromTick, double speed)
 {
     freeRunning = true;
+    ++freeRun;
     freeSpeed = std::clamp (speed, 0.25, 4.0);
     freeStartClock = engine.getClock();
     freeStartSeconds = -1.0e9;    // runFree가 악보를 받아 정한다
@@ -257,6 +258,15 @@ double ScorePlayer::getFreeTick (const hvd::Score& score) const
 
     const auto elapsed = engine.secondsAt (engine.getClock()) - engine.secondsAt (freeStartClock);
     return score.tickOfSeconds (freeStartSeconds + elapsed * freeSpeed);
+}
+
+bool ScorePlayer::freeSecondsAt (std::uint64_t clock, double& seconds) const
+{
+    if (! freeRunning || freeStartSeconds < -1.0e8)
+        return false;
+
+    seconds = freeStartSeconds + (engine.secondsAt (clock) - engine.secondsAt (freeStartClock)) * freeSpeed;
+    return true;
 }
 
 void ScorePlayer::runFree (const Context& context)

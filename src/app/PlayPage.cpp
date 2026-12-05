@@ -1,6 +1,7 @@
 #include "PlayPage.h"
 
 #include "KitLayout.h"
+#include "ScoreControls.h"
 #include "core/PadKinds.h"
 
 namespace
@@ -67,6 +68,14 @@ PlayPage::PlayPage (Session& sessionToUse)
     }, static_cast<bool> (session.getSetting ("playScore", true)));
     scoreToggle.setTooltip (ko ("튼 곡에 악보가 있으면 지금 줄과 다음 줄을 보입니다"));
 
+    // 받아 적기: 악보에 더할 때는 지금 곡의 자리부터 (곡 없는 악보는 처음부터).
+    scorecontrols::setupRecordButton (*this, recordButton, [this]
+    {
+        scorecontrols::toggleRecording (session, session.isTrackOfScore() ? session.getScoreTick() : 0.0);
+        scorecontrols::updateRecordButton (recordButton, session);
+    });
+    scorecontrols::updateRecordButton (recordButton, session);
+
     scoreStrip.setFixedRows (2);
     scoreStrip.setInterceptsMouseClicks (false, false);
     addChildComponent (scoreStrip);
@@ -131,6 +140,7 @@ void PlayPage::updateToolbar()
 
     labelsToggle.setVisible (showingSet && ! editing);
     scoreToggle.setVisible (! editing);
+    recordButton.setVisible (! editing);
     editButton.setVisible (showingSet && ! editing);
 
     for (auto* component : std::initializer_list<juce::Component*> { &editTitle, &editHint, &resetButton, &doneButton })
@@ -151,6 +161,8 @@ void PlayPage::resized()
     labelsToggle.setBounds (normal.removeFromLeft (96));
     normal.removeFromLeft (ui::space::small);
     scoreToggle.setBounds (normal.removeFromLeft (64));
+    normal.removeFromLeft (ui::space::small);
+    recordButton.setBounds (normal.removeFromLeft (92));
     silenceButton.setBounds (normal.removeFromRight (92));
     normal.removeFromRight (ui::space::small);
     editButton.setBounds (normal.removeFromRight (92));
@@ -451,6 +463,7 @@ void PlayPage::tick()
 
     // 악보 줄이 나타나거나 사라지면 그림의 자리가 바뀐다. 마우스 자리를 넘기기 전에 정한다.
     updateScoreStrip();
+    scorecontrols::updateRecordButton (recordButton, session);
 
     publishMouseTargets();
     mouse.reconcile();

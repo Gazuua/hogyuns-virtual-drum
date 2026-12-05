@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "Format.h"
+#include "ScoreControls.h"
 #include "ScoreImport.h"
 #include "core/StandardPads.h"
 
@@ -37,6 +38,8 @@ ScorePage::ScorePage (Session& sessionToUse)
     ui::setupButton (*this, playButton, ko ("자동연주"), [this] { togglePlay(); });
     ui::setButtonKind (playButton, ui::ButtonKind::primary);
     playButton.setTooltip (ko ("드럼이 악보대로 칩니다. 마디를 누르면 거기서부터 칩니다"));
+
+    scorecontrols::setupRecordButton (*this, recordButton, [this] { toggleRecording(); });
 
     ui::setupButton (*this, importButton, ko ("연주 가져오기"), [this] { showTakeMenu(); });
     importButton.setTooltip (ko ("곡을 틀고 친 연주를 박자에 맞춰 악보로 만듭니다"));
@@ -88,7 +91,7 @@ ScorePage::ScorePage (Session& sessionToUse)
     ui::setupLabel (*this, infoLabel, {}, ui::Text::caption);
     infoLabel.setJustificationType (juce::Justification::centredRight);
 
-    ui::setupLabel (*this, emptyLabel, ko ("악보가 없습니다. 곡을 틀고 친 연주를 가져와 만듭니다."), ui::Text::hint);
+    ui::setupLabel (*this, emptyLabel, {}, ui::Text::hint);
     emptyLabel.setJustificationType (juce::Justification::centred);
 
     addAndMakeVisible (scoreView);
@@ -245,8 +248,6 @@ void ScorePage::refresh()
         shownLabel = score != nullptr ? fromUtf8 (score->name) : juce::String();
 
         scoreView.setScore (score, shownSerial);
-        scoreView.setVisible (score != nullptr);
-        emptyLabel.setVisible (score == nullptr);
 
         juce::String info;
 
@@ -283,25 +284,39 @@ void ScorePage::updateButtons()
     auto first = -1, last = -1;
     const auto selected = scoreView.getSelectedBars (first, last);
     const auto making = session.isMakingVideo();
+    const auto recording = session.isScoreRecording();
 
-    playButton.setButtonText (session.isScoreAutoplaying() ? ko ("멈춤") : ko ("자동연주"));
-    playButton.setEnabled (has);
-    editButton.setEnabled (has);
-    videoButton.setButtonText (making ? ko ("취소") : selected ? ko ("구간 영상") : ko ("영상 만들기"));
-    videoButton.setEnabled (has || making);
-    videoLabel.setText (making ? ko ("영상 만드는 중 ") + juce::String (juce::roundToInt (session.getVideoProgress() * 100.0f)) + "%"
-                               : session.getVideoMessage(),
+    // 열린 곡의 새 악보를 받아 적는 동안에는 고른 악보(다른 곡의 것)를 감춘다.
+    const auto fresh = recording && session.getScoreRecordingKind() == Session::ScoreRecording::newForSong;
+    scoreView.setVisible (has && ! fresh);
+    emptyLabel.setVisible (! has || fresh);
+    emptyLabel.setText (fresh ? ko ("받아 적는 중입니다. 마치면 이 곡의 새 악보가 됩니다.")
+                              : ko ("악보가 없습니다. 곡을 열고 받아 적거나, 친 연주를 가져와 만듭니다."),
                         juce::dontSendNotification);
-    halveButton.setEnabled (has && bpm * 0.5 >= slowestBpm);
-    doubleButton.setEnabled (has && bpm * 2.0 <= fastestBpm);
-    earlierButton.setEnabled (has);
-    laterButton.setEnabled (has);
+
+    playButton.setButtonText (session.isScoreAutoplaying() && ! recording ? ko ("멈춤") : ko ("자동연주"));
+    playButton.setEnabled (has && ! recording);
+    scorecontrols::updateRecordButton (recordButton, session);
+    importButton.setEnabled (! recording);
+    editButton.setEnabled (has && ! recording);
+    videoButton.setButtonText (making ? ko ("취소") : selected ? ko ("구간 영상") : ko ("영상 만들기"));
+    videoButton.setEnabled ((has && ! recording) || making);
+
+    // 도구 줄의 남는 자리: 받아 적는 중인지, 영상의 진행과 결과
+    videoLabel.setText (recording ? scorecontrols::recordingText (session)
+                                  : making ? ko ("영상 만드는 중 ") + juce::String (juce::roundToInt (session.getVideoProgress() * 100.0f)) + "%"
+                                           : session.getVideoMessage(),
+                        juce::dontSendNotification);
+    halveButton.setEnabled (has && ! recording && bpm * 0.5 >= slowestBpm);
+    doubleButton.setEnabled (has && ! recording && bpm * 2.0 <= fastestBpm);
+    earlierButton.setEnabled (has && ! recording);
+    laterButton.setEnabled (has && ! recording);
 
     // 악보가 없을 때는 [연주 가져오기]가 이 화면의 주요 버튼이다.
     ui::setButtonKind (importButton, has ? ui::ButtonKind::secondary : ui::ButtonKind::primary);
 
     // 편집 막대와 평소의 도구 줄은 같은 자리를 나눠 쓴다.
-    for (auto* component : std::initializer_list<juce::Component*> { &importButton, &editButton, &videoButton, &portraitToggle, &videoLabel,
+    for (auto* component : std::initializer_list<juce::Component*> { &recordButton, &importButton, &editButton, &videoButton, &portraitToggle, &videoLabel,
                                                                       &tempoCaption, &halveButton, &doubleButton, &barCaption, &earlierButton, &laterButton })
         component->setVisible (! editing);
 
@@ -326,10 +341,10 @@ void ScorePage::tick()
     if (! hasShown || shownSerial != session.getScores().getSerial())
         refresh();
 
-    // 영상의 진행률, 다른 화면에서 바꾼 [세로]
+    // 받아 적은 타격 수, 영상의 진행률, 다른 화면에서 바꾼 [세로]
     if (++tickCount % 12 == 0)
     {
-        if (session.isMakingVideo())
+        if (session.isMakingVideo() || session.isScoreRecording())
             updateButtons();
 
         portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
@@ -368,6 +383,22 @@ void ScorePage::togglePlay()
 
     if (const auto error = session.playScore (from); error.isNotEmpty())
         ui::showMessage (ko ("자동연주를 시작하지 못했습니다"), error);
+}
+
+void ScorePage::toggleRecording()
+{
+    // 자리는 [자동연주]와 같다: 고른 마디, 없으면 지금 재생선 (악보의 곡이 열려 있지 않으면 누른 마디).
+    auto from = session.isTrackOfScore() ? session.getScoreTick() : cursorTick;
+
+    if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
+        if (const auto* score = session.getScores().getCurrent())
+            from = static_cast<double> (first) * static_cast<double> (score->ticksPerBar());
+
+    if (! session.isScoreRecording())
+        setEditing (false);
+
+    scorecontrols::toggleRecording (session, from);
+    updateButtons();
 }
 
 void ScorePage::goToBar (int bar)
@@ -694,6 +725,8 @@ void ScorePage::resized()
     row.removeFromLeft (ui::space::small);
 
     auto tools = row;
+    recordButton.setBounds (tools.removeFromLeft (92));
+    tools.removeFromLeft (ui::space::small);
     importButton.setBounds (tools.removeFromLeft (116));
     tools.removeFromLeft (ui::space::small);
     editButton.setBounds (tools.removeFromLeft (64));

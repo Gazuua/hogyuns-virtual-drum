@@ -11,6 +11,7 @@
 #include "KitLoader.h"
 #include "MusicFile.h"
 #include "SampleCache.h"
+#include "ScoreImport.h"
 #include "StartupTrace.h"
 #include "Text.h"
 
@@ -170,6 +171,9 @@ Session::Session (const Options& options)
 
 Session::~Session()
 {
+    // 받아 적는 중에 닫혀도 그때까지 친 것은 악보로 남긴다.
+    stopScoreRecording();
+
     // 마우스를 놓기 전에 닫혀도 고친 것은 남긴다. 키 배열은 다시 적용하지 않고 파일에만 쓴다.
     if (kitEdited)
         saveKit (false);
@@ -285,6 +289,25 @@ void Session::poll()
         sendChangeMessage();
     }
 
+    // 받아 적기: 곡이 멈췄거나 끝났으면(다른 악보나 곡을 골랐어도) 마치고, 아니면 1초쯤마다 그동안 친 것을 악보에 얹는다.
+    if (isScoreRecording())
+    {
+        const auto going = recordingKind == ScoreRecording::overdub ? scoreArmed && scores.getCurrentName() == recordingName
+                         : recordingKind == ScoreRecording::newForSong ? track.isPlaying() && getSongFile() == recordingSong
+                                                                       : scores.getCurrentName() == recordingName;
+
+        if (! going)
+        {
+            if (const auto error = stopScoreRecording(); error.isNotEmpty())
+                recordingMessage = error;
+        }
+        else if (recordingKind == ScoreRecording::overdub && recordedHits.size() > recordedCommitted
+                 && juce::Time::getMillisecondCounterHiRes() - recordingCommittedAt > 1000.0)
+        {
+            commitRecording (false);
+        }
+    }
+
     if (kitNotPosted)
         postKitToEngine();
 
@@ -344,6 +367,9 @@ void Session::drainHitEvents()
 
         if (onHit != nullptr)
             onHit (event);
+
+        if (isScoreRecording())
+            noteRecordedHit (event);
 
         if (training && sync.active)
             loopTrainer.addHit (event, *shownKit, sync.positionAt (event.time, sampleRate), sync.lapAt (event.time));
@@ -1351,6 +1377,254 @@ juce::String Session::playScore (double fromTick)
     applyScoreTempo();
     sendChangeMessage();
     return {};
+}
+
+//==============================================================================
+Session::ScoreRecording Session::getScoreRecordingTarget() const
+{
+    const auto* score = scores.getCurrent();
+
+    // 고른 악보의 곡이 열려 있거나, 곡 없는 악보에 음표가 있으면 거기에 더한다.
+    if (score != nullptr && (score->hasSong() ? isTrackOfScore() : ! score->notes.empty()))
+        return ScoreRecording::overdub;
+
+    // 아니면 열려 있는 곡의 새 악보.
+    if (trackFile != juce::File())
+        return ScoreRecording::newForSong;
+
+    // 열린 곡이 없다: 곡 없는 빈 악보는 친 것으로 채우고, 곡이 이어진 악보는 그 곡을 열어 더한다.
+    if (score != nullptr)
+        return score->hasSong() ? ScoreRecording::overdub : ScoreRecording::freehand;
+
+    return ScoreRecording::none;
+}
+
+juce::String Session::startScoreRecording (double fromTick)
+{
+    if (isScoreRecording())
+        return {};
+
+    const auto kind = getScoreRecordingTarget();
+
+    if (kind == ScoreRecording::none)
+        return ko ("곡을 열거나 악보 화면에서 새 악보를 만드세요.");
+
+    stopScore();
+    recordedHits.clear();
+    recordedCommitted = 0;
+    numRecorded = 0;
+    recordingPass = 0;
+    recordingPassKey = 0;
+    recordingMessage.clear();
+    recordingCommittedAt = juce::Time::getMillisecondCounterHiRes();
+    recordingSong = getSongFile();
+    ++recordingGroup;
+
+    if (kind == ScoreRecording::overdub)
+    {
+        // 이미 적힌 음표는 드럼이 쳐 주고, 친 것이 거기에 더해진다.
+        if (const auto error = playScore (fromTick); error.isNotEmpty())
+            return error;
+
+        recordingBase = *scores.getCurrent();
+        recordingSerial = scores.getSerial();
+    }
+    else if (kind == ScoreRecording::newForSong)
+    {
+        // 곡을 지금 자리에서 튼다. 끝에 가 있으면 처음부터.
+        if (track.getLength() > 0.0 && track.getPosition() > track.getLength() - 0.1)
+            track.seek (0.0);
+
+        track.setPlaying (true);
+    }
+    else
+    {
+        recordingStartClock = engine.getClock();
+    }
+
+    recordingName = scores.getCurrentName();
+    recordingKind = kind;
+    sendChangeMessage();
+    return {};
+}
+
+juce::String Session::stopScoreRecording()
+{
+    if (! isScoreRecording())
+        return {};
+
+    drainHitEvents();    // 방금 친 것까지 담는다
+    const auto kind = std::exchange (recordingKind, ScoreRecording::none);
+    juce::String error;
+
+    if (kind == ScoreRecording::overdub)
+    {
+        commitRecording (true);
+        stopScore();
+    }
+    else
+    {
+        std::vector<hvd::PlayedHit> hits;
+        hits.reserve (recordedHits.size());
+
+        for (auto& recorded : recordedHits)
+            hits.push_back (std::move (recorded.hit));
+
+        if (kind == ScoreRecording::newForSong)
+        {
+            // 친 것에서 템포와 첫 박을 찾아 그 곡의 새 악보를 만든다 (연주 가져오기와 같은 길).
+            if (getSongFile() == recordingSong)
+                track.setPlaying (false);
+
+            if (! hits.empty())
+                error = importHitsAsScore (*this, std::move (hits), recordingSong);
+        }
+        else if (! hits.empty())
+        {
+            error = fillScoreFromRecording (hits);
+        }
+    }
+
+    recordedHits.clear();
+    recordedCommitted = 0;
+    sendChangeMessage();
+    return error;
+}
+
+juce::String Session::fillScoreFromRecording (const std::vector<hvd::PlayedHit>& hits)
+{
+    auto made = makeFreeScoreFromHits (hits, static_cast<double> (engine.getTempo()));
+
+    if (made.error.isNotEmpty())
+        return made.error;
+
+    // 받아 적기 시작한 빈 악보가 그대로면 그 악보를 채운다. 그 사이 다른 악보를 골랐으면 새 악보로 남긴다.
+    const auto* score = scores.getCurrent();
+
+    if (score != nullptr && scores.getCurrentName() == recordingName && ! score->hasSong() && score->notes.empty())
+    {
+        return changeScore ([&made] (hvd::Score& target)
+        {
+            target.tempo = made.score.tempo;
+            target.notes = made.score.notes;
+            target.numBars = made.score.numBars;
+        });
+    }
+
+    const auto name = ko ("받아 적기");
+    made.score.name = name.toStdString();
+    return addScore (std::move (made.score), name);
+}
+
+void Session::noteRecordedHit (const hvd::HitEvent& event)
+{
+    // 사람이 친 것만 (누르고 있어 이어진 타격도: 정박 보정이 간격을 보고 가른다). 자동연주가 친 것은 적지 않는다.
+    const auto source = event.origin.source;
+
+    if (shownKit == nullptr || ! (source == hvd::HitSource::key || source == hvd::HitSource::mouse || source == hvd::HitSource::midi))
+        return;
+
+    auto seconds = 0.0;
+    std::uint64_t passKey = 0;
+
+    if (recordingKind == ScoreRecording::freehand)
+    {
+        if (event.time < recordingStartClock)
+            return;
+
+        seconds = engine.secondsAt (event.time) - engine.secondsAt (recordingStartClock);
+    }
+    else if (recordingKind == ScoreRecording::overdub && scoreFree)
+    {
+        if (! scorePlayer.freeSecondsAt (event.time, seconds))
+            return;
+
+        passKey = static_cast<std::uint64_t> (scorePlayer.getFreeRun());
+    }
+    else
+    {
+        // 곡 위치는 그 타격을 낸 조각의 짝으로 구한다 (구간이 돌아도 그 앞의 자리로). 연주 로그의 song과 같은 값이다.
+        const auto sync = audio.getTrackSyncAt (event.time);
+
+        if (! sync.active)
+            return;
+
+        seconds = sync.positionAt (event.time, engine.getSampleRate());
+        passKey = (static_cast<std::uint64_t> (sync.serial) << 32) | sync.lapAt (event.time);
+    }
+
+    // 구간이 한 바퀴 돌았거나 곡을 옮겼으면 새 토막이다.
+    if (passKey != recordingPassKey)
+    {
+        recordingPassKey = passKey;
+        ++recordingPass;
+    }
+
+    recordedHits.push_back ({ { seconds, shownKit->pads[event.pad].id, event.velocity, event.origin.generated }, event.time, recordingPass });
+    ++numRecorded;
+}
+
+void Session::commitRecording (bool everything)
+{
+    const auto* current = scores.getCurrent();
+
+    // 받아 적는 사이에 다른 악보를 골랐으면 얹지 않는다.
+    if (current == nullptr || scores.getCurrentName() != recordingName)
+    {
+        recordedHits.clear();
+        recordedCommitted = 0;
+        return;
+    }
+
+    if (scores.getSerial() != recordingSerial)
+    {
+        // 다른 길로 악보가 바뀌었다 (이름 바꾸기, 되돌리기, 밖에서 고친 파일): 그 모습을 바탕으로 삼는다.
+        // 이미 얹은 것은 거기에 들어 있으므로 다시 얹지 않는다.
+        recordingBase = *current;
+        recordedHits.erase (recordedHits.begin(), recordedHits.begin() + static_cast<std::ptrdiff_t> (recordedCommitted));
+        recordedCommitted = 0;
+        recordingSerial = scores.getSerial();
+        ++recordingGroup;
+    }
+
+    // 방금 친 것은 다음에 얹는다. 지금 얹으면 조금 일찍 친 음표를 자동연주가 제 칸에서 한 번 더 친다.
+    // 음표는 친 자리에서 두 칸까지 뒤에 놓일 수 있으므로 적어도 그만큼(느린 곡, 느리게 튼 곡에서는 0.5초보다 길다) 기다린다.
+    const auto clock = engine.getClock();
+    const auto bpm = std::max (20.0, recordingBase.tempo.bpmAt (0.0));
+    const auto speed = scoreFree ? 1.0 : static_cast<double> (std::clamp (track.getSpeed(), 0.25f, 4.0f));
+    const auto recent = static_cast<std::uint64_t> (std::max (0.5, 30.0 / bpm / speed) * engine.getSampleRate());
+    auto count = recordedHits.size();
+
+    if (! everything)
+        while (count > 0 && recordedHits[count - 1].time + recent > clock)
+            --count;
+
+    if (count <= recordedCommitted)
+        return;
+
+    recordedCommitted = count;
+    recordingCommittedAt = juce::Time::getMillisecondCounterHiRes();
+
+    // 받아 적기 전의 악보에 지금까지 친 것 전부를 토막마다 다시 얹는다 (친 것이 늘면 칸을 고르는 기준도 나아진다).
+    std::vector<std::vector<hvd::PlayedHit>> passes;
+
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        if (passes.empty() || recordedHits[i].pass != recordedHits[i - 1].pass)
+            passes.emplace_back();
+
+        passes.back().push_back (recordedHits[i].hit);
+    }
+
+    auto merged = recordingBase;
+    addHitsToScore (merged, passes);
+    scores.change ([&merged] (hvd::Score& score) { score.notes = merged.notes; }, recordingGroup);
+
+    if (scores.getSerial() != recordingSerial)
+    {
+        recordingSerial = scores.getSerial();
+        sendChangeMessage();
+    }
 }
 
 int Session::stepScoreBar (int direction)

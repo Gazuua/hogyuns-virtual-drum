@@ -17,6 +17,10 @@
     악보는 곡을 틀고 친 연주에서 만든다 ([연주 가져오기] → importTakeAsScore). [자동연주]를 누르면 드럼이 악보대로 치고
     (Session::playScore), 반주 줄의 [재생]은 곡만 틀어 재생선만 간다. 악보의 마디를 누르면 그 마디로 간다.
 
+    [받아 적기]를 누르면 곡이 나오고 치는 대로 악보에 더해진다 (이미 적힌 음표는 드럼이 쳐 준다. 구간을 돌리면 겹쳐 쌓인다).
+    열린 곡이 고른 악보의 곡이 아니면 그 곡의 새 악보를, 곡 없는 빈 악보면 친 것에서 박자를 찾아 그 악보를 만든다
+    (Session::getScoreRecordingTarget). 연주 화면에도 같은 버튼이 있다 (ScoreControls).
+
     [편집]을 켜면 도구 줄이 편집 막대로 바뀌고 악보를 눌러 고친다: 빈 자리를 누르면 음표가 들어가고(소리가 난다),
     음표를 누르면 빠진다. 음표 위에서 휠을 돌리면 같은 자리의 다른 소리로, 오른쪽 단추는 세기 표시(보통·악센트·고스트)를
     바꾼다. 음표를 옆으로 끌면 옆 칸으로 옮겨진다. 줄 위쪽의 마디 번호 띠를 누르거나 끌어 마디를 고르고
@@ -49,6 +53,9 @@ public:
 
     /** [자동연주] / [멈춤]. */
     void togglePlay();
+
+    /** [받아 적기] / [마치기]. 악보에 더할 때는 고른 마디(없으면 재생선)부터 튼다. */
+    void toggleRecording();
 
     /** 그 마디(0부터)로 간다: 자동연주 중이면 거기서부터 치고, 악보의 곡이 열려 있으면 곡을 그리로 옮긴다. */
     void goToBar (int bar);
@@ -93,8 +100,8 @@ private:
     Session& session;
     std::unique_ptr<DocumentBar> documents;
 
-    // 도구 줄: [자동연주] [연주 가져오기] [편집] [영상 만들기] [세로] 진행 ... 템포 [절반] [두 배]  마디줄 [◀] [▶]
-    juce::TextButton playButton, importButton, editButton, videoButton, halveButton, doubleButton, earlierButton, laterButton;
+    // 도구 줄: [자동연주] [받아 적기] [연주 가져오기] [편집] [영상 만들기] [세로] 진행 ... 템포 [절반] [두 배]  마디줄 [◀] [▶]
+    juce::TextButton playButton, recordButton, importButton, editButton, videoButton, halveButton, doubleButton, earlierButton, laterButton;
     juce::ToggleButton portraitToggle;
     juce::Label tempoCaption, barCaption, infoLabel, emptyLabel, videoLabel;
 

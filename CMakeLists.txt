@@ -176,6 +176,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/PracticeLog.cpp
     src/app/PracticePage.cpp
     src/app/ScoreCheck.cpp
+    src/app/ScoreControls.cpp
     src/app/ScoreFile.cpp
     src/app/ScoreImport.cpp
     src/app/ScorePage.cpp

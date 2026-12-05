@@ -758,11 +758,171 @@ bool checkScores (const juce::File& temp, juce::String& report)
         session.loadTrack (other);
         play.tick();
         expect (! play.isScoreStripShown(), "and hides them for another song");
+
+        // 받아 적기 버튼: 두 화면에 있다. 열린 곡이 고른 악보의 곡이 아니면 그 곡의 새 악보를 받아 적고,
+        // 그동안 악보 화면은 고른 악보(다른 곡의 것)를 감춘다. 어느 화면에서 눌러도 같은 받아 적기다.
+        const auto findButton = [] (juce::Component& parent, const juce::String& text) -> juce::TextButton*
+        {
+            for (auto* child : parent.getChildren())
+                if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->isVisible() && button->getButtonText() == text)
+                    return button;
+
+            return nullptr;
+        };
+
+        const auto recordText = juce::String::fromUTF8 ("받아 적기"), finishText = juce::String::fromUTF8 ("마치기");
+        auto* onPlay = findButton (play, recordText);
+        expect (onPlay != nullptr && onPlay->isEnabled() && findButton (page, recordText) != nullptr, "the play page and the score page have the button to write down");
+
+        if (onPlay != nullptr)
+        {
+            onPlay->onClick();
+            play.tick();
+
+            for (int i = 0; i < 12; ++i)
+                page.tick();
+
+            expect (session.getScoreRecordingKind() == Session::ScoreRecording::newForSong && session.getTrack().isPlaying()
+                        && findButton (play, finishText) == onPlay && findButton (page, finishText) != nullptr && ! page.getScoreView().isVisible()
+                        && page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid(),
+                    "pressed on the play page with another song open, it writes down a new score of that song; the score page hides the other score");
+
+            page.toggleRecording();
+            play.tick();
+            expect (! session.isScoreRecording() && ! session.getTrack().isPlaying() && findButton (play, recordText) == onPlay
+                        && page.getScoreView().isVisible() && scores.getCurrentName() == "demo",
+                    "pressed again on the score page it finishes; with nothing played no score is made");
+        }
+
         session.loadTrack (song);
     }
 
     //==============================================================================
-    // 6. 자동연주: 곡을 따라 악보의 자리에서 치는지, 멈추면 그만두는지, 곡 없는 악보는 제 템포로 치고 끝에서 멈추는지.
+    // 6. 받아 적기의 바탕: 친 것을 악보에 얹기, 곡 없이 친 것으로 악보 만들기, 무엇을 받아 적게 되는지.
+    {
+        // 템포 120, 곡의 1초가 첫 박: 16분음표 한 칸이 0.125초다.
+        hvd::Score base;
+        base.tempo = hvd::TempoMap (120.0, 1.0);
+        base.notes.push_back ({ 0, "kick", 1.0f, 0, {} });
+        base.notes.push_back ({ 1920, "crash1", 0.9f, 0, {} });
+
+        // 첫 바퀴: 첫 마디 앞의 킥(버린다), 첫 박의 킥(적힌 것을 바꾼다), 하이햇, 둘째 박의 스네어.
+        // 둘째 바퀴: 같은 스네어를 20ms 늦게, 조금 세게 한 번 더. 그리고 하이햇 하나 더.
+        const std::vector<std::vector<hvd::PlayedHit>> passes { { { 0.500, "kick", 1.0f, false },
+                                                                  { 1.008, "kick", 0.7f, false },
+                                                                  { 1.240, "hihat_closed", 0.9f, false },
+                                                                  { 1.512, "snare", 0.8f, false } },
+                                                                { { 1.532, "snare", 1.0f, false },
+                                                                  { 1.625, "hihat_closed", 0.9f, false } } };
+        auto merged = base;
+        const auto added = addHitsToScore (merged, passes);
+
+        const auto at = [&merged] (std::int64_t tick, const char* pad) { return hvd::findNote (merged, tick, pad); };
+        const auto kickNote = at (0, "kick"), snareNote = at (960, "snare");
+        auto flams = 0;
+
+        for (const auto& note : merged.notes)
+            flams += (note.flags & hvd::ScoreNote::flam) != 0 ? 1 : 0;
+
+        report << "hits onto a score: " << added << " added, " << static_cast<int> (merged.notes.size()) << " notes, flams " << flams << "\n";
+        expect (added == 5 && merged.notes.size() == 5 && kickNote >= 0 && snareNote >= 0 && at (480, "hihat_closed") >= 0
+                    && at (1200, "hihat_closed") >= 0 && at (1920, "crash1") >= 0 && merged.notes.front().tick == 0,
+                "hits played onto a score land in its cells, and hits before the first bar are left out");
+        expect (kickNote >= 0 && std::abs (merged.notes[static_cast<std::size_t> (kickNote)].velocity - 0.7f) < 0.001f,
+                "a hit on a note that is already there replaces it");
+        expect (snareNote >= 0 && flams == 0 && std::abs (merged.notes[static_cast<std::size_t> (snareNote)].velocity - 1.0f) < 0.001f,
+                "the same note played again on a later lap is one note, not a flam");
+
+        // 박을 셋으로 나눠 적은 악보(셔플)에는 셋으로 나눠 놓는다: 박의 2/3 자리(1.333초)는 틱 640이다 (넷으로 나누면 720).
+        hvd::Score shuffle;
+        shuffle.tempo = hvd::TempoMap (120.0, 1.0);
+
+        for (int beat = 0; beat < 4; ++beat)
+        {
+            shuffle.notes.push_back ({ beat * 960, "hihat_closed", 0.9f, 0, {} });
+            shuffle.notes.push_back ({ beat * 960 + 640, "hihat_closed", 0.9f, 0, {} });
+        }
+
+        addHitsToScore (shuffle, { { { 1.0 + 0.5 * 2.0 / 3.0, "snare", 0.9f, false } } });
+        expect (hvd::findNote (shuffle, 640, "snare") >= 0, "onto a shuffle score hits land in thirds of a beat");
+    }
+
+    {
+        // 곡 없이 친 것: 템포 100으로 네 마디. 받아 적기 시작하고 2.4초(한 마디) 뒤에 들어간다. 박마다 킥·스네어, 8분음표 하이햇.
+        std::vector<hvd::PlayedHit> hits;
+        const auto beat = 0.6;
+
+        for (int i = 0; i < 16; ++i)
+        {
+            const auto t = 2.4 + i * beat + (i % 3 == 0 ? 0.006 : -0.004);
+            hits.push_back ({ t, i % 2 == 0 ? "kick" : "snare", 1.0f, false });
+            hits.push_back ({ t + 0.002, "hihat_closed", 0.9f, false });
+            hits.push_back ({ t + beat * 0.5, "hihat_closed", 0.9f, false });
+
+            if (i == 0)
+                hits.push_back ({ t + 0.001, "crash1", 0.9f, false });
+        }
+
+        std::sort (hits.begin(), hits.end(), [] (const hvd::PlayedHit& a, const hvd::PlayedHit& b) { return a.seconds < b.seconds; });
+        const auto made = makeFreeScoreFromHits (hits, 100.0);
+        const auto& score = made.score;
+
+        report << "a score from free playing: " << (made.error.isEmpty() ? juce::String ("made") : made.error) << ", "
+               << juce::String (score.tempo.bpmAt (0.0), 2) << " BPM, " << static_cast<int> (score.notes.size()) << " notes in " << score.barCount()
+               << " bars, first note at tick " << (score.notes.empty() ? -1 : static_cast<int> (score.notes.front().tick)) << "\n";
+        expect (made.error.isEmpty() && std::abs (score.tempo.bpmAt (0.0) - 100.0) < 0.5 && score.notes.size() == hits.size() && score.barCount() == 4
+                    && ! score.notes.empty() && score.notes.front().tick == 0 && hvd::findNote (score, 0, "crash1") >= 0
+                    && hvd::findNote (score, 960, "snare") >= 0 && ! score.hasSong() && std::abs (score.secondsOfTick (0.0)) < 1.0e-9,
+                "playing with no song becomes a score: tempo found, the count-in bar left out, beat 0 at zero");
+
+        // 짧게 친 것은 박자를 찾지 못한다: 프로그램 템포(120)로, 처음 친 것을 첫 박에 놓는다.
+        const std::vector<hvd::PlayedHit> few { { 0.30, "kick", 1.0f, false },         { 0.55, "hihat_closed", 0.9f, false },
+                                                { 0.80, "snare", 1.0f, false },        { 1.05, "hihat_closed", 0.9f, false },
+                                                { 1.30, "kick", 1.0f, false },         { 1.80, "snare", 1.0f, false } };
+        const auto small = makeFreeScoreFromHits (few, 120.0);
+        expect (small.error.isEmpty() && small.score.notes.size() == 6 && std::abs (small.score.tempo.bpmAt (0.0) - 120.0) < 1.0e-6
+                    && hvd::findNote (small.score, 0, "kick") >= 0 && hvd::findNote (small.score, 480, "hihat_closed") >= 0
+                    && hvd::findNote (small.score, 960, "snare") >= 0 && hvd::findNote (small.score, 1920, "kick") >= 0
+                    && hvd::findNote (small.score, 2880, "snare") >= 0,
+                "a few hits with no song are set at the program tempo, the first hit on the first beat");
+        expect (makeFreeScoreFromHits ({}, 120.0).error.isNotEmpty(), "no hits make no score");
+    }
+
+    {
+        // 무엇을 받아 적게 되는지: 고른 악보의 곡이 열려 있으면 거기에 더하고, 다른 곡이 열려 있으면 그 곡의 새 악보,
+        // 곡 없는 악보는 음표가 있으면 거기에 더하고 비어 있으면(열린 곡도 없으면) 친 것으로 채운다.
+        using Kind = Session::ScoreRecording;
+        session.selectScore (firstName);
+        session.loadTrack (song);
+        const auto onItsSong = session.getScoreRecordingTarget();
+        session.loadTrack (other);
+        session.selectScore (firstName);
+        const auto onAnotherSong = session.getScoreRecordingTarget();
+
+        session.newScore ("blank");
+        const auto blankWithSong = session.getScoreRecordingTarget();
+        session.unloadTrack();
+        const auto blankAlone = session.getScoreRecordingTarget();
+        session.changeScore ([] (hvd::Score& score) { score.notes.push_back ({ 0, "kick", 1.0f, 0, {} }); });
+        const auto freeWithNotes = session.getScoreRecordingTarget();
+        session.loadTrack (other);
+        const auto freeWithNotesAndSong = session.getScoreRecordingTarget();
+        session.removeScore();
+        const auto noScore = session.getScoreRecordingTarget();
+        session.unloadTrack();
+        const auto nothing = session.getScoreRecordingTarget();
+
+        expect (onItsSong == Kind::overdub && onAnotherSong == Kind::newForSong && blankWithSong == Kind::newForSong && blankAlone == Kind::freehand
+                    && freeWithNotes == Kind::overdub && freeWithNotesAndSong == Kind::overdub && noScore == Kind::newForSong && nothing == Kind::none,
+                "what gets written down follows the song and the score that are open");
+        expect (session.startScoreRecording (0.0).isNotEmpty() && ! session.isScoreRecording(), "with no song and no score, writing down says why not");
+
+        session.selectScore (firstName);
+        session.loadTrack (song);
+    }
+
+    //==============================================================================
+    // 7. 자동연주: 곡을 따라 악보의 자리에서 치는지, 멈추면 그만두는지, 곡 없는 악보는 제 템포로 치고 끝에서 멈추는지.
     //    소리 장치가 돌아야 한다. 장치에는 무음을 내보낸다.
     if (! session.getAudio().getStatus().open)
     {
@@ -971,6 +1131,254 @@ bool checkScores (const juce::File& temp, juce::String& report)
         report << "autoplay with no song: " << static_cast<int> (played.size()) << " of 8 hits, intervals within " << juce::String (worst * 1000.0, 3) << " ms\n";
         expect (even && worst < 0.0005, "its notes are a quarter of a second apart to the sample");
         expect (! session.isScoreAutoplaying() && ! session.getScorePlayer().isFree(), "it stops by itself after the last bar");
+    }
+
+    //==============================================================================
+    // 8. 받아 적기: 친 것이 악보에 놓이는지. 사람이 친 타격은 키로 쳤다고 적은 예약 타격으로 흉내 낸다.
+    const auto snare = kit != nullptr ? kit->findPad ("snare") : -1;
+    const auto hat = kit != nullptr ? kit->findPad ("hihat_closed") : -1;
+    const auto crash = kit != nullptr ? kit->findPad ("crash1") : -1;
+
+    if (kit == nullptr || kick < 0 || snare < 0 || hat < 0 || crash < 0)
+    {
+        expect (false, "the small kit has the pads to write down with");
+        session.onHit = nullptr;
+        return ok;
+    }
+
+    // 엔진 시계 clock에서 seconds 뒤에 사람이 친 것처럼 친다.
+    const auto hitAfter = [&session, kit] (std::uint64_t clock, double seconds, int pad, float velocity)
+    {
+        hvd::EngineCommand command;
+        command.type = hvd::EngineCommand::Type::hitAt;
+        command.pad = static_cast<std::uint16_t> (pad);
+        command.velocity = velocity;
+        command.time = clock + static_cast<std::uint64_t> (std::llround (std::max (0.0, seconds) * session.getEngine().getSampleRate()));
+        command.origin.source = hvd::HitSource::key;
+        command.kitSerial = kit->serial;
+        return session.getEngine().postFromControl (command);
+    };
+
+    // 지금 장치로 나가는 곡의 자리와 그때의 엔진 시계.
+    const auto songNow = [&session] (std::uint64_t& clock)
+    {
+        clock = session.getEngine().getClock();
+        return session.getAudio().getTrackSync().positionAt (clock, session.getEngine().getSampleRate());
+    };
+
+    using Recording = Session::ScoreRecording;
+
+    // 8-1. 곡의 악보에 더하기: follow 악보(템포 120, 곡의 1초가 첫 박)를 자동연주와 함께 틀고 그 위에 친다.
+    session.selectScore ("follow");
+    run (50);
+    played.clear();
+    const auto followBefore = *scores.getCurrent();
+    expect (session.isTrackOfScore() && session.getScoreRecordingTarget() == Recording::overdub && session.startScoreRecording (0.0).isEmpty()
+                && session.isScoreRecording() && session.isScoreAutoplaying() && session.getTrack().isPlaying(),
+            "writing down onto the score of the open song starts the song and the drums");
+    run (200);
+
+    {
+        std::uint64_t clock = 0;
+        const auto now = songNow (clock);    // 0.95초쯤
+        auto posted = true;
+
+        // 16분음표 엇박의 하이햇 넷(6ms 늦게), 킥이 적힌 자리의 스네어, 스네어가 적힌 자리의 킥, 적힌 킥과 같은 자리의 여린 킥.
+        for (const auto place : { 1.625, 1.875, 2.125, 2.375 })
+            posted = hitAfter (clock, place + 0.006 - now, hat, 0.9f) && posted;
+
+        posted = hitAfter (clock, 2.0 + 0.005 - now, snare, 0.9f) && posted;
+        posted = hitAfter (clock, 2.25 - 0.004 - now, kick, 1.0f) && posted;
+        posted = hitAfter (clock, 2.5 + 0.003 - now, kick, 0.6f) && posted;
+        expect (posted && now < 1.4, "hits are played along with the song");
+    }
+
+    run (1700);    // 곡이 2.85초쯤. 친 지 0.5초가 지난 것은 이미 악보에 있다
+    const auto seenWhilePlaying = hvd::findNote (*scores.getCurrent(), 1200, "hihat_closed") >= 0;
+    run (600);
+    expect (session.stopScoreRecording().isEmpty() && ! session.isScoreRecording() && ! session.isScoreAutoplaying() && ! session.getTrack().isPlaying(),
+            "finishing stops the song and the drums");
+    run (100);
+
+    {
+        const auto& onScore = *scores.getCurrent();
+        const auto has = [&onScore] (std::int64_t tick, const char* pad) { return hvd::findNote (onScore, tick, pad) >= 0; };
+        const auto softKick = hvd::findNote (onScore, 2880, "kick");
+
+        // 받아 적는 동안에도 적혀 있던 음표는 한 번씩 제자리에서 울린다 (악보가 바뀔 때마다 넘겨 둔 타격을 다시 넘긴다).
+        std::vector<double> expected, got;
+
+        for (int i = 0; i < 4; ++i)
+        {
+            expected.push_back (1.0 + 0.5 * i);
+            expected.push_back (1.25 + 0.5 * i);
+        }
+
+        expected.push_back (2.25 + 0.040);
+        std::sort (expected.begin(), expected.end());
+
+        for (const auto& hit : played)
+            if (hit.song < 2.9)
+                got.push_back (hit.song);
+
+        std::sort (got.begin(), got.end());
+        auto worst = 0.0;
+
+        for (std::size_t i = 0; i < got.size() && i < expected.size(); ++i)
+            worst = std::max (worst, std::abs (got[i] - expected[i]));
+
+        report << "written down on a song: " << session.getNumRecordedHits() << " hits, " << static_cast<int> (onScore.notes.size()) << " notes ("
+               << static_cast<int> (followBefore.notes.size()) << " before), the drums played " << static_cast<int> (got.size()) << " of "
+               << static_cast<int> (expected.size()) << " notes meanwhile, worst " << juce::String (worst * 1000.0, 2) << " ms off\n";
+        expect (seenWhilePlaying, "notes appear on the score while the song goes on");
+        expect (session.getNumRecordedHits() == 7 && onScore.notes.size() == followBefore.notes.size() + 6
+                    && has (1200, "hihat_closed") && has (1680, "hihat_closed") && has (2160, "hihat_closed") && has (2640, "hihat_closed")
+                    && has (1920, "snare") && has (2400, "kick")
+                    && softKick >= 0 && std::abs (onScore.notes[static_cast<std::size_t> (softKick)].velocity - 0.6f) < 0.001f,
+                "the hits are written into their cells, on top of the notes that were there");
+        expect (got.size() == expected.size() && worst < 0.002, "meanwhile the drums play each note of the score once, in place");
+        expect (session.undoScore().isEmpty() && sameScore (*scores.getCurrent(), followBefore), "all that was written down is one step to undo");
+    }
+
+    // 8-2. 구간을 돌며 겹쳐 적기: 곡의 1초 ~ 2초를 돌린다. 첫 바퀴에 1.375초의 하이햇, 둘째 바퀴에 같은 하이햇을 20ms 늦게
+    // 조금 세게 한 번 더, 그리고 1.625초의 하이햇. 바퀴마다 따로 놓으므로 두 번 친 하이햇은 플램이 아니라 음표 하나다.
+    played.clear();
+    session.getTrack().setLoop (1.0, 2.0, true);
+    expect (session.startScoreRecording (0.0).isEmpty() && session.isScoreRecording(), "writing down starts with a loop set");
+    run (200);
+
+    {
+        std::uint64_t clock = 0;
+        const auto now = songNow (clock);
+        const auto secondLap = 2.0 - now;    // 둘째 바퀴가 시작할 때까지
+        const auto posted = hitAfter (clock, 1.375 - now, hat, 0.8f) && hitAfter (clock, secondLap + 0.375 + 0.020, hat, 0.9f)
+                         && hitAfter (clock, secondLap + 0.625, hat, 0.9f);
+        expect (posted && now < 1.2, "hits are played on two laps");
+    }
+
+    run (4200);    // 네 바퀴 남짓
+    session.stopScoreRecording();
+    run (100);
+    session.getTrack().setLoop (0.0, 0.0, false);
+
+    {
+        const auto& onScore = *scores.getCurrent();
+        const auto twice = hvd::findNote (onScore, 720, "hihat_closed");
+        auto laterLaps = 0;
+        auto worst = 0.0;
+
+        // 적힌 하이햇은 다음 바퀴부터 드럼이 쳐 준다 (원래 악보에는 하이햇이 없다).
+        for (const auto& hit : played)
+        {
+            if (hit.pad != hat)
+                continue;
+
+            ++laterLaps;
+            worst = std::max (worst, std::min (std::abs (hit.song - 1.375), std::abs (hit.song - 1.625)));
+        }
+
+        report << "written down in a loop: " << static_cast<int> (onScore.notes.size()) << " notes (" << static_cast<int> (followBefore.notes.size())
+               << " before), the drums played the new notes " << laterLaps << " times on later laps, worst " << juce::String (worst * 1000.0, 2) << " ms off\n";
+        expect (onScore.notes.size() == followBefore.notes.size() + 2 && twice >= 0 && hvd::findNote (onScore, 1200, "hihat_closed") >= 0
+                    && (onScore.notes[static_cast<std::size_t> (std::max (0, twice))].flags & hvd::ScoreNote::flam) == 0
+                    && std::abs (onScore.notes[static_cast<std::size_t> (std::max (0, twice))].velocity - 0.9f) < 0.001f,
+                "in a loop the laps pile up, and a note played on two laps is one note");
+        expect (laterLaps >= 2 && worst < 0.003, "the drums play what was written down from the next lap on");
+        session.undoScore();
+    }
+
+    // 8-3. 열린 곡의 새 악보: 고른 악보의 곡이 아닌 곡(6초)을 틀고 친다. 템포 150, 곡의 0.6초가 첫 박인 세 마디.
+    // 곡이 끝나면 저절로 마치고, 친 것에서 템포와 첫 박을 찾아 그 곡의 악보를 만들어 고른다.
+    session.loadTrack (other);
+    run (150);
+    const auto namesBefore = scores.getNames().size();
+    expect (! session.isTrackOfScore() && session.getScoreRecordingTarget() == Recording::newForSong && session.startScoreRecording (0.0).isEmpty()
+                && session.getScoreRecordingKind() == Recording::newForSong && session.getTrack().isPlaying() && ! session.isScoreAutoplaying(),
+            "with another song open, writing down plays that song and leaves the drums alone");
+    run (200);
+    auto numFree = 0;
+
+    {
+        std::uint64_t clock = 0;
+        const auto now = songNow (clock);
+        auto posted = now < 0.5;
+
+        for (int i = 0; i < 12; ++i)
+        {
+            const auto t = 0.6 + 0.4 * i + (i % 3 == 0 ? 0.003 : -0.002) - now;
+            posted = hitAfter (clock, t, i % 2 == 0 ? kick : snare, 1.0f) && posted;
+            posted = hitAfter (clock, t + 0.001, hat, 0.9f) && posted;
+            posted = hitAfter (clock, t + 0.2, hat, 0.9f) && posted;
+            numFree += 3;
+        }
+
+        posted = hitAfter (clock, 0.6 + 0.004 - now, crash, 0.9f) && posted;
+        ++numFree;
+        expect (posted, "three bars are played along with it");
+    }
+
+    run (6300);    // 곡이 끝난다
+
+    {
+        const auto* made = scores.getCurrent();
+        const auto firstTick = made != nullptr && ! made->notes.empty() ? made->notes.front().tick : -1;
+
+        report << "a new score written down on a song: " << (made != nullptr ? juce::String (made->tempo.bpmAt (1.0), 2) : juce::String ("-")) << " BPM, "
+               << (made != nullptr ? static_cast<int> (made->notes.size()) : 0) << " of " << numFree << " notes, first note at tick " << static_cast<int> (firstTick)
+               << " (" << (made != nullptr ? juce::String (made->secondsOfTick (static_cast<double> (firstTick)), 3) : juce::String ("-")) << " s)\n";
+        expect (! session.isScoreRecording() && ! session.getTrack().isPlaying() && session.takeRecordingMessage().isEmpty(),
+                "when the song ends, writing down finishes by itself");
+        expect (scores.getNames().size() == namesBefore + 1 && made != nullptr && session.isTrackOfScore()
+                    && scores.getCurrentName() == other.getFileNameWithoutExtension() && std::abs (made->songSeconds - 6.0) < 0.05,
+                "the hits become a new score of that song, and it is chosen");
+        expect (made != nullptr && std::abs (made->tempo.bpmAt (1.0) - 150.0) < 0.5 && static_cast<int> (made->notes.size()) == numFree
+                    && firstTick >= 0 && firstTick % 3840 == 0 && std::abs (made->secondsOfTick (static_cast<double> (firstTick)) - 0.6) < 0.015
+                    && hvd::findNote (*made, firstTick, "crash1") >= 0 && hvd::findNote (*made, firstTick + 960, "snare") >= 0,
+                "its tempo and first beat are found from the hits");
+    }
+
+    // 8-4. 곡 없는 빈 악보: 아무것도 틀지 않고 친 것에서 박자를 찾아 그 악보를 채운다. 마칠 때까지 받아 적는다.
+    session.unloadTrack();
+    session.getEngine().setTempo (150.0f);
+    session.newScore ("freehand");
+    run (100);
+    expect (session.getScoreRecordingTarget() == Recording::freehand && session.startScoreRecording (0.0).isEmpty()
+                && session.getScoreRecordingKind() == Recording::freehand && ! session.isScoreAutoplaying(),
+            "an empty score with no song is written down by hand, nothing playing");
+
+    {
+        const auto clock = session.getEngine().getClock();
+        auto posted = true;
+
+        for (int i = 0; i < 12; ++i)
+        {
+            const auto t = 0.5 + 0.4 * i + (i % 3 == 0 ? 0.003 : -0.002);
+            posted = hitAfter (clock, t, i % 2 == 0 ? kick : snare, 1.0f) && posted;
+            posted = hitAfter (clock, t + 0.001, hat, 0.9f) && posted;
+            posted = hitAfter (clock, t + 0.2, hat, 0.9f) && posted;
+        }
+
+        posted = hitAfter (clock, 0.5 + 0.004, crash, 0.9f) && posted;
+        expect (posted, "three bars are played with no song");
+    }
+
+    run (5600);
+
+    {
+        const auto still = session.isScoreRecording();
+        const auto error = session.stopScoreRecording();
+        const auto* made = scores.getCurrent();
+        const auto filled = made != nullptr ? static_cast<int> (made->notes.size()) : 0;
+
+        report << "written down with no song: " << (error.isEmpty() ? juce::String ("made") : error) << ", "
+               << (made != nullptr ? juce::String (made->tempo.bpmAt (0.0), 2) : juce::String ("-")) << " BPM, " << filled << " of " << numFree << " notes in "
+               << (made != nullptr ? made->barCount() : 0) << " bars\n";
+        expect (still && error.isEmpty() && made != nullptr && scores.getCurrentName() == "freehand" && ! made->hasSong() && filled == numFree
+                    && std::abs (made->tempo.bpmAt (0.0) - 150.0) < 0.5 && made->barCount() == 3 && made->notes.front().tick == 0
+                    && hvd::findNote (*made, 0, "crash1") >= 0 && hvd::findNote (*made, 960, "snare") >= 0
+                    && std::abs (session.getEngine().getTempo() - 150.0f) < 0.5f,
+                "the empty score is filled with what was played: tempo found, first hit on the first beat");
+        expect (session.undoScore().isEmpty() && scores.getCurrent() != nullptr && scores.getCurrent()->notes.empty(), "and one undo empties it again");
     }
 
     session.onHit = nullptr;
