@@ -29,6 +29,7 @@
 #include "core/PracticeStats.h"
 #include "core/Replay.h"
 #include "core/Score.h"
+#include "core/ScoreLayout.h"
 #include "core/ScoreQuantize.h"
 #include "core/SpeedTrainer.h"
 #include "core/SpscQueue.h"
@@ -4969,6 +4970,458 @@ void testQuantize()
     }
 }
 
+void testStaffPlaces()
+{
+    using hvd::DrumPart;
+    using hvd::NoteHead;
+
+    struct Expected
+    {
+        const char* pad;
+        int step;
+        NoteHead head;
+        bool openMark;
+        DrumPart part;
+    };
+
+    const Expected expected[] = {
+        // 표준 패드와 킷에 더한 패드 둘 (스네어 울림, 하이햇 스플래시)
+        { "kick",         -3, NoteHead::normal,       false, DrumPart::kick },
+        { "snare",         1, NoteHead::normal,       false, DrumPart::snare },
+        { "snare_rim",     1, NoteHead::normal,       false, DrumPart::snare },
+        { "sidestick",     1, NoteHead::cross,        false, DrumPart::snare },
+        { "snare_buzz",    1, NoteHead::normal,       false, DrumPart::snare },
+        { "hihat_closed",  5, NoteHead::cross,        false, DrumPart::hihat },
+        { "hihat_half",    5, NoteHead::circledCross, false, DrumPart::hihat },
+        { "hihat_open",    5, NoteHead::cross,        true,  DrumPart::hihat },
+        { "hihat_pedal",  -5, NoteHead::cross,        false, DrumPart::hihat },
+        { "hihat_splash", -5, NoteHead::cross,        true,  DrumPart::hihat },
+        { "tom_high",      3, NoteHead::normal,       false, DrumPart::tomHigh },
+        { "tom_mid",       2, NoteHead::normal,       false, DrumPart::tomMid },
+        { "tom_floor",    -1, NoteHead::normal,       false, DrumPart::tomFloor },
+        { "tom_low",      -2, NoteHead::normal,       false, DrumPart::tomFloor },
+        { "crash1",        6, NoteHead::cross,        false, DrumPart::crash },
+        { "crash2",        7, NoteHead::cross,        false, DrumPart::crash },
+        { "china",         8, NoteHead::cross,        false, DrumPart::crash },
+        { "crash_bright",  6, NoteHead::cross,        false, DrumPart::crash },
+        { "crash_trash",   6, NoteHead::cross,        false, DrumPart::crash },
+        { "crash_stack",   6, NoteHead::cross,        false, DrumPart::crash },
+        { "ride",          4, NoteHead::cross,        false, DrumPart::ride },
+        { "ride_bell",     4, NoteHead::diamond,      false, DrumPart::ride },
+        { "ride_edge",     4, NoteHead::cross,        false, DrumPart::ride },
+
+        // 표준 패드가 아닌 것은 이름으로 짐작한 악기의 자리에
+        { "Kick_2",       -3, NoteHead::normal,       false, DrumPart::kick },
+        { "clap",          1, NoteHead::normal,       false, DrumPart::snare },
+        { "Hat_Open",      5, NoteHead::cross,        true,  DrumPart::hihat },
+        { "hh_pedal",     -5, NoteHead::cross,        false, DrumPart::hihat },
+        { "tom3",         -1, NoteHead::normal,       false, DrumPart::tomFloor },
+        { "tom4",         -2, NoteHead::normal,       false, DrumPart::tomFloor },
+        { "splash",        6, NoteHead::cross,        false, DrumPart::crash },
+        { "Ride_Bell_2",   4, NoteHead::diamond,      false, DrumPart::ride },
+    };
+
+    for (const auto& item : expected)
+    {
+        const auto place = hvd::staffPlaceOf (item.pad);
+        CHECK (place.known && place.step == item.step && place.head == item.head && place.openMark == item.openMark && place.part == item.part);
+    }
+
+    // 표준 패드는 모두 오선 둘레(-5 ~ 8)에 자리가 있고, 악기 묶음은 표의 것과 같다.
+    for (const auto& pad : hvd::standardPads)
+    {
+        const auto place = hvd::staffPlaceOf (pad.id);
+        CHECK (place.known && place.part == pad.part && place.step >= -5 && place.step <= 8);
+    }
+
+    // 어느 악기인지 모르면 가운데 줄
+    const auto unknown = hvd::staffPlaceOf ("cowbell");
+    CHECK (! unknown.known && unknown.step == 0 && unknown.head == NoteHead::normal && ! unknown.openMark);
+    CHECK (! hvd::staffPlaceOf ("").known);
+}
+
+/** 조판한 박 하나를 글로: 칸 수, 쉼표 "r칸:꼬리", 기둥 "c칸:길이:꼬리"(점음표는 끝에 "."). 없는 박이면 빈 글. */
+std::string shapeOf (const std::vector<hvd::LaidBar>& bars, std::size_t bar, std::size_t beat)
+{
+    if (bar >= bars.size() || beat >= bars[bar].beats.size())
+        return {};
+
+    const auto& laid = bars[bar].beats[beat];
+    auto text = std::to_string (laid.division);
+
+    for (const auto& rest : laid.rests)
+        text += " r" + std::to_string (rest.slot) + ":" + std::to_string (rest.beams) + (rest.dotted ? "." : "");
+
+    for (const auto& chord : laid.chords)
+        text += " c" + std::to_string (chord.slot) + ":" + std::to_string (chord.length) + ":" + std::to_string (chord.beams) + (chord.dotted ? "." : "");
+
+    return text;
+}
+
+/** 조판한 박의 기둥 하나. 없으면 nullptr. */
+const hvd::LaidChord* chordAt (const std::vector<hvd::LaidBar>& bars, std::size_t bar, std::size_t beat, std::size_t chord)
+{
+    if (bar >= bars.size() || beat >= bars[bar].beats.size() || chord >= bars[bar].beats[beat].chords.size())
+        return nullptr;
+
+    return &bars[bar].beats[beat].chords[chord];
+}
+
+void testLayoutBars()
+{
+    using hvd::ScoreNote;
+
+    // 16칸 표기(한 칸이 16분음표)의 한 마디: 8비트에 스네어 고스트 하나
+    {
+        hvd::Score score;
+
+        for (const auto cell : { 0, 2, 4, 6, 8, 10, 12, 14 })
+            score.notes.push_back (makeNote (cell * 240, "hihat_closed"));
+
+        for (const auto cell : { 0, 6, 8 })
+            score.notes.push_back (makeNote (cell * 240, "kick"));
+
+        for (const auto cell : { 4, 12 })
+            score.notes.push_back (makeNote (cell * 240, "snare"));
+
+        score.notes.push_back (makeNote (3 * 240, "snare", ScoreNote::ghost));
+        score.sortNotes();
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        CHECK (bars.size() == 1 && bars[0].beats.size() == 4 && ! bars[0].beats[0].isTuplet());
+
+        // 1박: 8분음표 + 16분음표 둘, 쉼표 없음. 2 ~ 4박: 8분음표 둘.
+        CHECK (shapeOf (bars, 0, 0) == "4 c0:2:1 c2:1:2 c3:1:2");
+        CHECK (shapeOf (bars, 0, 1) == "4 c0:2:1 c2:2:1" && shapeOf (bars, 0, 2) == "4 c0:2:1 c2:2:1" && shapeOf (bars, 0, 3) == "4 c0:2:1 c2:2:1");
+
+        // 1박 칸 0의 머리는 아래에서 위로: 킥(-3), 하이햇(5).
+        // note는 Score::notes의 번호다 (같은 틱에서는 패드 순이라 하이햇이 0, 킥이 1).
+        const auto* first = chordAt (bars, 0, 0, 0);
+        CHECK (first != nullptr && first->heads.size() == 2 && ! first->accent && ! first->flam && first->slashes == 0);
+
+        if (first != nullptr && first->heads.size() == 2)
+        {
+            CHECK (first->heads[0].place.step == -3 && first->heads[0].place.part == hvd::DrumPart::kick && first->heads[0].note == 1);
+            CHECK (first->heads[1].place.step == 5 && first->heads[1].place.head == hvd::NoteHead::cross && first->heads[1].note == 0);
+            CHECK (! first->heads[0].ghost && ! first->heads[0].uncertain);
+        }
+
+        // 1박 칸 3: 스네어 고스트 (하이햇 0·2, 킥 1 다음이라 3번)
+        const auto* ghost = chordAt (bars, 0, 0, 2);
+        CHECK (ghost != nullptr && ghost->heads.size() == 1 && ghost->heads[0].ghost && ghost->heads[0].place.step == 1 && ghost->heads[0].note == 3);
+
+        // 2박: 칸 0에 하이햇과 스네어, 칸 2에 하이햇과 킥
+        const auto* second = chordAt (bars, 0, 1, 1);
+        CHECK (second != nullptr && second->heads.size() == 2 && score.notes[static_cast<std::size_t> (second->heads[0].note)].pad == "kick");
+    }
+
+    // 필인: 16분음표 넷씩. 앞의 두 박은 4분쉼표.
+    {
+        hvd::Score score;
+
+        for (int cell = 8; cell < 12; ++cell)
+            score.notes.push_back (makeNote (cell * 240, "snare"));
+
+        score.notes.push_back (makeNote (12 * 240, "tom_high"));
+        score.notes.push_back (makeNote (13 * 240, "tom_high"));
+        score.notes.push_back (makeNote (14 * 240, "tom_mid"));
+        score.notes.push_back (makeNote (15 * 240, "tom_floor"));
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        CHECK (shapeOf (bars, 0, 0) == "4 r0:0" && shapeOf (bars, 0, 1) == "4 r0:0");
+        CHECK (shapeOf (bars, 0, 2) == "4 c0:1:2 c1:1:2 c2:1:2 c3:1:2" && shapeOf (bars, 0, 3) == "4 c0:1:2 c1:1:2 c2:1:2 c3:1:2");
+
+        // 4박의 머리 자리: 탐 1(3), 탐 1, 탐 2(2), 플로어 탐(-1)
+        const int steps[] = { 3, 3, 2, -1 };
+
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            const auto* chord = chordAt (bars, 0, 3, i);
+            CHECK (chord != nullptr && chord->heads.size() == 1 && chord->heads[0].place.step == steps[i] && chord->heads[0].note == static_cast<int> (4 + i));
+        }
+    }
+
+    // 점8분음표와 박 앞의 쉼표
+    {
+        hvd::Score score;
+        score.notes.push_back (makeNote (0, "kick"));               // 1박: 칸 0과 3
+        score.notes.push_back (makeNote (720, "snare"));
+        score.notes.push_back (makeNote (960 + 480, "snare"));      // 2박: 칸 2만
+        score.notes.push_back (makeNote (1920 + 720, "snare"));     // 3박: 칸 3만
+        score.notes.push_back (makeNote (2880 + 240, "snare"));     // 4박: 칸 1만
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        CHECK (shapeOf (bars, 0, 0) == "4 c0:3:1. c3:1:2");         // 점8분 + 16분
+        CHECK (shapeOf (bars, 0, 1) == "4 r0:1 c2:2:1");            // 8분쉼표 + 8분
+        CHECK (shapeOf (bars, 0, 2) == "4 r0:1 r2:2 c3:1:2");       // 8분쉼표 + 16분쉼표 + 16분
+        CHECK (shapeOf (bars, 0, 3) == "4 r0:2 c1:3:1.");           // 16분쉼표 + 점8분
+    }
+
+    // 박 위에만 있으면 4분음표. 8분음표 자리뿐이어도 4칸으로 그린다.
+    {
+        hvd::Score score;
+        score.notes.push_back (makeNote (0, "kick"));
+        score.notes.push_back (makeNote (960, "snare"));
+        score.notes.push_back (makeNote (960 + 480, "snare"));
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        CHECK (shapeOf (bars, 0, 0) == "4 c0:4:0" && shapeOf (bars, 0, 1) == "4 c0:2:1 c2:2:1" && shapeOf (bars, 0, 2) == "4 r0:0");
+    }
+
+    // 셋잇단 박: 3칸. 빈 칸마다 셋잇단 8분쉼표.
+    {
+        hvd::Score score;
+
+        for (const auto tick : { 0, 320, 640 })
+            score.notes.push_back (makeNote (tick, "snare"));           // 1박: 셋 모두
+
+        score.notes.push_back (makeNote (960 + 320, "tom_high"));       // 2박: 둘째만
+        score.notes.push_back (makeNote (1920 + 640, "tom_mid"));       // 3박: 셋째만
+        score.notes.push_back (makeNote (2880, "kick"));                // 4박: 첫째와 셋째
+        score.notes.push_back (makeNote (2880 + 640, "kick"));
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        CHECK (shapeOf (bars, 0, 0) == "3 c0:1:1 c1:1:1 c2:1:1");
+        CHECK (shapeOf (bars, 0, 1) == "3 r0:1 c1:2:0");
+        CHECK (shapeOf (bars, 0, 2) == "3 r0:1 r1:1 c2:1:1");
+        CHECK (shapeOf (bars, 0, 3) == "3 c0:2:0 c2:1:1");
+        CHECK (bars.size() == 1 && bars[0].beats.size() == 4 && bars[0].beats[0].isTuplet());
+    }
+
+    // 32분음표가 든 박: 8칸
+    {
+        hvd::Score score;
+
+        for (const auto tick : { 0, 120, 240, 480 })
+            score.notes.push_back (makeNote (tick, "snare"));           // 1박: 칸 0, 1, 2, 4
+
+        score.notes.push_back (makeNote (960 + 120, "snare"));          // 2박: 칸 1
+        score.notes.push_back (makeNote (1920 + 360, "snare"));         // 3박: 칸 3, 6
+        score.notes.push_back (makeNote (1920 + 720, "snare"));
+        score.notes.push_back (makeNote (2880 + 600, "snare"));         // 4박: 칸 5
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        CHECK (shapeOf (bars, 0, 0) == "8 c0:1:3 c1:1:3 c2:2:2 c4:4:1");    // 32분 둘, 16분, 8분
+        CHECK (shapeOf (bars, 0, 1) == "8 r0:3 c1:6:1.");                   // 32분쉼표 + 점8분 (7칸은 음표 하나로 못 적는다)
+        CHECK (shapeOf (bars, 0, 2) == "8 r0:2 r2:3 c3:3:2. c6:2:2");       // 16분쉼표 + 32분쉼표 + 점16분 + 16분
+        CHECK (shapeOf (bars, 0, 3) == "8 r0:1 r4:3 c5:3:2.");              // 8분쉼표 + 32분쉼표 + 점16분
+    }
+
+    // 여섯잇단: 6칸
+    {
+        hvd::Score score;
+
+        for (const auto tick : { 0, 160, 320 })
+            score.notes.push_back (makeNote (tick, "snare"));
+
+        score.notes.push_back (makeNote (960 + 160, "snare"));
+        score.notes.push_back (makeNote (960 + 480, "snare"));
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        CHECK (shapeOf (bars, 0, 0) == "6 c0:1:2 c1:1:2 c2:4:0");    // 여섯잇단 16분 둘 + 셋잇단 4분
+        CHECK (shapeOf (bars, 0, 1) == "6 r0:2 c1:2:1 c3:2:1");      // 여섯잇단 16분쉼표 + 셋잇단 8분 둘 (3칸은 2칸으로 적는다)
+        CHECK (bars.size() == 1 && bars[0].beats.size() == 4 && bars[0].beats[1].isTuplet());
+    }
+
+    // 어느 격자에도 안 놓이는 박은 가장 가까운 16분음표 자리로 옮겨 그린다. 박을 넘기지는 않는다.
+    {
+        hvd::Score score;
+
+        for (const auto tick : { 0, 200, 500, 900 })
+            score.notes.push_back (makeNote (tick, "snare"));
+
+        score.notes.push_back (makeNote (960 + 240, "snare"));      // 16분음표 자리와 셋잇단 자리가 섞인 박
+        score.notes.push_back (makeNote (960 + 320, "kick"));
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        CHECK (shapeOf (bars, 0, 0) == "4 c0:1:2 c1:1:2 c2:1:2 c3:1:2");
+        CHECK (shapeOf (bars, 0, 1) == "4 r0:2 c1:3:1.");
+
+        const auto* chord = chordAt (bars, 0, 1, 0);
+        CHECK (chord != nullptr && chord->heads.size() == 2);
+    }
+
+    // 기둥의 표시: 악센트·플램은 하나라도 있으면 켠다. 사선은 뒤따르는 타격이 가장 많은 음표로 (하나면 1, 둘 이상이면 3).
+    {
+        hvd::Score score;
+        score.notes.push_back (makeNote (0, "snare", ScoreNote::accent));
+        score.notes.push_back (makeNote (0, "kick"));
+        score.notes.push_back (makeNote (240, "snare", ScoreNote::flam, 1));
+        score.notes.push_back (makeNote (480, "snare", 0, 3));
+        score.notes.push_back (makeNote (480, "tom_high", ScoreNote::uncertain, 1));
+        score.notes.push_back (makeNote (720, "hihat_closed", ScoreNote::ghost | ScoreNote::uncertain, 2));
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        const auto* accented = chordAt (bars, 0, 0, 0);
+        const auto* flammed = chordAt (bars, 0, 0, 1);
+        const auto* rolled = chordAt (bars, 0, 0, 2);
+        const auto* last = chordAt (bars, 0, 0, 3);
+
+        CHECK (accented != nullptr && accented->accent && ! accented->flam && accented->slashes == 0);
+        CHECK (flammed != nullptr && flammed->flam && ! flammed->accent && flammed->slashes == 1);
+        CHECK (rolled != nullptr && rolled->slashes == 3 && rolled->heads.size() == 2);
+        CHECK (last != nullptr && last->slashes == 3 && last->heads.size() == 1 && last->heads[0].ghost && last->heads[0].uncertain);
+
+        if (rolled != nullptr && rolled->heads.size() == 2)
+        {
+            CHECK (rolled->heads[0].place.step == 1 && ! rolled->heads[0].uncertain && rolled->heads[0].note == 3);
+            CHECK (rolled->heads[1].place.step == 3 && rolled->heads[1].uncertain && rolled->heads[1].note == 4);
+        }
+    }
+
+    // 머리는 아래에서 위로. 같은 자리의 머리(스네어와 림샷)는 둘 다 넣는다. 모르는 패드는 가운데 줄.
+    {
+        hvd::Score score;
+
+        for (const auto* pad : { "crash1", "hihat_closed", "snare", "snare_rim", "kick", "hihat_pedal", "cowbell" })
+            score.notes.push_back (makeNote (0, pad));
+
+        score.sortNotes();
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        const auto* chord = chordAt (bars, 0, 0, 0);
+        CHECK (shapeOf (bars, 0, 0) == "4 c0:4:0" && chord != nullptr && chord->heads.size() == 7);
+
+        if (chord != nullptr && chord->heads.size() == 7)
+        {
+            const int steps[] = { -5, -3, 0, 1, 1, 5, 6 };
+            const char* pads[] = { "hihat_pedal", "kick", "cowbell", "snare", "snare_rim", "hihat_closed", "crash1" };
+
+            for (std::size_t i = 0; i < 7; ++i)
+            {
+                const auto& head = chord->heads[i];
+                CHECK (head.place.step == steps[i] && head.note >= 0 && score.notes[static_cast<std::size_t> (head.note)].pad == pads[i]);
+            }
+
+            CHECK (! chord->heads[2].place.known && chord->heads[3].place.known);
+        }
+    }
+
+    // 악보의 끝을 넘는 마디는 쉼표만 든 마디로 채운다. 마디 수가 0 이하면 빈 결과.
+    {
+        hvd::Score score;
+        score.notes.push_back (makeNote (3840 + 960, "snare"));    // 둘째 마디의 2박
+
+        const auto bars = hvd::layoutBars (score, 1, 3);
+        CHECK (bars.size() == 3);
+        CHECK (shapeOf (bars, 0, 0) == "4 r0:0" && shapeOf (bars, 0, 1) == "4 c0:4:0" && shapeOf (bars, 0, 2) == "4 r0:0" && shapeOf (bars, 0, 3) == "4 r0:0");
+
+        for (std::size_t bar = 1; bar < 3; ++bar)
+            for (std::size_t beat = 0; beat < 4; ++beat)
+                CHECK (shapeOf (bars, bar, beat) == "4 r0:0");
+
+        CHECK (hvd::layoutBars (score, 0, 0).empty() && hvd::layoutBars (score, 0, -2).empty());
+
+        // 첫 박 앞(음수 틱)의 마디. 줄 세우지 않은 악보여도 note는 Score::notes의 번호다.
+        score.notes.push_back (makeNote (-480, "kick"));
+
+        const auto pickup = hvd::layoutBars (score, -1, 1);
+        const auto* chord = chordAt (pickup, 0, 3, 0);
+        CHECK (shapeOf (pickup, 0, 0) == "4 r0:0" && shapeOf (pickup, 0, 3) == "4 r0:1 c2:2:1");
+        CHECK (chord != nullptr && chord->heads.size() == 1 && chord->heads[0].note == 1);
+    }
+
+    // 3/4: 마디마다 세 박
+    {
+        hvd::Score score;
+        score.tempo.beatsPerBar = 3;
+        score.notes.push_back (makeNote (2880, "kick"));    // 둘째 마디의 첫 박
+
+        const auto bars = hvd::layoutBars (score, 0, 2);
+        CHECK (bars.size() == 2 && bars[0].beats.size() == 3 && bars[1].beats.size() == 3);
+        CHECK (shapeOf (bars, 0, 2) == "4 r0:0" && shapeOf (bars, 1, 0) == "4 c0:4:0" && shapeOf (bars, 1, 1) == "4 r0:0");
+    }
+
+    // 아무 악보에서나 지켜지는 것: 음표마다 머리가 하나씩 제 박의 제 칸에 있고, 기둥은 칸 순이며 길이가 다음 기둥을 넘지 않고,
+    // 쉼표는 첫 기둥 앞을 빈틈없이 채운다.
+    {
+        const char* pads[] = { "kick", "snare", "hihat_closed", "tom_floor", "crash2", "cowbell" };
+        const int grids[] = { 240, 320, 120, 160, 7 };    // 16분음표, 셋잇단, 32분음표, 여섯잇단, 격자 없음
+        std::uint32_t state = 0x0badcafeu;
+        const auto random = [&state] (int below)
+        {
+            state = state * 1664525u + 1013904223u;
+            return static_cast<int> ((state >> 8) % static_cast<std::uint32_t> (below));
+        };
+
+        // 박마다 격자 하나를 골라 음표를 몇 개 놓는다 (빈 박도 있다). 3/4, 마디 -2부터 9까지.
+        hvd::Score score;
+        score.tempo.beatsPerBar = 3;
+
+        for (int beat = -6; beat < 30; ++beat)
+        {
+            const auto grid = grids[random (5)];
+
+            for (auto count = random (6); count > 0; --count)
+            {
+                const auto offset = random (960 / grid) * grid;
+                const auto* pad = pads[random (6)];
+                const auto flags = static_cast<std::uint8_t> (random (16));
+                score.notes.push_back (makeNote (static_cast<std::int64_t> (beat) * 960 + offset, pad, flags, random (4)));
+            }
+        }
+
+        // 앞뒤로 빈 마디가 하나씩 더 든다
+        const auto firstBar = -3, numBars = 14;
+        const auto bars = hvd::layoutBars (score, firstBar, numBars);
+        std::vector<int> seen (score.notes.size(), 0);
+        auto sound = bars.size() == static_cast<std::size_t> (numBars);
+
+        for (std::size_t bar = 0; bar < bars.size(); ++bar)
+        {
+            sound = sound && bars[bar].beats.size() == 3;
+
+            for (std::size_t beat = 0; beat < bars[bar].beats.size(); ++beat)
+            {
+                const auto& laid = bars[bar].beats[beat];
+                const auto division = laid.division;
+                const auto beatTick = ((firstBar + static_cast<std::int64_t> (bar)) * 3 + static_cast<std::int64_t> (beat)) * 960;
+
+                sound = sound && (division == 4 || division == 3 || division == 8 || division == 6);
+
+                // 쉼표: 빈 박에는 4분쉼표 하나, 아니면 첫 기둥 앞까지
+                auto slot = 0;
+
+                for (const auto& rest : laid.rests)
+                {
+                    sound = sound && rest.slot == slot && ! rest.dotted && (! laid.isTuplet() || rest.beams == (division == 3 ? 1 : 2));
+                    slot += laid.isTuplet() ? 1 : division >> rest.beams;
+                }
+
+                sound = sound && slot == (laid.chords.empty() ? division : laid.chords.front().slot);
+
+                for (std::size_t i = 0; i < laid.chords.size() && sound; ++i)
+                {
+                    const auto& chord = laid.chords[i];
+                    const auto next = i + 1 < laid.chords.size() ? laid.chords[i + 1].slot : division;
+
+                    sound = chord.slot >= 0 && chord.slot < next && chord.length >= 1 && chord.slot + chord.length <= next && ! chord.heads.empty();
+
+                    for (std::size_t h = 0; h < chord.heads.size() && sound; ++h)
+                    {
+                        const auto& head = chord.heads[h];
+                        sound = head.note >= 0 && head.note < static_cast<int> (score.notes.size()) && (h == 0 || chord.heads[h - 1].place.step <= head.place.step);
+
+                        if (! sound)
+                            break;
+
+                        const auto& note = score.notes[static_cast<std::size_t> (head.note)];
+                        const auto offset = note.tick - beatTick;
+                        ++seen[static_cast<std::size_t> (head.note)];
+
+                        sound = offset >= 0 && offset < 960 && head.place.step == hvd::staffPlaceOf (note.pad).step
+                             && head.ghost == ((note.flags & ScoreNote::ghost) != 0) && head.uncertain == ((note.flags & ScoreNote::uncertain) != 0)
+                             && (offset % (960 / division) != 0 || offset / (960 / division) == chord.slot);
+                    }
+                }
+            }
+        }
+
+        CHECK (sound);
+        CHECK (std::all_of (seen.begin(), seen.end(), [] (int count) { return count == 1; }));
+    }
+}
+
 } // namespace
 
 int hvd::runCoreTests (std::string& log)
@@ -5061,6 +5514,8 @@ int hvd::runCoreTests (std::string& log)
         testTempoFit,
         testScoreModel,
         testQuantize,
+        testStaffPlaces,
+        testLayoutBars,
         testSpeedTrainer,
         testLoudness,
         testLayerSteps,
