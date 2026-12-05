@@ -48,6 +48,8 @@
     {"key": "KeyE", "pad": "crash2", "velocity": 1.0},
     {"key": "KeyR", "pad": "china", "velocity": 1.0},
     {"key": "KeyY", "pad": "ride", "velocity": 1.0},
-    {"key": "KeyU", "pad": "ride_edge", "velocity": 1.0}
+    {"key": "KeyU", "pad": "ride_edge", "velocity": 1.0},
+    {"key": "ArrowUp", "pad": "kick", "velocity": 1.0},
+    {"key": "ArrowDown", "pad": "kick", "velocity": 1.0}
   ]
 }
