@@ -284,6 +284,7 @@ void Session::poll()
 
     // 악보의 자동연주: 곧 울릴 음표를 엔진에 넘긴다. 곡이 멈췄거나 끝까지 쳤으면 그만둔다.
     // 메트로놈이 켜져 있으면 악보의 박도 넘긴다: 곡이 진행되는 동안 메트로놈이 곡의 박에 맞춰 울린다.
+    applyFreeLoop();
     scorePlayer.setClicks (engine.isMetronomeOn());
     scorePlayer.pump ({ scores.getCurrent(), scores.getSerial(), isTrackOfScore(), shownKit, track.getLength() });
     engine.setMetronomeFollowing (scorePlayer.isFeedingClicks());
@@ -1375,9 +1376,21 @@ juce::String Session::playScore (double fromTick)
 
     if (scoreFree)
     {
-        // 곡이 없는 악보이거나 곡 파일을 찾지 못했다: 드럼만 친다.
+        // 곡이 없는 악보이거나 곡 파일을 찾지 못했다: 드럼만 친다. 되풀이하는 마디들이 있으면 그 안에서 시작한다.
         track.setPlaying (false);
-        scorePlayer.startFree (from);
+        applyFreeLoop();
+
+        auto start = from;
+
+        if (auto first = 0, last = 0; ! score->hasSong() && getScoreLoop (first, last))
+        {
+            const auto perBar = static_cast<double> (score->ticksPerBar());
+
+            if (start < first * perBar || start >= (last + 1) * perBar)
+                start = first * perBar;
+        }
+
+        scorePlayer.startFree (start);
     }
     else
     {
@@ -1389,6 +1402,83 @@ juce::String Session::playScore (double fromTick)
     applyScoreTempo();
     sendChangeMessage();
     return {};
+}
+
+void Session::setScoreLoop (int firstBar, int numBars)
+{
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr)
+        return;
+
+    const auto perBar = static_cast<double> (score->ticksPerBar());
+    const auto total = score->barCount();
+    firstBar = juce::jlimit (0, total - 1, firstBar);
+    numBars = juce::jlimit (0, total - firstBar, numBars);
+
+    if (score->hasSong())
+    {
+        // 반주의 구간 반복이 곧 악보의 구간 반복이다.
+        if (! isTrackOfScore())
+            return;
+
+        if (numBars > 0)
+            track.setLoop (score->secondsOfTick (firstBar * perBar), score->secondsOfTick ((firstBar + numBars) * perBar), true);
+        else
+            track.setLoop (track.getLoopStart(), track.getLoopEnd(), false);
+    }
+    else
+    {
+        freeLoopFirst = firstBar;
+        freeLoopBars = numBars;
+        freeLoopName = scores.getCurrentName();
+        applyFreeLoop();
+    }
+
+    sendChangeMessage();
+}
+
+bool Session::getScoreLoop (int& firstBar, int& lastBar) const
+{
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr)
+        return false;
+
+    if (score->hasSong())
+    {
+        if (! isTrackOfScore() || ! track.isLoopEnabled() || track.getLoopEnd() <= track.getLoopStart() + 0.05)
+            return false;
+
+        // 마디에 딱 맞지 않게 정한 구간(반주 화면의 [구간 시작] [구간 끝])은 그것이 걸친 마디들로 본다.
+        const auto perBar = static_cast<double> (score->ticksPerBar());
+        const auto from = score->tickOfSeconds (track.getLoopStart()) / perBar, to = score->tickOfSeconds (track.getLoopEnd()) / perBar;
+        firstBar = juce::jmax (0, static_cast<int> (std::floor (from + 0.02)));
+        lastBar = juce::jmax (firstBar, static_cast<int> (std::ceil (to - 0.02)) - 1);
+        return true;
+    }
+
+    if (freeLoopBars <= 0 || freeLoopName != scores.getCurrentName() || freeLoopFirst >= score->barCount())
+        return false;
+
+    firstBar = freeLoopFirst;
+    lastBar = juce::jmin (score->barCount(), freeLoopFirst + freeLoopBars) - 1;
+    return true;
+}
+
+void Session::applyFreeLoop()
+{
+    const auto* score = scores.getCurrent();
+
+    if (auto first = 0, last = 0; score != nullptr && ! score->hasSong() && getScoreLoop (first, last))
+    {
+        const auto perBar = static_cast<double> (score->ticksPerBar());
+        scorePlayer.setFreeLoop (score->secondsOfTick (first * perBar), score->secondsOfTick ((last + 1) * perBar));
+    }
+    else
+    {
+        scorePlayer.setFreeLoop (0.0, 0.0);
+    }
 }
 
 juce::String Session::exportScoreAsMidi (const juce::File& file, juce::String* note)
@@ -1594,7 +1684,7 @@ void Session::noteRecordedHit (const hvd::HitEvent& event)
         if (! scorePlayer.freeSecondsAt (event.time, seconds))
             return;
 
-        passKey = static_cast<std::uint64_t> (scorePlayer.getFreeRun());
+        passKey = scorePlayer.freePassAt (event.time) + 1;    // 다시 시작할 때마다, 구간이 한 바퀴 돌 때마다 달라진다
     }
     else
     {

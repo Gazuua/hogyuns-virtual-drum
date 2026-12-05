@@ -344,6 +344,14 @@ public:
     void stopScore();
     bool isScoreAutoplaying() const noexcept                 { return scoreArmed; }
 
+    /** 악보의 마디들을 되풀이해 듣는다 (자동연주, 받아 적기, 곡만 틀 때도). numBars가 0이면 끈다.
+        곡이 이어진 악보는 반주의 구간 반복을 그 마디들로 정한다 (반주 화면의 구간 반복과 같은 것이다. 그 곡이 열려 있어야 한다).
+        곡 없는 악보는 자동연주가 그 마디들을 돈다. */
+    void setScoreLoop (int firstBar, int numBars);
+
+    /** 되풀이하는 마디들 (0부터, 끝 마디 포함). 되풀이하지 않으면 false. 반주 화면에서 정한 구간도 그것이 걸친 마디들로 나온다. */
+    bool getScoreLoop (int& firstBar, int& lastBar) const;
+
     /** 지금 악보를 MIDI 파일로 내보낸다. 못 하면 이유를 돌려준다. note에는 알릴 것(MIDI 번호를 몰라 뺀 음표)이 담긴다. */
     juce::String exportScoreAsMidi (const juce::File& file, juce::String* note = nullptr);
 
@@ -476,6 +484,7 @@ private:
     void useScoreOfSong();       // 연 곡에 이어진 악보가 있으면 고른다
     void applyScoreTempo();      // 지금 반주가 악보의 곡이면(곡이 없는 악보도) 프로그램 템포를 악보의 템포로
     void endScoreAutoplay();     // 자동연주를 그만둔다 (반주는 건드리지 않는다)
+    void applyFreeLoop();        // 곡 없는 악보의 되풀이 구간을 자동연주기에 알린다
     void noteRecordedHit (const hvd::HitEvent& event);    // 받아 적는 중에 사람이 친 것
     void commitRecording (bool everything);               // 받아 적은 것을 악보에 얹는다 (everything이 아니면 방금 친 것은 다음에)
     juce::String fillScoreFromRecording (const std::vector<hvd::PlayedHit>& hits);    // 곡 없는 빈 악보를 친 것으로 채운다
@@ -608,6 +617,10 @@ private:
     bool scoreArmed = false;            // 자동연주 중이다 (playScore부터 곡이 멈추거나 끝까지 칠 때까지)
     bool scoreFree = false;             // 그 자동연주가 곡 없이 드럼만 치는 것인지
     bool scoreRestorePending = true;    // 지난번에 고른 악보(설정의 "score")를 첫 poll에 다시 고른다
+
+    // 곡 없는 악보에서 되풀이하는 마디들 (곡이 이어진 악보는 반주의 구간 반복이 맡는다)
+    int freeLoopFirst = 0, freeLoopBars = 0;
+    juce::String freeLoopName;          // 그 구간을 정한 악보. 다른 악보를 고르면 구간은 없는 것이다
 
     // 받아 적기
     struct RecordedHit

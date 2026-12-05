@@ -1122,6 +1122,25 @@ bool checkScores (const juce::File& temp, juce::String& report)
 
         session.selectScore (firstName);
         session.loadTrack (song);
+
+        // 마디 되풀이: 곡이 이어진 악보는 반주의 구간 반복이 그 마디들로 정해진다 (곡을 열면 그 곡의 가장 새 악보가 골라진다).
+        const auto* opened = scores.getCurrent();
+        const auto perBar = opened != nullptr ? static_cast<double> (opened->ticksPerBar()) : 3840.0;
+        const auto wantedStart = opened != nullptr ? opened->secondsOfTick (perBar) : 0.0;
+        const auto wantedEnd = opened != nullptr ? opened->secondsOfTick (3.0 * perBar) : 0.0;
+        auto loopFirst = -1, loopLast = -1;
+        const auto noneYet = ! session.getScoreLoop (loopFirst, loopLast);
+        session.setScoreLoop (1, 2);
+        auto& track = session.getTrack();
+        report << "a loop of bars 2 and 3: the song loops " << juce::String (track.getLoopStart(), 3) << " ~ " << juce::String (track.getLoopEnd(), 3)
+               << " s (bars start at " << juce::String (wantedStart, 3) << " and " << juce::String (wantedEnd, 3) << " s)\n";
+        expect (opened != nullptr && session.isTrackOfScore() && noneYet && track.isLoopEnabled()
+                    && std::abs (track.getLoopStart() - wantedStart) < 1.0e-6 && std::abs (track.getLoopEnd() - wantedEnd) < 1.0e-6
+                    && session.getScoreLoop (loopFirst, loopLast) && loopFirst == 1 && loopLast == 2,
+                "a loop of bars of a score with a song is the loop of the song over those bars");
+        session.setScoreLoop (0, 0);
+        expect (! track.isLoopEnabled() && ! session.getScoreLoop (loopFirst, loopLast), "and turning it off turns the loop of the song off");
+        track.setLoop (0.0, 0.0, false);
     }
 
     //==============================================================================
@@ -1404,6 +1423,35 @@ bool checkScores (const juce::File& temp, juce::String& report)
         expect (! session.isScoreAutoplaying() && ! session.getScorePlayer().isFree(), "it stops by itself after the last bar");
     }
 
+    // 곡 없는 악보의 마디 되풀이: 첫 마디(네 박, 1초)만 돈다. 킥과 스네어가 번갈아 0.25초 간격으로 이어지고(이음매에서도),
+    // 악보(2초)가 끝날 때가 지나도 멈출 때까지 돈다.
+    {
+        played.clear();
+        session.setScoreLoop (0, 1);
+        auto loopFirst = -1, loopLast = -1;
+        const auto set = session.getScoreLoop (loopFirst, loopLast) && loopFirst == 0 && loopLast == 0;
+        expect (set && session.playScore (0.0).isEmpty() && session.getScorePlayer().isFree(), "a score with no song plays a loop of its bars");
+        run (3300);
+        const auto stillGoing = session.isScoreAutoplaying() && session.getScoreTick() < 3840.0 + 1.0;
+        session.stopScore();
+        run (100);
+
+        const auto rate = session.getEngine().getSampleRate();
+        auto worst = 0.0;
+        auto inTurn = played.size() >= 10;
+
+        for (std::size_t i = 1; i < played.size(); ++i)
+        {
+            worst = std::max (worst, std::abs (static_cast<double> (played[i].time - played[i - 1].time) / rate - 0.25));
+            inTurn = inTurn && played[i].pad != played[i - 1].pad;
+        }
+
+        report << "a loop of bars with no song: " << static_cast<int> (played.size()) << " hits, intervals within " << juce::String (worst * 1000.0, 3) << " ms\n";
+        expect (stillGoing && inTurn && worst < 0.0005, "the loop goes round until it is stopped, in time across the seam");
+        session.setScoreLoop (0, 0);
+        expect (! session.getScoreLoop (loopFirst, loopLast), "and the loop is let go");
+    }
+
     //==============================================================================
     // 8. 받아 적기: 친 것이 악보에 놓이는지. 사람이 친 타격은 키로 쳤다고 적은 예약 타격으로 흉내 낸다.
     const auto snare = kit != nullptr ? kit->findPad ("snare") : -1;
@@ -1650,6 +1698,41 @@ bool checkScores (const juce::File& temp, juce::String& report)
                     && std::abs (session.getEngine().getTempo() - 150.0f) < 0.5f,
                 "the empty score is filled with what was played: tempo found, first hit on the first beat");
         expect (session.undoScore().isEmpty() && scores.getCurrent() != nullptr && scores.getCurrent()->notes.empty(), "and one undo empties it again");
+    }
+
+    // 8-5. 곡 없는 악보에서 마디를 돌며 겹쳐 적기: free 악보(템포 240)의 첫 마디(1초)를 돌린다.
+    // 첫 바퀴의 0.125초(틱 480)와 둘째 바퀴의 같은 자리(12ms 늦게, 조금 세게)에 친 하이햇은 음표 하나다.
+    session.selectScore ("free");
+    run (50);
+    session.setScoreLoop (0, 1);
+
+    {
+        const auto notesBefore = scores.getCurrent()->notes.size();
+        expect (session.getScoreRecordingTarget() == Recording::overdub && session.startScoreRecording (0.0).isEmpty() && session.getScorePlayer().isFree(),
+                "writing down onto a score with no song plays its loop of bars");
+        run (60);
+
+        {
+            const auto clock = session.getEngine().getClock();
+            auto at = 0.0;
+            const auto started = session.getScorePlayer().freeSecondsAt (clock, at);
+            expect (started && at < 0.1 && hitAfter (clock, 0.125 - at, hat, 0.8f) && hitAfter (clock, 1.0 + 0.125 + 0.012 - at, hat, 0.9f),
+                    "hits are played on two laps of the loop");
+        }
+
+        run (3200);
+        const auto stillWriting = session.isScoreRecording();
+        session.stopScoreRecording();
+        run (100);
+
+        const auto& onScore = *scores.getCurrent();
+        const auto twice = hvd::findNote (onScore, 480, "hihat_closed");
+        expect (stillWriting && onScore.notes.size() == notesBefore + 1 && twice >= 0
+                    && (onScore.notes[static_cast<std::size_t> (std::max (0, twice))].flags & hvd::ScoreNote::flam) == 0
+                    && std::abs (onScore.notes[static_cast<std::size_t> (std::max (0, twice))].velocity - 0.9f) < 0.001f,
+                "with no song too the laps pile up, and a note played on two laps is one note");
+        session.undoScore();
+        session.setScoreLoop (0, 0);
     }
 
     session.onHit = nullptr;

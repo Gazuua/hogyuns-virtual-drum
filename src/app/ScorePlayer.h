@@ -21,6 +21,7 @@
     - 곡을 따라가기: 악보에 이어진 곡이 반주로 진행되는 동안 곡의 자리를 따라 친다. 재생·멈춤·옮기기·속도·구간 반복은
       반주가 하고, 여기서는 그 자리를 보고 따라간다. 구간이 끝에서 처음으로 도는 이음매는 미리 넘겨 둔다.
     - 곡 없이: 악보의 템포로 엔진 시계에 맞춰 친다 (startFree / stopFree). 끝까지 치면 멈춘다.
+      마디 구간을 되풀이하게 할 수 있다 (setFreeLoop). 그때는 멈출 때까지 돈다.
 */
 class ScorePlayer
 {
@@ -46,8 +47,13 @@ public:
     void stopFree();
     bool isFree() const noexcept                      { return freeRunning; }
 
-    /** startFree를 부른 횟수. 받아 적기가 다시 시작한 것(다른 마디부터)을 알아보는 데 쓴다. */
-    int getFreeRun() const noexcept                   { return freeRun; }
+    /** 곡 없이 칠 때 되풀이할 구간 (악보의 시각, 초). 끝이 처음보다 뒤가 아니면 끈다.
+        구간의 끝에 놓인 음표는 치지 않고 구간의 처음으로 간다 (곡의 구간 반복과 같다). 치는 중에 바꾸면 지금 자리에서 이어 간다. */
+    void setFreeLoop (double startSeconds, double endSeconds);
+
+    /** 곡 없이 치는 동안 엔진 시계가 clock일 때가 몇 번째로 이어 친 토막인지: 다시 시작할 때마다(startFree),
+        구간이 한 바퀴 돌 때마다 달라진다. 받아 적기가 토막을 가르는 데 쓴다. */
+    std::uint64_t freePassAt (std::uint64_t clock) const;
 
     /** 곡 없이 치는 동안의 재생선(틱). */
     double getFreeTick (const hvd::Score& score) const;
@@ -93,6 +99,12 @@ private:
     void follow (const Context& context);
     void runFree (const Context& context);
 
+    /** 곡 없이 칠 때 엔진 시계 clock에서의 자리를 구간 반복 없이 곧게 센 값 (초). 구간을 돌수록 계속 커진다. */
+    double freeLinearAt (std::uint64_t clock) const;
+
+    /** 곧게 센 자리를 악보의 시각으로: 구간 반복이 켜져 있고 구간의 끝을 지났으면 구간 안으로 접는다. */
+    double freePosition (double linear) const;
+
     /** 악보 시각 from 초과 to 이하의 타격을 넘긴다. from은 지금(엔진 시계 clock)에서 aheadSeconds 뒤에 울릴 자리다.
         speed는 악보의 1초가 실제 1 / speed초라는 뜻이다. 큐가 차서 다 못 넘겼으면 넘긴 데까지의 시각을 돌려준다. */
     double post (double from, double to, double aheadSeconds, double speed, std::uint64_t clock, double sampleRate);
@@ -121,8 +133,10 @@ private:
     // 곡 없이
     bool freeRunning = false;
     std::uint64_t freeStartClock = 0;
-    double freeStartSeconds = 0.0, freeSpeed = 1.0;
+    double freeStartSeconds = 0.0, freeSpeed = 1.0;    // postedUntil과 함께 곧게 센 자리다 (구간을 돌아도 접지 않는다)
     int freeRun = 0;
+    bool freeLooping = false;
+    double freeLoopStart = 0.0, freeLoopEnd = 0.0;
 
     int numPosted = 0;
 };

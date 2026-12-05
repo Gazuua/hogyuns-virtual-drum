@@ -258,6 +258,10 @@ void PlayPage::updateScoreStrip()
         scoreStrip.setColoured (static_cast<bool> (session.getSetting ("scoreColours", true)));
         scoreStrip.setScore (score, session.getScores().getSerial());
         scoreStrip.setPlayhead (session.getScoreTick(), true);
+
+        auto loopFirst = -1, loopLast = -1;
+        const auto looping = session.getScoreLoop (loopFirst, loopLast);
+        scoreStrip.setLoopBars (looping ? loopFirst : -1, looping ? loopLast : -1);
     }
     else
     {

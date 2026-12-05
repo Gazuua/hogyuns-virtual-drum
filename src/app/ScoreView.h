@@ -45,6 +45,9 @@ public:
     /** 머리를 악기 색으로 칠할지. 끄면 글자색 한 가지. */
     void setColoured (bool shouldColour);
 
+    /** 되풀이해 듣는 마디들을 줄 위쪽에 표시한다 (0부터, 끝 마디 포함). 없으면 -1. */
+    void setLoopBars (int firstBar, int lastBar);
+
     /** 맨 위에 보이는 줄 (0부터). */
     int getFirstRow() const noexcept                  { return firstRow; }
     void setFirstRow (int row);
@@ -165,6 +168,7 @@ private:
     int fixedRows = 0;
     int firstRow = 0;
     bool coloured = true;
+    int loopFirst = -1, loopLast = -1;
     double playheadTick = -1.0;
     Metrics metrics;
     Playhead playhead;

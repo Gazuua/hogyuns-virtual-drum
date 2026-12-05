@@ -60,6 +60,9 @@ ScorePage::ScorePage (Session& sessionToUse)
     ui::setupButton (*this, voicesButton, {}, [this] { scorecontrols::showVoicesMenu (session, voicesButton); });
     voicesButton.setTooltip (ko ("자동연주가 대신 칠 악기. 킥만 고르면 킥은 드럼이 치고 나머지는 직접 칩니다"));
 
+    ui::setupToggle (*this, loopToggle, ko ("구간 반복"), [this] { toggleLoop(); });
+    loopToggle.setTooltip (ko ("고른 마디만 되풀이해 듣습니다. 자동연주와 받아 적기가 그 마디들을 돕니다. 마디는 줄 위쪽의 번호를 끌어 고릅니다"));
+
     scorecontrols::setupRecordButton (*this, recordButton, [this] { toggleRecording(); });
 
     ui::setupButton (*this, importButton, ko ("연주 가져오기"), [this] { showTakeMenu(); });
@@ -338,6 +341,13 @@ void ScorePage::updateButtons()
     playButton.setButtonText (session.isScoreAutoplaying() && ! recording ? ko ("멈춤") : ko ("자동연주"));
     playButton.setEnabled (has && ! recording);
     voicesButton.setButtonText (scorecontrols::voicesText (session.getAutoplayVoices()));
+
+    // 구간 반복: 고른 마디가 있거나 이미 되풀이하는 중일 때. 곡이 이어진 악보는 그 곡이 열려 있어야 한다.
+    auto loopFirst = -1, loopLast = -1;
+    const auto looping = session.getScoreLoop (loopFirst, loopLast);
+    loopToggle.setToggleState (looping, juce::dontSendNotification);
+    loopToggle.setEnabled (has && (looping || selected) && (! score->hasSong() || session.isTrackOfScore()));
+    scoreView.setLoopBars (looping ? loopFirst : -1, looping ? loopLast : -1);
     scorecontrols::updateRecordButton (recordButton, session);
     importButton.setEnabled (! recording);
     editButton.setEnabled (has && ! recording);
@@ -358,7 +368,7 @@ void ScorePage::updateButtons()
     ui::setButtonKind (importButton, has ? ui::ButtonKind::secondary : ui::ButtonKind::primary);
 
     // 편집 막대와 평소의 도구 줄은 같은 자리를 나눠 쓴다.
-    for (auto* component : std::initializer_list<juce::Component*> { &recordButton, &importButton, &editButton, &videoButton, &portraitToggle, &videoLabel,
+    for (auto* component : std::initializer_list<juce::Component*> { &loopToggle, &recordButton, &importButton, &editButton, &videoLabel,
                                                                       &tempoCaption, &halveButton, &doubleButton, &barCaption, &earlierButton, &laterButton })
         component->setVisible (! editing);
 
@@ -385,10 +395,12 @@ void ScorePage::tick()
     if (! hasShown || shownSerial != session.getScores().getSerial())
         refresh();
 
-    // 받아 적은 타격 수, 영상의 진행률, 다른 화면에서 바꾼 [세로]
+    // 받아 적은 타격 수, 영상의 진행률, 다른 화면에서 바꾼 [세로]와 구간 반복
     if (++tickCount % 12 == 0)
     {
-        if (session.isMakingVideo() || session.isScoreRecording())
+        auto loopFirst = -1, loopLast = -1;
+
+        if (session.isMakingVideo() || session.isScoreRecording() || session.getScoreLoop (loopFirst, loopLast) != loopToggle.getToggleState())
             updateButtons();
 
         portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
@@ -442,6 +454,19 @@ void ScorePage::toggleRecording()
         setEditing (false);
 
     scorecontrols::toggleRecording (session, from);
+    updateButtons();
+}
+
+void ScorePage::toggleLoop()
+{
+    // 켜면 고른 마디들을 되풀이하고, 끄면 그만둔다.
+    auto first = -1, last = -1;
+
+    if (loopToggle.getToggleState() && scoreView.getSelectedBars (first, last))
+        session.setScoreLoop (first, last - first + 1);
+    else
+        session.setScoreLoop (0, 0);
+
     updateButtons();
 }
 
@@ -876,9 +901,13 @@ void ScorePage::resized()
 {
     auto area = getLocalBounds();
 
-    // 윗줄: 악보 고르기, 오른쪽에 템포 · 마디 수
+    // 윗줄: 악보 고르기, 영상 만들기, 오른쪽에 템포 · 마디 수
     auto top = area.removeFromTop (ui::space::control);
     documents->setBounds (top.removeFromLeft (juce::jmin (documents->getIdealWidth(), top.getWidth())));
+    top.removeFromLeft (ui::space::large);
+    videoButton.setBounds (top.removeFromLeft (104));
+    top.removeFromLeft (ui::space::small);
+    portraitToggle.setBounds (top.removeFromLeft (64));
     top.removeFromLeft (ui::space::large);
     infoLabel.setBounds (top);
 
@@ -891,15 +920,13 @@ void ScorePage::resized()
     row.removeFromLeft (ui::space::small);
 
     auto tools = row;
+    loopToggle.setBounds (tools.removeFromLeft (100));
+    tools.removeFromLeft (ui::space::small);
     recordButton.setBounds (tools.removeFromLeft (92));
     tools.removeFromLeft (ui::space::small);
     importButton.setBounds (tools.removeFromLeft (116));
     tools.removeFromLeft (ui::space::small);
     editButton.setBounds (tools.removeFromLeft (64));
-    tools.removeFromLeft (ui::space::large);
-    videoButton.setBounds (tools.removeFromLeft (104));
-    tools.removeFromLeft (ui::space::small);
-    portraitToggle.setBounds (tools.removeFromLeft (64));
 
     laterButton.setBounds (tools.removeFromRight (36));
     tools.removeFromRight (ui::space::tight);
@@ -911,7 +938,7 @@ void ScorePage::resized()
     halveButton.setBounds (tools.removeFromRight (60));
     tempoCaption.setBounds (tools.removeFromRight (ui::textWidth (tempoCaption) + ui::space::medium));
     tools.removeFromRight (ui::space::small);
-    videoLabel.setBounds (tools.withTrimmedLeft (ui::space::small));    // 남는 자리: 영상의 진행과 결과
+    videoLabel.setBounds (tools.withTrimmedLeft (ui::space::medium));    // 남는 자리: 받아 적는 중, 영상의 진행과 결과
 
     auto editBar = row;
     doneButton.setBounds (editBar.removeFromRight (72));

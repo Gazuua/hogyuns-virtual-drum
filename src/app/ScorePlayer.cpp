@@ -304,13 +304,47 @@ void ScorePlayer::stopFree()
     dropPosted();
 }
 
+double ScorePlayer::freeLinearAt (std::uint64_t clock) const
+{
+    return freeStartSeconds + (engine.secondsAt (clock) - engine.secondsAt (freeStartClock)) * freeSpeed;
+}
+
+double ScorePlayer::freePosition (double linear) const
+{
+    if (! freeLooping || linear < freeLoopEnd)
+        return linear;
+
+    return freeLoopStart + std::fmod (linear - freeLoopStart, freeLoopEnd - freeLoopStart);
+}
+
+void ScorePlayer::setFreeLoop (double startSeconds, double endSeconds)
+{
+    const auto on = endSeconds > startSeconds + 0.05;
+
+    if (on == freeLooping && (! on || (startSeconds == freeLoopStart && endSeconds == freeLoopEnd)))
+        return;
+
+    // 치는 중이면 지금 자리(접은 자리)에서 이어 간다: 곧게 세는 자리를 거기서 다시 시작하고, 넘겨 둔 것은 지운다.
+    if (freeRunning && freeStartSeconds > -1.0e8)
+    {
+        const auto clock = engine.getClock();
+        freeStartSeconds = freePosition (freeLinearAt (clock));
+        freeStartClock = clock;
+        dropPosted();
+        postedUntil = -1.0e9;    // runFree가 지금 자리로 맞춘다
+    }
+
+    freeLooping = on;
+    freeLoopStart = startSeconds;
+    freeLoopEnd = endSeconds;
+}
+
 double ScorePlayer::getFreeTick (const hvd::Score& score) const
 {
     if (! freeRunning || freeStartSeconds < -1.0e8)
         return 0.0;
 
-    const auto elapsed = engine.secondsAt (engine.getClock()) - engine.secondsAt (freeStartClock);
-    return score.tickOfSeconds (freeStartSeconds + elapsed * freeSpeed);
+    return score.tickOfSeconds (freePosition (freeLinearAt (engine.getClock())));
 }
 
 bool ScorePlayer::freeSecondsAt (std::uint64_t clock, double& seconds) const
@@ -318,8 +352,18 @@ bool ScorePlayer::freeSecondsAt (std::uint64_t clock, double& seconds) const
     if (! freeRunning || freeStartSeconds < -1.0e8)
         return false;
 
-    seconds = freeStartSeconds + (engine.secondsAt (clock) - engine.secondsAt (freeStartClock)) * freeSpeed;
+    seconds = freePosition (freeLinearAt (clock));
     return true;
+}
+
+std::uint64_t ScorePlayer::freePassAt (std::uint64_t clock) const
+{
+    auto lap = 0.0;
+
+    if (const auto linear = freeLinearAt (clock); freeLooping && freeStartSeconds > -1.0e8 && linear >= freeLoopEnd)
+        lap = std::floor ((linear - freeLoopStart) / (freeLoopEnd - freeLoopStart));
+
+    return (static_cast<std::uint64_t> (freeRun) << 24) | static_cast<std::uint64_t> (std::min (lap, 16777215.0));
 }
 
 void ScorePlayer::runFree (const Context& context)
@@ -341,7 +385,8 @@ void ScorePlayer::runFree (const Context& context)
         postedUntil = freeStartSeconds;
     }
 
-    const auto now = freeStartSeconds + (engine.secondsAt (clock) - engine.secondsAt (freeStartClock)) * freeSpeed;
+    // 자리는 구간을 돌아도 접지 않고 곧게 센다. 넘길 때만 바퀴마다 악보의 시각으로 접는다.
+    const auto now = freeLinearAt (clock);
 
     if (postedUntil < -1.0e8)
         postedUntil = now;    // 듣는 중에 악보가 바뀌었다: 지금 자리부터 다시 넘긴다
@@ -349,9 +394,39 @@ void ScorePlayer::runFree (const Context& context)
     if (enabled || clicks)
     {
         const auto to = now + lookAheadSeconds * freeSpeed;
+        const auto loopLength = freeLoopEnd - freeLoopStart;
 
-        if (to > postedUntil)
-            postedUntil = post (postedUntil, to, (postedUntil - now) / freeSpeed, freeSpeed, clock, sampleRate);
+        while (postedUntil < to - 1.0e-9)
+        {
+            // 이 토막이 몇 번째 바퀴인지와 어디까지인지: 구간 반복이면 구간의 끝에서 끊고, 다음 토막은 구간의 처음부터다.
+            auto offset = 0.0;         // 곧게 센 자리에서 이만큼 빼면 악보의 시각이다
+            auto segmentEnd = to;
+            auto lapStart = false;
+
+            if (freeLooping)
+            {
+                if (postedUntil >= freeLoopEnd - 1.0e-9)
+                {
+                    offset = std::floor ((postedUntil - freeLoopStart + 1.0e-9) / loopLength) * loopLength;
+                    lapStart = std::abs (postedUntil - offset - freeLoopStart) < 1.0e-6;
+                }
+
+                segmentEnd = std::min (to, freeLoopEnd + offset);
+            }
+
+            // 바퀴의 처음이면 그 자리의 음표도 넘기도록 조금 앞에서 잇는다. 구간의 끝에 놓인 음표는 치지 않는다.
+            const auto from = postedUntil - offset - (lapStart ? 1.0e-6 : 0.0);
+            const auto until = freeLooping ? std::min (segmentEnd - offset, freeLoopEnd - 1.0e-6) : segmentEnd - offset;
+            const auto reached = until > from ? post (from, until, (postedUntil - now) / freeSpeed, freeSpeed, clock, sampleRate) : until;
+
+            if (reached < until - 1.0e-12)
+            {
+                postedUntil = std::max (postedUntil, reached + offset);    // 큐가 찼다. 다음에 이어서 넘긴다
+                break;
+            }
+
+            postedUntil = segmentEnd;
+        }
     }
     else
     {
@@ -361,6 +436,6 @@ void ScorePlayer::runFree (const Context& context)
     // 마지막 마디의 끝을 지나면 멈춘다.
     const auto end = context.score->secondsOfTick (static_cast<double> (context.score->barCount()) * context.score->ticksPerBar());
 
-    if (now > end + 0.25)
+    if (! freeLooping && now > end + 0.25)
         freeRunning = false;
 }

@@ -98,6 +98,7 @@ private:
     void updateButtons();
     void showTakeMenu();
     void promptNewScore();
+    void toggleLoop();
     void promptTempo();
     void promptMark();
     void exportMidi();
@@ -115,6 +116,7 @@ private:
 
     // 도구 줄: [자동연주] [대신 칠 악기] [받아 적기] [연주 가져오기] [편집] [영상 만들기] [세로] 진행 ... 템포 [절반] [두 배]  마디줄 [◀] [▶]
     juce::TextButton playButton, voicesButton, recordButton, importButton, editButton, videoButton, halveButton, doubleButton, earlierButton, laterButton;
+    juce::ToggleButton loopToggle;      // 고른 마디만 되풀이해 듣기
     juce::ToggleButton portraitToggle;
     juce::Label tempoCaption, barCaption, infoLabel, emptyLabel, videoLabel;
 

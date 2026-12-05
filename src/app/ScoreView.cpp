@@ -133,6 +133,19 @@ void ScoreView::setFixedRows (int rows)
     repaint();
 }
 
+void ScoreView::setLoopBars (int firstBar, int lastBar)
+{
+    if (firstBar < 0 || lastBar < firstBar)
+        firstBar = lastBar = -1;
+
+    if (firstBar != loopFirst || lastBar != loopLast)
+    {
+        loopFirst = firstBar;
+        loopLast = lastBar;
+        repaint();
+    }
+}
+
 void ScoreView::setColoured (bool shouldColour)
 {
     if (coloured != shouldColour)
@@ -943,6 +956,20 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
     {
         const auto index = firstBar + b;
         const auto x = barLeft (b);
+
+        // 되풀이해 듣는 마디: 줄의 맨 위에 강조색 띠, 처음과 끝에 턱.
+        if (index >= loopFirst && index <= loopLast)
+        {
+            const auto y = mid - 8.66f * s, thick = juce::jmax (1.5f, 0.2f * s);
+            g.setColour (t.accent.withAlpha (0.9f));
+            g.fillRect (juce::Rectangle<float> (x, y, metrics.barWidth, thick));
+
+            if (index == loopFirst)
+                g.fillRect (juce::Rectangle<float> (x, y, thick, 0.9f * s));
+
+            if (index == loopLast)
+                g.fillRect (juce::Rectangle<float> (x + metrics.barWidth - thick, y, thick, 0.9f * s));
+        }
 
         // 마디 번호와 구간 이름표
         g.setColour (t.textFaint);
