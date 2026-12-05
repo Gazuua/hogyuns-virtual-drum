@@ -45,7 +45,7 @@ private:
 void useKoreanDeviceSettingsText();
 
 /** 메인 화면. 위 한 줄에 탭과 트랜스포트(전체 음량, 템포, 메트로놈)와 설정, 가운데에 고른 화면
-    (연주, 킷, 키 배열, 믹서, 반주·녹음, 리듬 게임, 연습 기록), 아래에 한 줄짜리 상태 표시줄을 둔다. */
+    (연주, 킷, 키 배열, 믹서, 반주·녹음, 연습 기록), 아래에 한 줄짜리 상태 표시줄을 둔다. */
 class MainComponent final : public juce::Component,
                             private juce::Timer,
                             private juce::ChangeListener
@@ -53,7 +53,7 @@ class MainComponent final : public juce::Component,
 public:
     using Options = Session::Options;
 
-    static constexpr int numPages = 7;
+    static constexpr int numPages = 6;
 
     explicit MainComponent (const Options& options);
     ~MainComponent() override;
@@ -69,10 +69,10 @@ public:
     void restoreWindowState (juce::ResizableWindow& window);
     void saveWindowState (juce::ResizableWindow& window);
 
-    /** 0 연주, 1 킷, 2 키 배열, 3 믹서, 4 반주·녹음, 5 리듬 게임, 6 연습 기록 */
+    /** 0 연주, 1 킷, 2 키 배열, 3 믹서, 4 반주·녹음, 5 연습 기록 */
     void showPage (int index);
 
-    /** "play", "kit", "keys", "mixer", "track", "game", "practice"를 화면 번호로 바꾼다. 모르는 이름이면 0. */
+    /** "play", "kit", "keys", "mixer", "track", "practice"를 화면 번호로 바꾼다. 모르는 이름이면 0. */
     static int pageIndexFromName (const juce::String& name);
 
     void refreshStatus();
@@ -84,7 +84,6 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
 
     void updateTempoControls();
-    void updateTransportVisibility();
     void tapTempoFromButton();
     void showAudioSettings();
     void layoutNotices();
@@ -113,7 +112,6 @@ private:
     ui::NumberField tempoField { 30, 300, " BPM" };    // 끌어서 바꾸기, 두 번 눌러 적기
     juce::TextButton settingsButton, tempoDownButton, tempoUpButton, tapButton, metronomeButton;
     NoticeBand notices;
-    bool transportHidden = false;    // 리듬 게임을 하는 동안 템포, 탭, 메트로놈을 숨긴다
 
     // 전체 음량. 어느 화면에서든 보이게 윗줄에 둔다 (믹서 화면의 "전체 음량"과 같은 부품, 같은 값).
     MasterGainSlider masterSlider { session };

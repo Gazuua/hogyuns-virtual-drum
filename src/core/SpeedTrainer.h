@@ -8,7 +8,7 @@ namespace hvd
 
 /** 반주의 구간을 반복하며 속도를 바꾸는 규칙. 한 바퀴를 마칠 때마다 finishLap()을 부르고, 바뀐 speed를 재생기에 준다.
 
-    startSpeed에서 시작해 targetSpeed까지 step씩 올린다. 박자를 잴 수 있으면(곡의 채보가 있으면) 한 바퀴의
+    startSpeed에서 시작해 targetSpeed까지 step씩 올린다. 박자를 잴 수 있으면(친 것에서 박 격자를 찾았으면) 한 바퀴의
     "박에 맞음" 비율이 passPercent 이상일 때, 잴 수 없으면 lapsWithoutTiming 바퀴마다 올린다.
     거의 치지 않은 바퀴는 셈하지 않는다 (쉬어 간 바퀴). 켜 둔 동안 손으로 속도를 바꾸면 거기서 이어 간다.
 */

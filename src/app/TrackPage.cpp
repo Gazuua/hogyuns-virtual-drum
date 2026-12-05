@@ -90,7 +90,7 @@ TrackPage::TrackPage (Session& sessionToUse)
     speedSlider.setTooltip (ko ("음높이는 그대로"));
     speedSlider.onValueChange = [this] { session.getTrack().setSpeed (static_cast<float> (speedSlider.getValue() / 100.0)); };
 
-    // 반복 구간은 재생기가 가진 값 하나만 쓴다 (연주 화면의 반주 줄, 게임 시작이 함께 본다).
+    // 반복 구간은 재생기가 가진 값 하나만 쓴다 (연주 화면의 반주 줄, 연습 기록의 구간 연습이 함께 본다).
     ui::setupButton (*this, loopStartButton, ko ("구간 시작"), [this]
     {
         const auto& track = session.getTrack();
@@ -565,7 +565,7 @@ void TrackPage::tick()
                                                : juce::String(),
                        juce::dontSendNotification);
 
-    // 곡이 끝나 저절로 멈췄을 때 버튼 글자를 맞춘다. 게임이 구간을 끌 수도 있다.
+    // 곡이 끝나 저절로 멈췄을 때 버튼 글자를 맞춘다. 다른 화면이 구간을 바꿀 수도 있다.
     if (const auto playText = transport::playText (session); playButton.getButtonText() != playText)
         playButton.setButtonText (playText);
 

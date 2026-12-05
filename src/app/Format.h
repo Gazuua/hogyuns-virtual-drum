@@ -123,10 +123,4 @@ inline juce::String formatPan (double pan)
     return (percent < 0 ? "L" : "R") + juce::String (std::abs (percent));
 }
 
-/** 별점 "★ 3.5". 값이 없으면(음수) "—". */
-inline juce::String formatStars (float stars)
-{
-    return stars < 0.0f ? dash() : juce::String::fromUTF8 ("\xe2\x98\x85 ") + juce::String (stars, 1);
-}
-
 } // namespace ui

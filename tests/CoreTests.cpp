@@ -16,10 +16,7 @@
 #include <vector>
 
 #include "core/DrumParts.h"
-#include "core/Chart.h"
-#include "core/DrumTranscriber.h"
 #include "core/Engine.h"
-#include "core/RhythmGame.h"
 #include "core/InputTiming.h"
 #include "core/KeyCode.h"
 #include "core/Loudness.h"
@@ -27,7 +24,6 @@
 #include "core/MetronomeTiming.h"
 #include "core/MouseTargets.h"
 #include "core/PadKinds.h"
-#include "core/Patterns.h"
 #include "core/PeakLimiter.h"
 #include "core/Performer.h"
 #include "core/PracticeStats.h"
@@ -2055,7 +2051,7 @@ void testMappingChangeKeepsHeldKeys()
     CHECK (onsets.size() == 1 && isNear (onsets[0].value, 0.25f));
 }
 
-/** 소리 끄기(리듬 게임 시작, 연주 다시 재생)나 장치를 다시 열어 엔진이 패턴을 멈췄으면, 다음 누름은 패턴을 다시 켠다. */
+/** 소리 끄기(연주 화면의 [소리 끄기], 연주 다시 재생)나 장치를 다시 열어 엔진이 패턴을 멈췄으면, 다음 누름은 패턴을 다시 켠다. */
 void testPatternAfterEngineStop()
 {
     hvd::MappingSpec spec;
@@ -2444,7 +2440,7 @@ void testHitOrigin()
         events = drain (patternRig.engine);
         CHECK (events.size() == 3 && countGenerated (events, 0) == 2);
 
-        // 마우스, MIDI는 사람이 친 것이고 화면 미리 듣기, 다시 재생, 오토 모드는 아니다
+        // 마우스, MIDI는 사람이 친 것이고 화면 미리 듣기, 다시 재생, 프로그램이 대신 친 것은 아니다
         CHECK (hvd::isPlayedByHand ({ hvd::HitSource::mouse, 0 }) && hvd::isPlayedByHand ({ hvd::HitSource::midi, 0 }));
         CHECK (! hvd::isPlayedByHand ({ hvd::HitSource::screen, 0 }) && ! hvd::isPlayedByHand ({ hvd::HitSource::replay, 0 })
                && ! hvd::isPlayedByHand ({ hvd::HitSource::autoplay, 0 }));
@@ -2471,7 +2467,7 @@ void testHitOrigin()
 
 void testEngineSecondsAcrossRates()
 {
-    // 장치를 다시 열어 샘플레이트가 바뀌어도 엔진 시계를 초로 바꾼 값이 이어진다 (곡 없는 게임, 연주 기록, 속도 올리기).
+    // 장치를 다시 열어 샘플레이트가 바뀌어도 엔진 시계를 초로 바꾼 값이 이어진다 (연주 기록이 쓴다).
     hvd::Engine engine;
     engine.prepare (48000.0);
     render (engine, 48000);
@@ -3235,7 +3231,7 @@ void testReplay()
 
 void testTrackLeadIn()
 {
-    // 리듬 게임의 준비 시간: 곡의 0초보다 앞에서 시작하면 그동안 무음이 나오고, 위치는 음수에서 0을 지나 이어진다.
+    // 준비 시간: 곡의 0초보다 앞에서 시작하면 그동안 무음이 나오고, 위치는 음수에서 0을 지나 이어진다.
     const auto track = makeSineTrack (440.0, 2.0, 48000.0);
 
     hvd::TrackPlayer player;
@@ -3283,7 +3279,7 @@ void testTrackLeadIn()
 void testTrackRequests()
 {
     // 곡 바꾸기, 재생·멈춤, 이동을 걸면 요청 번호가 오른다. render()가 받아들이기 전의 위치는 요청 전의 것이라
-    // 리듬 게임은 번호가 따라올 때까지 기다린다 (옛 위치로 노트를 놓친 것으로 치지 않게).
+    // 쓰는 쪽(연주 로그)은 번호가 따라올 때까지 기다린다 (옛 위치를 지금 자리로 적지 않게).
     const auto track = makeSineTrack (440.0, 2.0, 48000.0);
     const auto other = makeSineTrack (220.0, 3.0, 48000.0);
 
@@ -3377,7 +3373,7 @@ std::vector<std::size_t> findClicks (const std::vector<float>& signal, float thr
 
 void testTrackSpeedPosition()
 {
-    // 속도를 바꿔도 조각마다 적는 곡 위치가 톱니처럼 되돌아가지 않고 속도대로 곧게 간다. 리듬 게임과
+    // 속도를 바꿔도 조각마다 적는 곡 위치가 톱니처럼 되돌아가지 않고 속도대로 곧게 간다. 연주 로그와
     // 속도 올리기가 타격의 곡 위치를 이 값에서 늘여 잡는다. 옮긴 자리에서 시작해 그 속도로 간다.
     const auto track = makeSineTrack (440.0, 8.0, 44100.0);
 
@@ -3727,7 +3723,7 @@ void testSyncRing()
 }
 
 //==============================================================================
-// 리듬 게임: 레인, 채보, 판정, 드럼 받아 적기
+// 악기 묶음과 패드 종류, 박자 재기(메트로놈, 연습 통계, 박 격자), 소리 크기, 속도 올리기
 
 void testDrumParts()
 {
@@ -3861,227 +3857,6 @@ void testStandardPads()
     CHECK (hvd::findStandardPad ("hihat_splash") == nullptr && hvd::findStandardPad ("") == nullptr);
 }
 
-hvd::ChartNote makeNote (double seconds, hvd::Lane lane, float velocity = 0.8f, double beat = -1.0)
-{
-    hvd::ChartNote note;
-    note.seconds = seconds;
-    note.lane = lane;
-    note.velocity = velocity;
-    note.beat = beat;
-    return note;
-}
-
-void testRhythmGame()
-{
-    using hvd::Judgement;
-    using hvd::Lane;
-
-    hvd::RhythmGame game;
-    const hvd::JudgeWindows windows;    // 50, 100, 160 ms
-
-    game.start ({ makeNote (1.0, Lane::snare), makeNote (1.0, Lane::kick), makeNote (1.5, Lane::hihat),
-                  makeNote (2.0, Lane::hihat), makeNote (2.5, Lane::tomHigh), makeNote (3.0, Lane::snare) },
-                windows, 1.0, false);
-
-    CHECK (! game.isFinished());
-    CHECK (game.getAccuracy() == 1.0);
-
-    // 노트가 없는 곳을 치면 아무 일도 없다.
-    CHECK (game.hit (Lane::snare, 0.5).judgement == Judgement::pending);
-    CHECK (game.getCombo() == 0 && game.getJudgedCount() == 0);
-
-    auto result = game.hit (Lane::snare, 1.02);
-    CHECK (result.judgement == Judgement::perfect && result.note == 0);
-    CHECK (std::abs (result.offsetSeconds - 0.02) < 1.0e-9);
-
-    result = game.hit (Lane::kick, 0.92);
-    CHECK (result.judgement == Judgement::great && result.offsetSeconds < 0.0);
-
-    // 같은 노트를 두 번 맞힐 수는 없다.
-    CHECK (game.hit (Lane::snare, 1.03).judgement == Judgement::pending);
-
-    result = game.hit (Lane::hihat, 1.63);
-    CHECK (result.judgement == Judgement::good);
-    CHECK (game.getCombo() == 3 && game.getMaxCombo() == 3);
-
-    // 2.0초의 하이햇을 치지 않고 지나간다.
-    CHECK (game.advance (2.1) == 0);
-    CHECK (game.advance (2.2) == 1);
-    CHECK (game.getCount (Judgement::miss) == 1 && game.getCombo() == 0);
-
-    // 레인을 엄격하게 볼 때는 다른 탐으로 칠 수 없다.
-    CHECK (game.hit (Lane::tomFloor, 2.5).judgement == Judgement::pending);
-    CHECK (game.hit (Lane::tomHigh, 2.5).judgement == Judgement::perfect);
-
-    CHECK (game.advance (10.0) == 1);
-    CHECK (game.isFinished());
-    CHECK (game.getJudgedCount() == 6);
-    CHECK (game.getCount (Judgement::perfect) == 2 && game.getCount (Judgement::great) == 1 && game.getCount (Judgement::good) == 1);
-    CHECK (game.getScore() > 0 && game.getScore() < 1000000);
-    CHECK (game.getGrade() == 'D');
-    CHECK (game.getEarlyCount() == 1 && game.getLateCount() == 1);
-
-    // 모두 정확하게 치면 만점과 S.
-    game.start ({ makeNote (1.0, Lane::snare), makeNote (2.0, Lane::kick) }, windows, 1.0, false);
-    game.hit (Lane::snare, 1.0);
-    game.hit (Lane::kick, 2.0);
-    CHECK (game.getScore() == 1000000 && game.getGrade() == 'S' && game.isFinished());
-
-    // 비슷한 악기 허용: 탐끼리, 심벌끼리는 바꿔 쳐도 된다. 같은 레인의 노트가 있으면 그것을 먼저 고른다.
-    game.start ({ makeNote (1.0, Lane::tomHigh), makeNote (1.02, Lane::tomFloor), makeNote (2.0, Lane::ride), makeNote (3.0, Lane::snare) },
-                windows, 1.0, true);
-    CHECK (game.hit (Lane::tomFloor, 1.0).note == 1);
-    CHECK (game.hit (Lane::tomMid, 1.0).note == 0);
-    CHECK (game.hit (Lane::hihat, 2.0).judgement == Judgement::perfect);
-    CHECK (game.hit (Lane::tomHigh, 3.0).judgement == Judgement::pending);
-
-    // 여분 타격(두 번 누름, 플램의 꾸밈음, 누르고 있어 이어진 타격)은 가장 가까운 노트가 이미 맞힌 것이면 버린다.
-    // 다음 노트를 가져가면 그 노트를 치려던 타격이 또 다음 노트로 밀려 줄줄이 빠른 판정이 된다.
-    game.start ({ makeNote (1.0, Lane::hihat), makeNote (1.125, Lane::hihat), makeNote (1.25, Lane::hihat), makeNote (1.375, Lane::hihat),
-                  makeNote (2.0, Lane::snare), makeNote (2.25, Lane::snare) },
-                windows, 1.0, false);
-    CHECK (game.hit (Lane::hihat, 1.0).judgement == Judgement::perfect);
-    CHECK (game.hit (Lane::hihat, 1.04).judgement == Judgement::pending);
-
-    for (int i = 1; i < 4; ++i)
-    {
-        result = game.hit (Lane::hihat, 1.0 + 0.125 * i);
-        CHECK (result.note == i && result.judgement == Judgement::perfect);
-    }
-
-    CHECK (game.hit (Lane::snare, 1.97).note == 4);                         // 플램: 꾸밈음이 노트를 맞히고
-    CHECK (game.hit (Lane::snare, 2.0).judgement == Judgement::pending);    // 본 타격은 버린다
-    CHECK (game.hit (Lane::snare, 2.25).note == 5);
-    CHECK (game.getCount (Judgement::perfect) == 6 && game.getEarlyCount() == 0 && game.getMaxCombo() == 6);
-
-    // 비슷한 악기 허용에서도: 크래시 자리를 하이햇으로 치면 크래시 노트를 맞히고, 다음 하이햇 노트를 당겨 오지 않는다.
-    game.start ({ makeNote (1.0, Lane::crash), makeNote (1.125, Lane::hihat), makeNote (1.25, Lane::hihat), makeNote (1.375, Lane::hihat) },
-                windows, 1.0, true);
-
-    for (int i = 0; i < 4; ++i)
-    {
-        result = game.hit (Lane::hihat, 1.0 + 0.125 * i);
-        CHECK (result.note == i && result.judgement == Judgement::perfect);
-    }
-
-    // 비슷한 악기 허용에서 같은 레인을 앞세우는 것은 안 맞힌 노트만. 맞힌 노트에 끌려 다음 탐을 놓치지 않는다.
-    game.start ({ makeNote (1.0, Lane::tomHigh), makeNote (1.1, Lane::tomMid) }, windows, 1.0, true);
-    CHECK (game.hit (Lane::tomHigh, 1.0).note == 0);
-    result = game.hit (Lane::tomHigh, 1.07);
-    CHECK (result.note == 1 && result.judgement == Judgement::perfect);
-
-    // 맞힌 노트는 노트 시각이 아니라 친 시각과 견준다. 16분 94ms 간격을 매번 48ms 빨리 쳐도 모두 perfect.
-    std::vector<hvd::ChartNote> rushed;
-
-    for (int i = 0; i < 8; ++i)
-        rushed.push_back (makeNote (1.0 + 0.094 * i, Lane::snare));
-
-    game.start (rushed, windows, 1.0, false);
-
-    for (int i = 0; i < 8; ++i)
-    {
-        result = game.hit (Lane::snare, 0.952 + 0.094 * i);
-        CHECK (result.note == i && result.judgement == Judgement::perfect);
-    }
-
-    // 늦게 맞힌 노트의 구간이 지났어도, 그 타격에 더 가까운 두 번째 누름은 다음 노트를 당겨 오지 않는다.
-    game.start ({ makeNote (1.0, Lane::snare), makeNote (1.4, Lane::snare) }, windows, 1.0, false);
-    CHECK (game.hit (Lane::snare, 1.15).note == 0);
-    CHECK (game.hit (Lane::snare, 1.25).judgement == Judgement::pending);
-    CHECK (game.hit (Lane::snare, 1.4).judgement == Judgement::perfect);
-
-    // 절반 속도로 틀면 곡 안에서의 판정 구간도 절반이 된다 (실제 시간으로는 같다).
-    game.start ({ makeNote (1.0, Lane::snare), makeNote (2.0, Lane::snare) }, windows, 0.5, false);
-    result = game.hit (Lane::snare, 1.04);    // 실제 시간으로 80ms 늦음
-    CHECK (result.judgement == Judgement::great && std::abs (result.offsetSeconds - 0.08) < 1.0e-9);
-    CHECK (game.hit (Lane::snare, 2.09).judgement == Judgement::pending);    // 실제 시간으로 180ms: 구간 밖
-}
-
-void testChartHelpers()
-{
-    using hvd::Lane;
-
-    CHECK (hvd::subdivisionOf (makeNote (1.0, Lane::kick, 0.8f, -1.0)) == -1);
-    CHECK (hvd::subdivisionOf (makeNote (1.0, Lane::kick, 0.8f, 2.0)) == 0);
-    CHECK (hvd::subdivisionOf (makeNote (1.0, Lane::kick, 0.8f, 2.25)) == 6);
-    CHECK (hvd::subdivisionOf (makeNote (1.0, Lane::kick, 0.8f, 2.5)) == 12);
-    CHECK (hvd::subdivisionOf (makeNote (1.0, Lane::kick, 0.8f, 2.0 + 1.0 / 3.0)) == 8);
-    CHECK (hvd::subdivisionOf (makeNote (1.0, Lane::kick, 0.8f, 2.99999)) == 0);
-
-    // 셋잇단: 1/3, 2/3 자리가 아홉 개 넘게, 16분음표 엇박의 두 배보다 많아야 한다.
-    std::vector<hvd::ChartNote> notes;
-
-    for (int i = 0; i < 9; ++i)
-        notes.push_back (makeNote (i, Lane::hihat, 0.8f, i + (i % 2 == 0 ? 1.0 / 3.0 : 2.0 / 3.0)));
-
-    CHECK (hvd::hasTripletFeel (notes));
-    notes.pop_back();
-    CHECK (! hvd::hasTripletFeel (notes));
-    notes.push_back (makeNote (9.0, Lane::hihat, 0.8f, 9.0 + 1.0 / 3.0));
-
-    for (int i = 0; i < 5; ++i)
-        notes.push_back (makeNote (10.0 + i, Lane::kick, 0.8f, 10.0 + i + 0.25));
-
-    CHECK (! hvd::hasTripletFeel (notes));    // 9 > 5 × 2가 아니다
-
-    CHECK (hvd::isTomLane (Lane::tomHigh) && hvd::isTomLane (Lane::tomMid) && hvd::isTomLane (Lane::tomFloor));
-    CHECK (! hvd::isTomLane (Lane::snare) && ! hvd::isTomLane (Lane::kick));
-    CHECK (hvd::isCymbalLane (Lane::crash) && hvd::isCymbalLane (Lane::hihat) && hvd::isCymbalLane (Lane::ride));
-    CHECK (! hvd::isCymbalLane (Lane::snare) && ! hvd::isCymbalLane (Lane::tomFloor));
-
-    CHECK (std::string_view (hvd::laneShortName (Lane::crash)) == "CR" && std::string_view (hvd::laneShortName (Lane::ride)) == "RD");
-    CHECK (std::string_view (hvd::laneShortName (Lane::tomFloor)) == "T3" && std::string_view (hvd::laneShortName (Lane::kick)) == "KK");
-}
-
-void testPatterns()
-{
-    using hvd::Lane;
-
-    // 연습 패턴: 템포 110, 여덟 마디, 박 35개
-    std::vector<double> beats;
-    const auto notes = hvd::makePracticePattern (110.0, beats);
-    const auto beat = 60.0 / 110.0;
-
-    CHECK (beats.size() == 35 && isNear (static_cast<float> (beats.back()), static_cast<float> (34.0 * beat)));
-    CHECK (notes.size() == 96);
-
-    auto sorted = true, onGrid = true;
-    std::array<int, hvd::numLanes> perLane {};
-
-    for (std::size_t i = 0; i < notes.size(); ++i)
-    {
-        sorted = sorted && (i == 0 || notes[i].seconds >= notes[i - 1].seconds);
-        onGrid = onGrid && std::abs (notes[i].beat * beat - notes[i].seconds) < 1.0e-9;
-        ++perLane[static_cast<std::size_t> (notes[i].lane)];
-    }
-
-    CHECK (sorted && onGrid);
-    CHECK (perLane[static_cast<std::size_t> (Lane::crash)] == 2);
-    CHECK (perLane[static_cast<std::size_t> (Lane::snare)] == 14 && perLane[static_cast<std::size_t> (Lane::kick)] == 18);
-    CHECK (perLane[static_cast<std::size_t> (Lane::tomHigh)] == 4 && perLane[static_cast<std::size_t> (Lane::tomFloor)] == 2);
-    CHECK (notes.front().lane == Lane::crash && notes.front().seconds == 0.0);
-
-    // 검사용 록 패턴: 16마디, 1초에서 시작
-    const auto hits = hvd::makeRockPattern (120.0);
-    CHECK (hits.size() == 204);
-    CHECK (! hits.empty() && hits.front().seconds == 1.0);
-
-    auto lanesMatch = true;
-    auto crashes = 0;
-    sorted = true;
-
-    for (std::size_t i = 0; i < hits.size(); ++i)
-    {
-        hvd::Lane lane = Lane::kick;
-        lanesMatch = lanesMatch && hvd::laneForPadId (hits[i].pad, lane) && lane == hits[i].lane;
-        sorted = sorted && (i == 0 || hits[i].seconds >= hits[i - 1].seconds);
-        crashes += hits[i].lane == Lane::crash ? 1 : 0;
-    }
-
-    CHECK (lanesMatch && sorted && crashes == 2);
-    CHECK (isNear (static_cast<float> (hits.back().seconds), static_cast<float> (1.0 + (15 * 4.0 + 3.75) * 0.5)));
-}
-
 void testMetronomeTiming()
 {
     // 템포 120의 16분음표 격자: 6000샘플 (48 kHz)
@@ -4114,212 +3889,6 @@ void testMetronomeTiming()
 
     timing.reset();
     CHECK (timing.count == 0 && timing.lastMs == 0.0f && timing.averageAbsMs == 0.0f && timing.offsetsMs[0] == 0.0f);
-}
-
-void testChartVariants()
-{
-    using hvd::Lane;
-
-    // 템포 120, 16마디: 하이햇 16분음표, 킥은 1박과 3박 그리고 16분음표 엇박 하나, 스네어는 2박과 4박에 고스트 하나.
-    hvd::Chart chart;
-    chart.tempo = 120.0f;
-    chart.duration = 34.0;
-
-    for (int i = 0; i <= 66; ++i)
-        chart.beats.push_back (1.0 + 0.5 * i);
-
-    for (int beat = 0; beat < 64; ++beat)
-    {
-        const auto start = 1.0 + 0.5 * beat;
-
-        for (int s = 0; s < 4; ++s)
-            chart.notes.push_back (makeNote (start + 0.125 * s, Lane::hihat, 0.6f, beat + 0.25 * s));
-
-        if (beat % 2 == 0)
-        {
-            chart.notes.push_back (makeNote (start, Lane::kick, 0.9f, beat));
-            chart.notes.push_back (makeNote (start + 0.375, Lane::kick, 0.6f, beat + 0.75));
-        }
-        else
-        {
-            chart.notes.push_back (makeNote (start, Lane::snare, 0.9f, beat));
-            chart.notes.push_back (makeNote (start + 0.25, Lane::snare, 0.2f, beat + 0.5));
-        }
-    }
-
-    std::stable_sort (chart.notes.begin(), chart.notes.end(), [] (const hvd::ChartNote& a, const hvd::ChartNote& b) { return a.seconds < b.seconds; });
-
-    const auto countLane = [] (const std::vector<hvd::ChartNote>& notes, Lane lane)
-    {
-        return static_cast<int> (std::count_if (notes.begin(), notes.end(), [lane] (const hvd::ChartNote& note) { return note.lane == lane; }));
-    };
-
-    const auto full = hvd::makeChartVariant (chart, hvd::ChartLevel::full);
-    const auto hard = hvd::makeChartVariant (chart, hvd::ChartLevel::hard);
-    const auto normal = hvd::makeChartVariant (chart, hvd::ChartLevel::normal);
-    const auto easy = hvd::makeChartVariant (chart, hvd::ChartLevel::easy);
-
-    CHECK (full.size() == chart.notes.size());
-    CHECK (countLane (full, Lane::hihat) == 256);
-    CHECK (countLane (hard, Lane::hihat) == 128);       // 8분음표만
-    CHECK (countLane (normal, Lane::hihat) == 64);      // 4분음표만
-    CHECK (countLane (easy, Lane::hihat) == 0);         // 심벌 없음
-    CHECK (countLane (hard, Lane::kick) == 64);         // 16분음표 자리는 남는다
-    CHECK (countLane (normal, Lane::kick) == 32);
-    CHECK (countLane (easy, Lane::kick) == 32);
-    CHECK (countLane (hard, Lane::snare) == 32);        // 고스트 노트는 빠진다
-    CHECK (countLane (normal, Lane::snare) == 32);
-    CHECK (countLane (easy, Lane::snare) == 32);
-
-    const auto fullStars = hvd::rateChartDifficulty (full);
-    const auto hardStars = hvd::rateChartDifficulty (hard);
-    const auto normalStars = hvd::rateChartDifficulty (normal);
-    const auto easyStars = hvd::rateChartDifficulty (easy);
-
-    CHECK (easyStars > 0.0f && easyStars < normalStars && normalStars < hardStars && hardStars < fullStars && fullStars <= 5.0f);
-    CHECK (isNear (fullStars * 10.0f, std::round (fullStars * 10.0f), 1.0e-3f));    // 소수 첫째 자리까지
-    CHECK (easyStars < 1.5f && normalStars < 2.5f && fullStars > 2.5f);
-    CHECK (hvd::rateChartDifficulty ({}) == 0.0f);
-
-    // 격자에 없는 노트는 엇박으로 세지 않는다. 박을 못 찾은 곡의 별점이 엇박 없는 같은 노트보다 높지 않다.
-    auto gridless = full, onBeats = full;
-
-    for (auto& note : gridless)
-        note.beat = -1.0;
-
-    for (auto& note : onBeats)
-        note.beat = std::floor (note.beat);
-
-    CHECK (hvd::rateChartDifficulty (gridless) == hvd::rateChartDifficulty (onBeats));
-
-    // 박 격자가 없는 채보도 덜어 낼 수 있다.
-    hvd::Chart loose;
-    loose.duration = 10.0;
-
-    for (int i = 0; i < 80; ++i)
-        loose.notes.push_back (makeNote (0.1 * i, Lane::hihat));
-
-    CHECK (hvd::makeChartVariant (loose, hvd::ChartLevel::easy).size() < hvd::makeChartVariant (loose, hvd::ChartLevel::normal).size());
-    CHECK (hvd::makeChartVariant (loose, hvd::ChartLevel::normal).size() < loose.notes.size());
-}
-
-/** 받아 적기 검사에 쓰는 합성 드럼 소리. */
-struct SynthDrums
-{
-    static constexpr double sampleRate = 44100.0;    // 따로 주지 않을 때의 샘플레이트
-
-    double rate;
-    std::vector<float> audio;
-    std::uint32_t noiseState = 12345u;
-
-    explicit SynthDrums (double seconds, double rateToUse = sampleRate)
-        : rate (rateToUse), audio (static_cast<std::size_t> (seconds * rateToUse), 0.0f) {}
-
-    float noise() noexcept
-    {
-        noiseState = noiseState * 1664525u + 1013904223u;
-        return static_cast<float> (static_cast<std::int32_t> (noiseState)) / 2147483648.0f;
-    }
-
-    void add (double seconds, const std::vector<float>& sound, float gain)
-    {
-        const auto start = static_cast<std::size_t> (seconds * rate);
-
-        for (std::size_t i = 0; i < sound.size() && start + i < audio.size(); ++i)
-            audio[start + i] += sound[i] * gain;
-    }
-
-    std::vector<float> kick()
-    {
-        std::vector<float> sound (static_cast<std::size_t> (0.3 * rate));
-        auto phase = 0.0;
-
-        for (std::size_t i = 0; i < sound.size(); ++i)
-        {
-            const auto t = static_cast<double> (i) / rate;
-            phase += 6.283185307179586 * (50.0 + 70.0 * std::exp (-t / 0.03)) / rate;
-            sound[i] = static_cast<float> (0.9 * std::sin (phase) * std::exp (-t / 0.07)) + (t < 0.002 ? 0.3f * noise() : 0.0f);
-        }
-
-        return sound;
-    }
-
-    std::vector<float> snare()
-    {
-        std::vector<float> sound (static_cast<std::size_t> (0.35 * rate));
-
-        for (std::size_t i = 0; i < sound.size(); ++i)
-        {
-            const auto t = static_cast<double> (i) / rate;
-            sound[i] = static_cast<float> (0.5 * std::sin (6.283185307179586 * 190.0 * t) * std::exp (-t / 0.05)
-                                           + 0.5 * noise() * std::exp (-t / 0.07));
-        }
-
-        return sound;
-    }
-
-    std::vector<float> hat()
-    {
-        std::vector<float> sound (static_cast<std::size_t> (0.12 * rate));
-        auto previous = 0.0f, previousDifference = 0.0f;
-
-        for (std::size_t i = 0; i < sound.size(); ++i)
-        {
-            const auto t = static_cast<double> (i) / rate;
-            const auto value = noise();
-            const auto difference = value - previous;
-            sound[i] = static_cast<float> (0.25 * (difference - previousDifference) * std::exp (-t / 0.02));
-            previous = value;
-            previousDifference = difference;
-        }
-
-        return sound;
-    }
-};
-
-/** truth의 노트 가운데 notes에서 같은 레인으로 tolerance 안에 찾은 비율과, 찾은 노트들의 평균 시각 오차를 잰다. */
-struct MatchResult
-{
-    double recall = 0.0, precision = 0.0, meanAbsError = 0.0;
-};
-
-MatchResult matchLane (const std::vector<hvd::ChartNote>& truth, const std::vector<hvd::ChartNote>& notes, hvd::Lane lane, double tolerance = 0.035)
-{
-    std::vector<double> wanted, found;
-
-    for (const auto& note : truth)
-        if (note.lane == lane)
-            wanted.push_back (note.seconds);
-
-    for (const auto& note : notes)
-        if (note.lane == lane)
-            found.push_back (note.seconds);
-
-    std::vector<bool> used (found.size(), false);
-    auto matched = 0;
-    auto errorSum = 0.0;
-
-    for (const auto time : wanted)
-    {
-        auto best = found.size();
-
-        for (std::size_t i = 0; i < found.size(); ++i)
-            if (! used[i] && std::abs (found[i] - time) <= tolerance && (best == found.size() || std::abs (found[i] - time) < std::abs (found[best] - time)))
-                best = i;
-
-        if (best != found.size())
-        {
-            used[best] = true;
-            ++matched;
-            errorSum += std::abs (found[best] - time);
-        }
-    }
-
-    MatchResult result;
-    result.recall = wanted.empty() ? 1.0 : static_cast<double> (matched) / static_cast<double> (wanted.size());
-    result.precision = found.empty() ? 1.0 : static_cast<double> (matched) / static_cast<double> (found.size());
-    result.meanAbsError = matched > 0 ? errorSum / matched : 0.0;
-    return result;
 }
 
 void testLoudness()
@@ -4721,225 +4290,6 @@ void testTempoFit()
     }
 }
 
-void testTranscriber()
-{
-    using hvd::Lane;
-
-    // 템포 120, 20마디: 하이햇 8분음표, 킥 1박과 3박(짝수 마디는 2박 반에도), 스네어 2박과 4박.
-    SynthDrums synth (42.0);
-    const auto kick = synth.kick();
-    const auto snare = synth.snare();
-    const auto hat = synth.hat();
-    std::vector<hvd::ChartNote> truth;
-
-    for (int bar = 0; bar < 20; ++bar)
-    {
-        const auto barStart = 1.0 + 2.0 * bar;
-
-        for (int eighth = 0; eighth < 8; ++eighth)
-        {
-            const auto time = barStart + 0.25 * eighth;
-            synth.add (time, hat, eighth % 2 == 0 ? 1.0f : 0.7f);
-            truth.push_back (makeNote (time, Lane::hihat));
-
-            if (eighth == 0 || eighth == 4 || (eighth == 3 && bar % 2 == 1))
-            {
-                synth.add (time, kick, 1.0f);
-                truth.push_back (makeNote (time, Lane::kick));
-            }
-
-            if (eighth == 2 || eighth == 6)
-            {
-                synth.add (time, snare, 1.0f);
-                truth.push_back (makeNote (time, Lane::snare));
-            }
-        }
-    }
-
-    hvd::TranscribeOptions options;
-    options.isolatedDrums = true;
-
-    std::atomic<float> progress { 0.0f };
-    const auto chart = hvd::transcribeDrums (synth.audio.data(), nullptr, synth.audio.size(), SynthDrums::sampleRate, options, &progress);
-
-    CHECK (progress.load() == 1.0f);
-    CHECK (std::abs (chart.duration - 42.0) < 0.01);
-    CHECK (std::abs (chart.tempo - 120.0f) < 2.0f);
-    CHECK (chart.beats.size() > 70 && chart.beats.size() < 95);
-
-    const auto kicks = matchLane (truth, chart.notes, Lane::kick);
-    const auto snares = matchLane (truth, chart.notes, Lane::snare);
-    const auto hats = matchLane (truth, chart.notes, Lane::hihat);
-
-    CHECK (kicks.recall >= 0.95 && kicks.precision >= 0.95);
-    CHECK (snares.recall >= 0.95 && snares.precision >= 0.95);
-    CHECK (hats.recall >= 0.9 && hats.precision >= 0.9);    // 스네어에 가려진 하이햇은 패턴으로 채워야 한다
-    CHECK (kicks.meanAbsError < 0.008 && snares.meanAbsError < 0.008 && hats.meanAbsError < 0.008);
-
-    // 박 위에 놓인 노트는 격자 자리가 정수 박이어야 한다.
-    auto onGrid = 0, kickNotes = 0;
-
-    for (const auto& note : chart.notes)
-    {
-        if (note.lane != Lane::kick)
-            continue;
-
-        ++kickNotes;
-        const auto fraction = note.beat - std::floor (note.beat);
-        onGrid += note.beat >= 0.0 && (fraction < 0.01 || std::abs (fraction - 0.5) < 0.01) ? 1 : 0;
-    }
-
-    CHECK (kickNotes > 0 && onGrid >= kickNotes * 9 / 10);
-
-    // 취소하면 빈 채보가 나온다.
-    std::atomic<bool> cancel { true };
-    CHECK (hvd::transcribeDrums (synth.audio.data(), nullptr, synth.audio.size(), SynthDrums::sampleRate, options, nullptr, &cancel).notes.empty());
-
-    // 너무 짧은 소리와 무음에서는 노트가 없다.
-    std::vector<float> silence (static_cast<std::size_t> (SynthDrums::sampleRate * 12.0), 0.0f);
-    CHECK (hvd::transcribeDrums (silence.data(), nullptr, silence.size(), SynthDrums::sampleRate, options).notes.empty());
-    CHECK (hvd::transcribeDrums (silence.data(), nullptr, 1000, SynthDrums::sampleRate, options).notes.empty());
-}
-
-void testTranscriberStereo()
-{
-    using hvd::Lane;
-
-    // 앞 여덟 마디는 왼쪽에 놓인 하이햇, 뒤 여덟 마디는 오른쪽에 놓인 라이드(같은 소리를 자리만 바꿔 쓴다).
-    // 소리가 같아도 좌우 위치가 두 무리로 갈리므로 뒤쪽은 라이드 레인으로 가야 한다.
-    SynthDrums left (34.0), right (34.0);
-    const auto kick = left.kick();
-    const auto snare = left.snare();
-    const auto hat = left.hat();
-    std::vector<hvd::ChartNote> truth;
-
-    for (int bar = 0; bar < 16; ++bar)
-    {
-        const auto barStart = 1.0 + 2.0 * bar;
-        const auto ride = bar >= 8;
-
-        for (int eighth = 0; eighth < 8; ++eighth)
-        {
-            const auto time = barStart + 0.25 * eighth;
-            left.add (time, hat, ride ? 0.25f : 1.0f);
-            right.add (time, hat, ride ? 1.0f : 0.35f);
-            truth.push_back (makeNote (time, ride ? Lane::ride : Lane::hihat));
-
-            if (eighth == 0 || eighth == 4)
-            {
-                left.add (time, kick, 1.0f);
-                right.add (time, kick, 1.0f);
-            }
-
-            if (eighth == 2 || eighth == 6)
-            {
-                left.add (time, snare, 1.0f);
-                right.add (time, snare, 1.0f);
-            }
-        }
-    }
-
-    hvd::TranscribeOptions options;
-    options.isolatedDrums = true;
-    const auto chart = hvd::transcribeDrums (left.audio.data(), right.audio.data(), left.audio.size(), SynthDrums::sampleRate, options);
-
-    const auto hats = matchLane (truth, chart.notes, Lane::hihat);
-    const auto rides = matchLane (truth, chart.notes, Lane::ride);
-
-    CHECK (std::abs (chart.tempo - 120.0f) < 2.0f);
-    CHECK (hats.recall >= 0.85 && hats.precision >= 0.85);
-    CHECK (rides.recall >= 0.85 && rides.precision >= 0.85);
-
-    // 모노로 주면 가를 근거가 없으므로 모두 하이햇으로 둔다.
-    std::vector<float> mono (left.audio.size());
-
-    for (std::size_t i = 0; i < mono.size(); ++i)
-        mono[i] = 0.5f * (left.audio[i] + right.audio[i]);
-
-    const auto monoChart = hvd::transcribeDrums (mono.data(), nullptr, mono.size(), SynthDrums::sampleRate, options);
-    CHECK (std::count_if (monoChart.notes.begin(), monoChart.notes.end(), [] (const hvd::ChartNote& note) { return note.lane == Lane::ride; }) == 0);
-}
-
-/** 같은 패턴에 길게 이어지는 베이스와 화음을 섞고, 완성곡으로 받아 적는다. 킥과 스네어는 대부분 찾아야 한다.
-    stereo면 오른쪽에 조금 작은 같은 소리를 넣어 스테레오 길(좌우 높은 대역)을 탄다. */
-void checkTranscriberMix (double rate, bool stereo)
-{
-    using hvd::Lane;
-
-    SynthDrums synth (34.0, rate);
-    const auto kick = synth.kick();
-    const auto snare = synth.snare();
-    const auto hat = synth.hat();
-    std::vector<hvd::ChartNote> truth;
-
-    for (int bar = 0; bar < 16; ++bar)
-    {
-        const auto barStart = 1.0 + 2.0 * bar;
-
-        for (int eighth = 0; eighth < 8; ++eighth)
-        {
-            const auto time = barStart + 0.25 * eighth;
-            synth.add (time, hat, 0.8f);
-
-            if (eighth == 0 || eighth == 4)
-            {
-                synth.add (time, kick, 1.0f);
-                truth.push_back (makeNote (time, Lane::kick));
-            }
-
-            if (eighth == 2 || eighth == 6)
-            {
-                synth.add (time, snare, 1.0f);
-                truth.push_back (makeNote (time, Lane::snare));
-            }
-        }
-    }
-
-    // 베이스(마디마다 음이 바뀌는 톱니파)와 화음(사인파 셋), 2초마다 음이 바뀐다.
-    const double bassNotes[] = { 55.0, 65.4, 49.0, 73.4 };
-
-    for (std::size_t i = 0; i < synth.audio.size(); ++i)
-    {
-        const auto t = static_cast<double> (i) / rate;
-        const auto bar = static_cast<int> (std::max (0.0, t - 1.0) / 2.0) % 4;
-        const auto bass = bassNotes[bar];
-        const auto phase = std::fmod (t * bass, 1.0);
-        auto value = 0.25 * (2.0 * phase - 1.0);
-
-        for (const auto ratio : { 4.0, 5.0, 6.0 })
-            value += 0.08 * std::sin (6.283185307179586 * bass * ratio * t);
-
-        synth.audio[i] += static_cast<float> (value);
-    }
-
-    std::vector<float> right;
-
-    if (stereo)
-        for (const auto value : synth.audio)
-            right.push_back (0.8f * value);
-
-    hvd::TranscribeOptions options;
-    options.isolatedDrums = false;
-    const auto chart = hvd::transcribeDrums (synth.audio.data(), stereo ? right.data() : nullptr, synth.audio.size(), rate, options);
-
-    const auto kicks = matchLane (truth, chart.notes, Lane::kick, 0.045);
-    const auto snares = matchLane (truth, chart.notes, Lane::snare, 0.045);
-
-    CHECK (std::abs (chart.tempo - 120.0f) < 2.0f);
-    CHECK (kicks.recall >= 0.85 && kicks.precision >= 0.8);
-    CHECK (snares.recall >= 0.85 && snares.precision >= 0.8);
-    CHECK (kicks.meanAbsError < 0.02 && snares.meanAbsError < 0.02);
-}
-
-void testTranscriberMix()
-{
-    // 앱이 받는 완성곡은 대개 스테레오이고, 분리 도구가 없을 때는 48kHz 파일도 그대로 받아 적는다.
-    // 분석의 창 길이가 프레임 수로 정해져 있어 48kHz에서는 시간으로 8%쯤 짧아진다.
-    checkTranscriberMix (44100.0, false);
-    checkTranscriberMix (44100.0, true);
-    checkTranscriberMix (48000.0, true);
-}
-
 } // namespace
 
 int hvd::runCoreTests (std::string& log)
@@ -5026,10 +4376,6 @@ int hvd::runCoreTests (std::string& log)
         testDrumParts,
         testPadKinds,
         testStandardPads,
-        testRhythmGame,
-        testChartHelpers,
-        testPatterns,
-        testChartVariants,
         testMetronomeTiming,
         testPracticeStats,
         testTempoMap,
@@ -5037,9 +4383,6 @@ int hvd::runCoreTests (std::string& log)
         testSpeedTrainer,
         testLoudness,
         testLayerSteps,
-        testTranscriber,
-        testTranscriberStereo,
-        testTranscriberMix,
     };
 
     for (auto& entry : allTests)

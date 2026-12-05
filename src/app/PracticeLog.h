@@ -14,11 +14,11 @@
 struct PracticeTake
 {
     juce::File logFile;
-    juce::File track;                      // 틀어 둔 파일. 리듬 게임에서 드럼을 빼고 쳤으면 그 반주 파일이다
-    juce::File song;                       // 원래 곡. 채보는 이것으로 찾는다
+    juce::File track;                      // 틀어 둔 파일. 드럼 뺀 반주로 쳤으면 그 반주 파일이다
+    juce::File song;                       // 원래 곡
     juce::Time time;                       // 치기 시작한 때
-    bool fromGame = false;                 // 리듬 게임에서 친 것인지
-    int level = -1;                        // 리듬 게임의 단계 (0 ~ 3). 아니면 -1
+    bool fromGame = false;                 // 리듬 게임에서 친 것인지 (리듬 게임이 있던 때의 로그)
+    int level = -1;                        // 그 리듬 게임의 단계 (0 ~ 3). 아니면 -1
 
     double logStartSeconds = 0.0;          // 로그의 시각(t)으로 첫 타격
     double logEndSeconds = 0.0;            // 마지막 타격. 영상을 만들 때 이 구간을 읽는다

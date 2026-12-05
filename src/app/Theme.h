@@ -73,10 +73,6 @@ struct Theme
     } stage;
 
     //==============================================================================
-    // 리듬 게임 연주 화면의 바탕 (노트가 내려오는 판)
-    juce::Colour field, fieldLine, fieldText;
-
-    //==============================================================================
     // 탭
     juce::Colour tabTrack;          // 알약 탭 묶음의 바탕
     juce::Colour tabSelectedFill;   // 고른 알약 탭
@@ -93,12 +89,6 @@ struct Theme
 
     /** fill 위에 올릴 글자색 (밝은 바탕이면 어두운 글자). */
     juce::Colour textOn (juce::Colour fill) const;
-
-    //==============================================================================
-    // 리듬 게임 판정의 색. 연주 판(field, 늘 어두움) 위에 쓴다. 칸 위에서는 어두운 테마면 이것을,
-    // 밝은 테마면 warning·good·info·danger를 쓴다.
-    juce::Colour judgePerfect, judgeGreat, judgeGood, judgeMiss;
-    juce::Colour fieldShade;        // 멈춤·결과 때 연주 판을 덮는 막(반투명)
 };
 
 /** 지금 테마. */
@@ -129,7 +119,7 @@ namespace space
 /** 글자 크기 단계 (맑은 고딕): 12 보조, 14 본문, 17 칸 제목, 24 큰 숫자. 11px 아래는 쓰지 않는다. */
 namespace type
 {
-    inline constexpr float display = 24.0f;    // 큰 숫자 (점수 등)
+    inline constexpr float display = 24.0f;    // 큰 숫자 (연습 기록의 값)
     inline constexpr float title = 17.0f;      // 화면 제목
     inline constexpr float section = 17.0f;    // 칸 제목
     inline constexpr float heading = 14.0f;    // 칸 안의 작은 제목 (굵게)

@@ -38,8 +38,6 @@ endif()
 # 코어: 사운드 엔진, 매핑, 키 코드, 이펙트, 반주 재생. JUCE를 쓰지 않아서 따로 자동 테스트한다.
 add_library(hvd_core STATIC
     src/core/DrumParts.cpp
-    src/core/Chart.cpp
-    src/core/DrumTranscriber.cpp
     src/core/Effects.cpp
     src/core/Engine.cpp
     src/core/InputTiming.cpp
@@ -47,11 +45,9 @@ add_library(hvd_core STATIC
     src/core/Loudness.cpp
     src/core/Mapping.cpp
     src/core/PadKinds.cpp
-    src/core/Patterns.cpp
     src/core/Performer.cpp
     src/core/PracticeStats.cpp
     src/core/TempoFit.cpp
-    src/core/RhythmGame.cpp
     src/core/TrackPlayer.cpp)
 
 target_include_directories(hvd_core PUBLIC src)
@@ -148,15 +144,10 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/AudioHost.cpp
     src/app/BackingLibrary.cpp
     src/app/Backups.cpp
-    src/app/ChartFile.cpp
-    src/app/ChartTools.cpp
     src/app/DocumentBar.cpp
     src/app/Documents.cpp
     src/app/EditPagesCheck.cpp
     src/app/DrumSeparator.cpp
-    src/app/GameHighway.cpp
-    src/app/GamePage.cpp
-    src/app/GameRunner.cpp
     src/app/KeymapLoader.cpp
     src/app/KeyboardView.cpp
     src/app/KeysPage.cpp

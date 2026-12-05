@@ -1,6 +1,5 @@
 #include "MainComponent.h"
 
-#include "GamePage.h"
 #include "KeysPage.h"
 #include "KitPage.h"
 #include "MixerPage.h"
@@ -16,8 +15,8 @@ constexpr int maxMessageLines = 5;
 constexpr int headerHeight = 40;
 constexpr int statusHeight = 24;
 
-const char* const pageNames[MainComponent::numPages] = { "play", "kit", "keys", "mixer", "track", "game", "practice" };
-const char* const pageTitles[MainComponent::numPages] = { "연주", "킷", "키 배열", "믹서", "반주 · 녹음", "리듬 게임", "연습 기록" };
+const char* const pageNames[MainComponent::numPages] = { "play", "kit", "keys", "mixer", "track", "practice" };
+const char* const pageTitles[MainComponent::numPages] = { "연주", "킷", "키 배열", "믹서", "반주 · 녹음", "연습 기록" };
 
 /** 오디오·MIDI 장치 고르기 아래에 화면 테마 고르기를 붙인 설정 창 내용. */
 class SettingsPanel final : public juce::Component
@@ -102,7 +101,7 @@ private:
 
 /** 창이 앞에 있는데 키보드 포커스가 아무 데도 없거나 창 틀에 가 있으면 main이 되찾는다.
     글자 칸에서 엔터·Esc로 나오거나 그 상태로 다른 창에 다녀오면 그렇게 되는데, 그러면 키가 main에 오지 않아
-    Esc(리듬 게임 멈춤 등)가 먹지 않는다. 메뉴나 확인 창이 떠 있을 때는 건드리지 않는다. */
+    Esc(연습 기록에서 고른 구간 풀기 등)가 먹지 않는다. 메뉴나 확인 창이 떠 있을 때는 건드리지 않는다. */
 void keepKeyboardFocus (juce::Component& main)
 {
     const auto* peer = main.getPeer();
@@ -262,8 +261,7 @@ MainComponent::MainComponent (const Options& options)
     pages[2] = std::make_unique<KeysPage> (session);
     pages[3] = std::make_unique<MixerPage> (session);
     pages[4] = std::make_unique<TrackPage> (session);
-    pages[5] = std::make_unique<GamePage> (session);
-    pages[6] = std::make_unique<PracticePage> (session);
+    pages[5] = std::make_unique<PracticePage> (session);
 
     for (int i = 0; i < numPages; ++i)
     {
@@ -457,7 +455,6 @@ void MainComponent::resized()
     header.removeFromRight (ui::space::large);
 
     // 트랜스포트 안의 고정 폭. 음량 슬라이더는 남는 자리를 쓰고, 좁으면 값 상자를 뺀다.
-    // 탭의 폭은 리듬 게임 중에 템포 무리를 숨겨도 그대로 둔다 (탭이 옆으로 움직이지 않게).
     constexpr int pad = ui::space::tight;
     constexpr int tempoWidth = 28 + 64 + 28;
     constexpr int speakerWidth = pad + ui::space::small + 16 + ui::space::tight;       // 여백, 스피커 그림
@@ -465,12 +462,11 @@ void MainComponent::resized()
                                   + tempoWidth + ui::space::tight + 36                   // − 120 BPM + 탭
                                   + ui::space::small + 1 + ui::space::small              // 나눔 선
                                   + 84;                                                  // 메트로놈
-    constexpr int fullFixedWidth = speakerWidth + tempoGroupWidth + pad;
-    const int fixedWidth = transportHidden ? speakerWidth + ui::space::small + pad : fullFixedWidth;
+    constexpr int fixedWidth = speakerWidth + tempoGroupWidth + pad;
     constexpr int minSlider = 96, sliderWithValue = 150, fullSlider = 200;
 
     // 탭은 음량 값 상자가 들어갈 자리를 남기고 넓힌다. 창이 좁으면 탭을 줄이고, 그래도 모자라면 값 상자를 뺀다.
-    const auto tabWidth = juce::jlimit (68, 84, (header.getWidth() - ui::space::large - fullFixedWidth - sliderWithValue) / numPages);
+    const auto tabWidth = juce::jlimit (68, 84, (header.getWidth() - ui::space::large - fixedWidth - sliderWithValue) / numPages);
     tabArea = header.removeFromLeft (tabWidth * numPages).withSizeKeepingCentre (tabWidth * numPages, 36);
 
     auto tabs = tabArea;
@@ -489,23 +485,18 @@ void MainComponent::resized()
     speakerArea = transport.removeFromLeft (16);
     transport.removeFromLeft (ui::space::tight);
     masterSlider.setBounds (transport.removeFromLeft (sliderWidth));
-    transportDividers = {};
-
-    if (! transportHidden)
-    {
-        transport.removeFromLeft (ui::space::small);
-        transportDividers[0] = transport.getX();
-        transport.removeFromLeft (ui::space::small + 1);
-        tempoDownButton.setBounds (transport.removeFromLeft (28));
-        tempoField.setBounds (transport.removeFromLeft (64));
-        tempoUpButton.setBounds (transport.removeFromLeft (28));
-        transport.removeFromLeft (ui::space::tight);
-        tapButton.setBounds (transport.removeFromLeft (36));
-        transport.removeFromLeft (ui::space::small);
-        transportDividers[1] = transport.getX();
-        transport.removeFromLeft (ui::space::small + 1);
-        metronomeButton.setBounds (transport);
-    }
+    transport.removeFromLeft (ui::space::small);
+    transportDividers[0] = transport.getX();
+    transport.removeFromLeft (ui::space::small + 1);
+    tempoDownButton.setBounds (transport.removeFromLeft (28));
+    tempoField.setBounds (transport.removeFromLeft (64));
+    tempoUpButton.setBounds (transport.removeFromLeft (28));
+    transport.removeFromLeft (ui::space::tight);
+    tapButton.setBounds (transport.removeFromLeft (36));
+    transport.removeFromLeft (ui::space::small);
+    transportDividers[1] = transport.getX();
+    transport.removeFromLeft (ui::space::small + 1);
+    metronomeButton.setBounds (transport);
 
     area.removeFromTop (ui::space::medium);
 
@@ -539,7 +530,7 @@ void MainComponent::resized()
 
 void MainComponent::layoutNotices()
 {
-    // 문제가 있으면 화면 내용을 접은 띠만큼 줄여, 띠가 아래 줄(반주 줄, 게임의 멈춤 단추 등)을 가리지 않게 한다.
+    // 문제가 있으면 화면 내용을 접은 띠만큼 줄여, 띠가 아래 줄(반주 줄, 킷의 추가·삭제 등)을 가리지 않게 한다.
     // 펼치면 띠만 위로 자라 내용 위에 겹친다. 그동안 띠가 덮은 자리는 입력 스레드가 치지 않는다 (MouseRouter::visibleScreenArea).
     const auto height = notices.getWantedHeight();
     notices.setVisible (height > 0);
@@ -559,7 +550,7 @@ void MainComponent::layoutNotices()
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
-    // Esc는 보고 있는 화면에 먼저 넘긴다 (리듬 게임의 잠깐 멈춤).
+    // Esc는 보고 있는 화면에 먼저 넘긴다 (연습 기록에서 고른 구간 풀기).
     if (key == juce::KeyPress::escapeKey)
         pages[static_cast<std::size_t> (currentPage)]->escapePressed();
 
@@ -589,23 +580,6 @@ void MainComponent::updateTempoControls()
     const auto on = engine.isMetronomeOn();
     metronomeButton.setButtonText (on ? (beatFlashTicks > 0 ? ko ("메트로놈 ●") : ko ("메트로놈 ○")) : ko ("메트로놈"));
     metronomeButton.setToggleState (on, juce::dontSendNotification);    // 켜져 있으면 켜진 모양으로 그린다
-}
-
-void MainComponent::updateTransportVisibility()
-{
-    // 리듬 게임을 하는 동안에는 템포, 탭, 메트로놈을 숨긴다 (채보의 BPM과 헷갈리지 않게).
-    const auto hide = pages[static_cast<std::size_t> (currentPage)]->hidesTransport();
-
-    if (hide == transportHidden)
-        return;
-
-    transportHidden = hide;
-
-    for (auto* component : std::initializer_list<juce::Component*> { &tempoDownButton, &tempoField, &tempoUpButton, &tapButton, &metronomeButton })
-        component->setVisible (! hide);
-
-    resized();
-    repaint();
 }
 
 void MainComponent::restoreWindowState (juce::ResizableWindow& window)
@@ -796,7 +770,6 @@ void MainComponent::timerCallback()
     keepKeyboardFocus (*this);
 
     pages[static_cast<std::size_t> (currentPage)]->tick();
-    updateTransportVisibility();
 
     // 메트로놈 박에 맞춰 버튼의 점을 잠깐 채운다.
     if (const auto beats = session.getEngine().getBeatCount(); beats != seenBeatCount)

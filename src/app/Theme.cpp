@@ -68,16 +68,6 @@ Theme makeMidnight()
     t.stage.keycapEdge = t.accent.withAlpha (0.55f);
     t.stage.keycapText = rgb (0xe6edf3);
 
-    t.field = rgb (0x0a0d12);
-    t.fieldLine = rgb (0x1f2631);
-    t.fieldText = t.text;
-
-    t.judgePerfect = rgb (0xffd54f);
-    t.judgeGreat = rgb (0x81c784);
-    t.judgeGood = rgb (0x64b5f6);
-    t.judgeMiss = rgb (0xe57373);
-    t.fieldShade = juce::Colours::black.withAlpha (0.6f);
-
     t.menu = rgb (0x1f2630);
     t.tabTrack = t.surface;
     t.tabSelectedFill = t.selection;
@@ -143,16 +133,6 @@ Theme makeGraphite()
     t.stage.keycapEdge = juce::Colours::white.withAlpha (0.35f);
     t.stage.keycapText = rgb (0xf5f5f7);
 
-    t.field = rgb (0x141416);
-    t.fieldLine = rgb (0x2a2a2d);
-    t.fieldText = t.text;
-
-    t.judgePerfect = rgb (0xffd54f);
-    t.judgeGreat = rgb (0x81c784);
-    t.judgeGood = rgb (0x64b5f6);
-    t.judgeMiss = rgb (0xe57373);
-    t.fieldShade = juce::Colours::black.withAlpha (0.6f);
-
     t.menu = rgb (0x2c2c2f);
     t.tabTrack = t.surface;
     t.tabSelectedFill = t.accent;
@@ -217,17 +197,6 @@ Theme makeLight()
     t.stage.keycap = rgb (0x1f2937).withAlpha (0.94f);
     t.stage.keycapEdge = juce::Colours::white.withAlpha (0.30f);
     t.stage.keycapText = rgb (0xffffff);
-
-    // 노트가 잘 보이도록 연주 판은 밝은 테마에서도 어둡게 둔다.
-    t.field = rgb (0x1b2230);
-    t.fieldLine = rgb (0x2c3445);
-    t.fieldText = rgb (0xf1f5f9);
-
-    t.judgePerfect = rgb (0xffd54f);
-    t.judgeGreat = rgb (0x81c784);
-    t.judgeGood = rgb (0x64b5f6);
-    t.judgeMiss = rgb (0xe57373);
-    t.fieldShade = juce::Colours::black.withAlpha (0.6f);
 
     t.menu = rgb (0xffffff);
     t.tabTrack = rgb (0xe4e7eb);

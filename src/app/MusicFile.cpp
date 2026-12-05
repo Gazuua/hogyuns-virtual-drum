@@ -189,53 +189,6 @@ bool stopRequested (const std::function<bool()>& shouldStop)
 
 } // namespace
 
-juce::String decodeStereo (const juce::File& file, std::vector<float>& left, std::vector<float>& right, double& sampleRate, double maxSeconds,
-                           const std::function<bool()>& shouldStop)
-{
-    auto halve = false;
-
-    const auto onOpen = [&] (const MusicInfo& info)
-    {
-        halve = info.sampleRate > 64000.0;
-        sampleRate = halve ? info.sampleRate * 0.5 : info.sampleRate;
-        left.clear();
-        right.clear();
-        left.reserve (static_cast<std::size_t> (halve ? info.numFrames / 2 : info.numFrames));
-        right.reserve (left.capacity());
-        return juce::String();
-    };
-
-    const auto onChunk = [&] (const MusicChunk& chunk)
-    {
-        if (stopRequested (shouldStop))
-            return ko (stoppedText);
-
-        if (chunk.cutShort)
-            return juce::String();    // 읽은 데까지만 쓴다
-
-        const auto* sourceLeft = chunk.buffer.getReadPointer (0);
-        const auto* sourceRight = chunk.buffer.getReadPointer (1);
-
-        if (halve)
-        {
-            for (int i = 0; i + 1 < chunk.numFrames; i += 2)
-            {
-                left.push_back (0.5f * (sourceLeft[i] + sourceLeft[i + 1]));
-                right.push_back (0.5f * (sourceRight[i] + sourceRight[i + 1]));
-            }
-        }
-        else
-        {
-            left.insert (left.end(), sourceLeft, sourceLeft + chunk.numFrames);
-            right.insert (right.end(), sourceRight, sourceRight + chunk.numFrames);
-        }
-
-        return juce::String();
-    };
-
-    return readMusic (file, maxSeconds, onOpen, onChunk);
-}
-
 juce::String writeAsWav (const juce::File& source, const juce::File& target, const std::function<bool()>& shouldStop)
 {
     juce::WavAudioFormat wav;
@@ -279,7 +232,7 @@ bool writeAsOgg (const juce::File& source, const juce::File& target, const std::
     if (reader == nullptr)
         return false;
 
-    // 쓰는 중인 파일은 이름 끝에 .part를 붙인다. 같은 곡을 다른 프로그램(채보 일괄 도구)이 함께 써도 부딪히지 않게 이름을 따로 짓는다.
+    // 쓰는 중인 파일은 이름 끝에 .part를 붙인다. 같은 곡을 또 하나 켠 프로그램이 함께 써도 부딪히지 않게 이름을 따로 짓는다.
     const auto temp = target.getSiblingFile (target.getFileName() + "." + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()) + ".part");
     auto ok = false;
 

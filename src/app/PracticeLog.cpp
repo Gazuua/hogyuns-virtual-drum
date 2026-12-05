@@ -48,7 +48,7 @@ std::vector<PracticeTake> readPracticeTakes (const juce::File& logFile, int mini
     auto logStartSeconds = 0.0;
 
     juce::File trackFile;
-    juce::var game;                  // 지금 하고 있는 리듬 게임을 시작한 줄. 게임이 아니면 비어 있다
+    juce::var game;                  // 지금 하고 있는 리듬 게임을 시작한 줄 (리듬 게임이 있던 때의 로그). 게임이 아니면 비어 있다
     auto gameSeconds = -1.0e9;       // 그 줄의 시각
     auto speed = 1.0f;
     auto lastSong = -1.0e9;

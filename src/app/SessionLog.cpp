@@ -14,7 +14,7 @@
 //   choke   울리던 패드를 멈춘 것(멈춤 키, 오른쪽 단추로 잡은 심벌): pad
 //   play / pause / seek / speed    반주의 진행: song, speed. seek에는 from(그대로 갔으면 있었을 자리)과
 //           loop(구간 반복이 돌아간 것인지, 2026-12-02부터)
-//   start, audio, kit, keymap, tempo, track, game, end    그때의 상황
+//   start, audio, kit, keymap, tempo, track, end    그때의 상황
 // song은 그 타격의 소리가 곡의 어느 자리에 놓였는지다 (녹음하면 그 자리에 들린다).
 // start의 version 2부터: 파일이 생기기 전에 연 곡과 그 진행도 처음 칠 때 그때의 시각으로 적는다. t가 start보다 앞설 수 있다.
 // version 3부터: 이어서 낸 타격에 gen을 적는다. 그 전 로그는 같은 키·패드가 아주 촘촘히 잇따르는 것으로 짐작해야 한다.

@@ -1,8 +1,6 @@
 #include "AccessibilityKeys.h"
 #include "BackingLibrary.h"
-#include "ChartTools.h"
 #include "Documents.h"
-#include "GamePage.h"
 #include "Json.h"
 #include "KeymapLoader.h"
 #include "KitLoader.h"
@@ -63,8 +61,7 @@ juce::File findDataRoot (bool* found = nullptr)
 }
 
 /** 창 없이(--mousecheck는 작은 검사 창으로) 한 가지 일만 하고 끝나는 도구·검사 옵션. */
-constexpr const char* toolOptions[] = { "--loudness", "--video", "--coretests", "--charttest", "--transcribe", "--analyse-folder",
-                                        "--testsong", "--chartscore", "--analyse", "--mousecheck", "--selftest", "--screenshot" };
+constexpr const char* toolOptions[] = { "--loudness", "--video", "--coretests", "--mousecheck", "--selftest", "--screenshot" };
 
 /** 평소처럼 켤 때도 쓰는 옵션. */
 constexpr const char* windowOptions[] = { "--theme", "--keymap" };
@@ -85,12 +82,6 @@ juce::String findUnknownOption (const juce::StringArray& args)
             return arg;
 
     return {};
-}
-
-/** 도구에 준 템포가 쓸 만한지 (윗줄 템포 칸과 같은 30 ~ 300). 빠뜨리면 0이 되어 패턴의 시각이 무한대가 된다. */
-bool isToolTempo (double tempo)
-{
-    return tempo >= 30.0 && tempo <= 300.0;
 }
 
 /** 명령줄의 경로를 현재 폴더 기준으로 푼다. 빈 경로는 빈 File()이다 (현재 폴더가 되지 않게). */
@@ -1308,43 +1299,6 @@ bool checkBackupRoundTrip (Session& session, juce::String& report)
     return ok;
 }
 
-/** 리듬 게임 화면은 고른 곡을 목록 번호가 아니라 파일로 기억한다. 폴더에 곡이 늘어 번호가 밀려도 같은 곡이 골라져 있다. */
-bool checkGameSongIdentity (GamePage& page, ChartLibrary& charts, const juce::File& folder, juce::String& report)
-{
-    report << "\n[game song selection]\n";
-    auto ok = true;
-
-    const auto expect = [&ok, &report] (bool condition, const char* what)
-    {
-        ok = ok && condition;
-        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
-    };
-
-    // 곡 목록은 파일 이름과 크기만 본다(300KB 미만은 건너뛴다). 소리는 없어도 된다.
-    const auto makeSong = [&folder] (const char* name)
-    {
-        const auto file = folder.getChildFile (name);
-        const juce::MemoryBlock data (400 * 1024, true);
-        file.replaceWithData (data.getData(), data.getSize());
-        return file;
-    };
-
-    folder.createDirectory();
-    makeSong ("b.wav");
-    const auto chosen = makeSong ("d.wav");
-    charts.setMusicFolder (folder);
-    charts.dispatchPendingMessages();    // 화면이 바뀐 목록을 받는다
-    page.selectSong (chosen);
-    expect (charts.findSong (chosen) == 1 && page.getSelectedSong() == chosen, "a song is selected");
-
-    makeSong ("a.wav");    // 고른 곡의 번호가 1에서 2로 밀린다
-    charts.rescan();
-    charts.dispatchPendingMessages();
-    expect (charts.findSong (chosen) == 2 && page.getSelectedSong() == chosen, "the same song stays selected after the folder is rescanned");
-
-    return ok;
-}
-
 /** 킷·키 배열과 상관없는 알림(반주 열기, 연주 기록)에는 연주 화면이 드럼 그림을 다시 만들지 않아 흔들리던 심벌이 멈추지 않는다.
     킷이나 키 배열을 다시 읽으면 다시 만든다. */
 bool checkPageRebuilds (MainComponent& main, const juce::File& temp, juce::String& report)
@@ -1571,23 +1525,10 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
     return ok;
 }
 
-/** 채보의 박들을 그대로 따르는 박 격자 (박마다 기준점 하나). 첫 마디의 첫 박이 박 0이다. */
-hvd::TempoMap tempoMapOf (const hvd::Chart& chart)
-{
-    std::vector<hvd::TempoAnchor> anchors;
-
-    for (std::size_t i = 0; i + 1 < chart.beats.size(); ++i)
-        anchors.push_back ({ chart.beats[i], static_cast<double> (i) - static_cast<double> (chart.firstDownbeat),
-                             60.0 / std::max (1.0e-3, chart.beats[i + 1] - chart.beats[i]) });
-
-    hvd::TempoMap map;
-    map.setAnchors (std::move (anchors));
-    return map;
-}
-
 /** 연습 기록: 아는 내용의 로그를 로그 기록기로 직접 써 놓고, 연주로 제대로 읽히는지와 박자가 맞게 재지는지 본다.
-    song은 채보가 있는 곡, chart는 그 채보다. 로그는 folder에 남긴다 (연습 기록 화면이 이어서 읽는다). */
-bool checkPracticeLog (const juce::File& folder, const juce::File& song, const hvd::Chart& chart, juce::String& report)
+    타격은 grid(그 곡의 박 격자)의 박에 놓는다. songLength는 로그에 적을 곡 길이(초)다.
+    로그는 folder에 남긴다 (연습 기록 화면이 이어서 읽는다). */
+bool checkPracticeLog (const juce::File& folder, const juce::File& song, const hvd::TempoMap& grid, double songLength, juce::String& report)
 {
     report << "\n[practice log]\n";
     auto ok = true;
@@ -1598,11 +1539,7 @@ bool checkPracticeLog (const juce::File& folder, const juce::File& song, const h
         report << (condition ? "ok      " : "FAILED  ") << what << "\n";
     };
 
-    if (chart.beats.size() < 40)
-    {
-        expect (false, "the test song has a beat grid");
-        return false;
-    }
+    const auto beat = [&grid] (int number) { return grid.secondsAt (static_cast<double> (number)); };
 
     const auto before = folder.findChildFiles (juce::File::findFiles, false, "play-*.jsonl");
 
@@ -1628,7 +1565,7 @@ bool checkPracticeLog (const juce::File& folder, const juce::File& song, const h
 
     log.write (PlayLog::Line (clock, "start").integer ("version", 1).text ("time", "2026-11-25T21:00:00.000+09:00"));
     hit ("snare", "key", "KeyD", -2000.0);    // 곡 없이 친 것: 연주에 들지 않는다
-    log.write (PlayLog::Line (clock, "track").text ("file", song.getFullPathName()).number ("length", chart.duration, 3));
+    log.write (PlayLog::Line (clock, "track").text ("file", song.getFullPathName()).number ("length", songLength, 3));
     log.write (PlayLog::Line (clock, "play").number ("song", 0.0, 4).number ("speed", 1.0, 3));
 
     // 첫 연주: 박마다 10ms 늦게 서른 번 (키보드와 마우스를 번갈아), 프로그램이 대신 친 것 셋, 키를 누르고 있어 이어진 연타 다섯
@@ -1637,27 +1574,27 @@ bool checkPracticeLog (const juce::File& folder, const juce::File& song, const h
     for (int i = 0; i < 30; ++i)
     {
         clock += 0.5;
-        hit (pads[i % 3], i % 2 == 0 ? "key" : "mouse", i % 2 == 0 ? "KeyX" : nullptr, chart.beats[static_cast<std::size_t> (i + 4)] + 0.010);
+        hit (pads[i % 3], i % 2 == 0 ? "key" : "mouse", i % 2 == 0 ? "KeyX" : nullptr, beat (i + 4) + 0.010);
     }
 
     for (int i = 0; i < 3; ++i)
-        hit ("kick", "auto", nullptr, chart.beats[static_cast<std::size_t> (i + 4)]);
+        hit ("kick", "auto", nullptr, beat (i + 4));
 
     for (int i = 0; i < 5; ++i)
     {
         clock += 0.06;
-        hit ("crash1", "key", "KeyE", chart.beats[35] + 0.06 * i);
+        hit ("crash1", "key", "KeyE", beat (35) + 0.06 * i);
     }
 
     // 곡을 처음으로 되감아 다시 틀면 새 연주다. 이번에는 절반 속도로, 박마다 곡의 시간으로 10ms 빠르게(실제로는 20ms) 스물다섯 번.
     clock += 1.0;
-    log.write (PlayLog::Line (clock, "pause").number ("song", chart.beats[36], 4).number ("speed", 1.0, 3));
+    log.write (PlayLog::Line (clock, "pause").number ("song", beat (36), 4).number ("speed", 1.0, 3));
     log.write (PlayLog::Line (clock, "play").number ("song", 0.0, 4).number ("speed", 0.5, 3));
 
     for (int i = 0; i < 25; ++i)
     {
         clock += 1.0;
-        hit ("snare", "key", "KeyD", chart.beats[static_cast<std::size_t> (i + 4)] - 0.010);
+        hit ("snare", "key", "KeyD", beat (i + 4) - 0.010);
     }
 
     log.stop();
@@ -1673,11 +1610,10 @@ bool checkPracticeLog (const juce::File& folder, const juce::File& song, const h
 
     expect (first.song == song && first.track == song && ! first.fromGame, "the take knows its song");
     expect (first.numPlayed == 35 && first.numByKey == 20 && first.numByMouse == 15, "hits are counted by how they were played");
-    expect (first.numRolled == 4 && first.hits.size() == 31, "hits of a held key are left out of the timing, autoplay is not counted");
+    expect (first.numRolled == 4 && first.hits.size() == 31, "hits of a held key are left out of the timing, hits by the program are not counted");
     expect (std::abs (first.time.toMilliseconds() - juce::Time::fromISO8601 ("2026-11-25T21:00:00.000+09:00").toMilliseconds() - 500) < 5,
             "the take knows when it was played");
 
-    const auto grid = tempoMapOf (chart);
     const auto firstReport = hvd::analysePractice (first.hits, grid);
     const auto secondReport = hvd::analysePractice (second.hits, grid);
     report << "first take: median " << juce::String (firstReport.all.medianMs, 1) << " ms, within " << juce::String (hvd::PracticeReport::tightMs, 0) << " ms " << juce::String (firstReport.all.withinPercent, 0)
@@ -1712,7 +1648,7 @@ bool checkPracticeLog (const juce::File& folder, const juce::File& song, const h
 
 /** 연습 기록 (version 3부터의 로그): 이어서 낸 타격(gen)만 박자에서 빼고, 사람이 같은 키로 빠르게 두 번 친 것은 센다.
     그 전 로그는 같은 키·패드가 0.09초 안에 잇따르면 이어진 타격으로 짐작한다 (checkPracticeLog). 로그는 folder에 남긴다. */
-bool checkPracticeLogGenerated (const juce::File& folder, const juce::File& song, const hvd::Chart& chart, juce::String& report)
+bool checkPracticeLogGenerated (const juce::File& folder, const juce::File& song, const hvd::TempoMap& grid, double songLength, juce::String& report)
 {
     report << "\n[practice log with generated hits]\n";
     auto ok = true;
@@ -1722,12 +1658,6 @@ bool checkPracticeLogGenerated (const juce::File& folder, const juce::File& song
         ok = ok && condition;
         report << (condition ? "ok      " : "FAILED  ") << what << "\n";
     };
-
-    if (chart.beats.size() < 40)
-    {
-        expect (false, "the test song has a beat grid");
-        return false;
-    }
 
     PlayLog log;
     log.start (folder);
@@ -1747,7 +1677,7 @@ bool checkPracticeLogGenerated (const juce::File& folder, const juce::File& song
     };
 
     log.write (PlayLog::Line (clock, "start").integer ("version", 3).text ("time", "2026-12-02T21:00:00.000+09:00"));
-    log.write (PlayLog::Line (clock, "track").text ("file", song.getFullPathName()).number ("length", chart.duration, 3));
+    log.write (PlayLog::Line (clock, "track").text ("file", song.getFullPathName()).number ("length", songLength, 3));
     log.write (PlayLog::Line (clock, "play").number ("song", 0.0, 4).number ("speed", 1.0, 3));
 
     // 박마다 스물네 번, 그 가운데 네 번은 같은 키를 60ms 뒤에 한 번 더 (사람이 빨리 두 번 친 것).
@@ -1755,7 +1685,7 @@ bool checkPracticeLogGenerated (const juce::File& folder, const juce::File& song
     for (int i = 0; i < 24; ++i)
     {
         clock += 0.5;
-        const auto beat = chart.beats[static_cast<std::size_t> (i + 4)];
+        const auto beat = grid.secondsAt (static_cast<double> (i + 4));
         hit (beat, false);
 
         if (i % 6 == 0)
@@ -1768,7 +1698,7 @@ bool checkPracticeLogGenerated (const juce::File& folder, const juce::File& song
     for (int i = 0; i < 6; ++i)
     {
         clock += 0.07;
-        hit (chart.beats[30] + 0.07 * i, i > 0);
+        hit (grid.secondsAt (30.0) + 0.07 * i, i > 0);
     }
 
     log.stop();
@@ -2057,7 +1987,7 @@ bool checkDialogKeys (juce::String& report)
     expect (press (*danger, juce::KeyPress::returnKey) == nullptr, "enter does not run a dangerous action");
     expect (danger->getButton (1)->isRegisteredForShortcut (escape), "escape cancels a dangerous action");
 
-    const auto plain = ui::makeConfirmWindow (nullptr, ko ("채보 모두 만들기"), ko ("검사"), ko ("만들기"), false);
+    const auto plain = ui::makeConfirmWindow (nullptr, ko ("반주 만들기"), ko ("검사"), ko ("만들기"), false);
     expect (! buttonsTakeFocus (*plain) && plain->getButton (0)->isRegisteredForShortcut (enter)
                 && plain->getButton (1)->isRegisteredForShortcut (escape),
             "a plain confirm runs on enter and cancels on escape through its shortcuts");
@@ -2070,8 +2000,8 @@ bool checkDialogKeys (juce::String& report)
 }
 
 /** 자체 검사가 남긴 연주 로그를 읽어, 친 것과 그때의 상황이 제대로 적혔는지 본다.
-    takeHits는 키로 친 타격의 수(단타 8번 + 반복 키), songNotes는 마지막에 시범 연주한 곡의 채보다. */
-bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd::ChartNote>& songNotes, juce::String& report)
+    takeHits는 키로 친 타격의 수(단타 8번 + 반복 키), songHits는 곡을 틀어 두고 시각을 정해 넘긴 타격들의 곡 위치다. */
+bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<double>& songHits, juce::String& report)
 {
     report << "\n[play log]\n";
     auto ok = true;
@@ -2130,7 +2060,7 @@ bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd
     // 키로 친 것: 단타 8번(스페이스 두 번 포함)과 반복 키
     const auto repeats = count ("hit", "key", "Digit2");
     report << "hits by key " << count ("hit", "src", "key") << " (Space " << count ("hit", "key", "Space") << ", repeat key " << repeats
-           << "), replayed " << count ("hit", "src", "replay") << ", autoplay " << count ("hit", "src", "auto")
+           << "), replayed " << count ("hit", "src", "replay") << ", by the program " << count ("hit", "src", "auto")
            << ", key downs " << count ("down") << ", ups " << count ("up") << "\n";
 
     expect (count ("hit", "src", "key") == takeHits && count ("hit", "key", "Space") == 2, "hits carry the key that played them");
@@ -2139,7 +2069,7 @@ bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd
             "hits after the first of a held repeat key are marked as generated");
     expect (count ("down") == 9 && count ("up") == 9, "key presses and releases are logged");
     expect (count ("hit", "src", "replay") == takeHits, "replayed hits are marked as replay");
-    expect (count ("hit", "src", "auto") >= 25, "autoplay hits are marked as auto");
+    expect (! songHits.empty() && count ("hit", "src", "auto") == static_cast<int> (songHits.size()), "hits made by the program are marked as auto");
 
     // 누른 키는 그 키가 낸 타격보다 앞에, 바로 가까이에 있다.
     auto downAt = -1.0, hitAt = -1.0;
@@ -2158,8 +2088,8 @@ bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd
     report << "first Space: down at " << juce::String (downAt, 4) << " s, hit at " << juce::String (hitAt, 4) << " s\n";
     expect (downAt >= 0.0 && hitAt >= downAt && hitAt - downAt < 0.05, "a key press is followed at once by its hit");
 
-    // 곡과 함께 친 타격에는 곡 안의 위치가 붙는다. 시범 연주는 채보의 시각에 정확히 치므로 채보와 맞아야 한다.
-    auto withSong = 0, onNote = 0;
+    // 곡과 함께 친 타격에는 곡 안의 위치가 붙는다. 시각을 정해 넘긴 타격은 곡의 그 자리에 놓여야 한다.
+    auto withSong = 0, inPlace = 0;
     auto worstMs = 0.0;
 
     for (const auto& entry : entries)
@@ -2171,19 +2101,20 @@ bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd
         const auto position = static_cast<double> (entry["song"]);
         auto nearest = 1.0e9;
 
-        for (const auto& note : songNotes)
-            nearest = std::min (nearest, std::abs (note.seconds - position));
+        for (const auto wanted : songHits)
+            nearest = std::min (nearest, std::abs (wanted - position));
 
         worstMs = std::max (worstMs, nearest * 1000.0);
-        onNote += nearest < 0.005 ? 1 : 0;
+        inPlace += nearest < 0.005 ? 1 : 0;
     }
 
-    report << "hits with a song position: " << withSong << ", on a chart note: " << onNote
-           << ", farthest from a note: " << juce::String (worstMs, 2) << " ms\n";
-    expect (withSong >= 5 && onNote == withSong, "hits made while a song plays carry the position in the song");
+    report << "hits with a song position: " << withSong << ", where they were placed: " << inPlace
+           << ", farthest from its place: " << juce::String (worstMs, 2) << " ms\n";
+    expect (withSong >= 5 && withSong == static_cast<int> (songHits.size()) && inPlace == withSong,
+            "hits made while a song plays carry the position in the song");
 
-    // 반주와 게임의 진행
-    auto sawTrack = false, sawSong = false, sawHalfSpeed = false, sawSongGame = false;
+    // 반주의 진행
+    auto sawTrack = false, sawSong = false, sawHalfSpeed = false;
 
     for (const auto& entry : entries)
     {
@@ -2198,14 +2129,10 @@ bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd
         {
             sawHalfSpeed = sawHalfSpeed || std::abs (static_cast<double> (entry["speed"]) - 0.5) < 0.001;
         }
-        else if (event == "game" && entry["state"].toString() == "start")
-        {
-            sawSongGame = sawSongGame || (entry["song"].toString().endsWith ("test song.wav") && static_cast<int> (entry["level"]) == 0);
-        }
     }
 
     report << "track lines " << count ("track") << ", play " << count ("play") << ", pause " << count ("pause")
-           << ", seek " << count ("seek") << ", game " << count ("game") << "\n";
+           << ", seek " << count ("seek") << "\n";
 
     expect (sawTrack && sawSong, "opened tracks are written down");
 
@@ -2231,9 +2158,6 @@ bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<hvd
 
     expect (trackLinesInOrder, "an opened track is not written later than the playing that follows it");
     expect (sawHalfSpeed && count ("pause") >= 1, "playing and stopping a track is written down with its speed");
-    expect (count ("game", "state", "start") == 3 && sawSongGame, "games are written down with the song and level");
-    expect (count ("game", "state", "stop") == 3 && count ("game", "state", "auto") == 1, "ending a game and switching auto mode are written down");
-    expect (count ("game", "state", "pause") == 1 && count ("game", "state", "resume") == 1, "pausing and resuming a game are written down");
 
     return ok;
 }
@@ -2250,7 +2174,7 @@ public:
 
     /** 평소처럼 켠 본 프로그램(HogyunsVirtualDrum.exe)은 하나만 뜬다. 두 번째는 켜져 있는 창을 앞으로 불러오고 끝난다
         (두 창이 장치와 키, settings.json을 두고 다투지 않게). 도구·검사 실행과 이름이 다른 실행 파일(…Dev 빌드,
-        채보 만들기 사본, previous)은 본 프로그램이 켜져 있어도 돈다. */
+        previous)은 본 프로그램이 켜져 있어도 돈다. */
     bool moreThanOneInstanceAllowed() override
     {
         const auto args = getCommandLineParameterArray();
@@ -2485,93 +2409,6 @@ public:
             return;
         }
 
-        // --charttest <보고서 파일>: 기본 킷으로 아는 패턴을 연주해 그 소리를 받아 적고 얼마나 맞는지 잰다.
-        if (const auto index = args.indexOf ("--charttest"); index >= 0)
-        {
-            juce::String report;
-            const auto ok = runChartTest (findDataRoot(), report);
-            writeReport (args[index + 1], report + "\nresult: " + (ok ? "ALL OK" : "FAILED") + "\n");
-            setApplicationReturnValue (ok ? 0 : 1);
-            quit();
-            return;
-        }
-
-        // --transcribe <음악 파일> <보고서 파일> [--stem] [--events] [--chart <채보 파일>]: 파일 하나를 받아 적어 본다.
-        // --stem은 드럼만 분리해 둔 소리일 때, --events는 찾은 타격마다 잰 값을 모두 적을 때 쓴다.
-        if (const auto index = args.indexOf ("--transcribe"); index >= 0)
-        {
-            const auto chartIndex = args.indexOf ("--chart");
-            const auto report = transcribeToReport (resolvePath (args[index + 1]), args.contains ("--stem"), args.contains ("--events"),
-                                                    chartIndex >= 0 ? resolvePath (args[chartIndex + 1]) : juce::File());
-            writeReport (args[index + 2], report);
-            setApplicationReturnValue (report.contains ("FAILED: ") ? 1 : 0);
-            quit();
-            return;
-        }
-
-        // --analyse-folder <진행 파일> [--folder <음악 폴더>] [--workers <수>] [--force]:
-        // 폴더(기본은 사용자의 음악 폴더)의 모든 곡의 채보를 만든다. 이미 채보가 있는 곡은 건너뛴다(--force면 다시 만든다).
-        // 진행 상황을 2초마다 진행 파일에 적고, "<진행 파일>.stop" 파일이 생기면 하던 곡을 그만두고 끝낸다.
-        // 다시 실행하면 남은 곡부터 이어서 한다. scripts/make-charts.ps1이 이 명령을 쓴다.
-        if (const auto index = args.indexOf ("--analyse-folder"); index >= 0)
-        {
-            const auto folderIndex = args.indexOf ("--folder");
-            const auto workersIndex = args.indexOf ("--workers");
-            const auto folder = folderIndex >= 0 ? resolvePath (args[folderIndex + 1]) : juce::File();
-
-            // 폴더를 주었는데 없으면 그만둔다. 사용자의 음악 폴더나 현재 폴더를 대신 훑지 않는다.
-            if (folderIndex >= 0 && ! folder.isDirectory())
-            {
-                writeReport (args[index + 1], ko ("음악 폴더가 없습니다: ") + args[folderIndex + 1] + "\n");
-                setApplicationReturnValue (1);
-                quit();
-                return;
-            }
-
-            runBatch (args[index + 1], folder, workersIndex >= 0 ? args[workersIndex + 1].getIntValue() : 3, args.contains ("--force"));
-            return;
-        }
-
-        // --testsong <WAV 파일> <템포>: 기본 킷으로 아는 패턴(16마디 록)을 연주한 소리를 쓴다.
-        if (const auto index = args.indexOf ("--testsong"); index >= 0)
-        {
-            const auto tempo = args[index + 2].getDoubleValue();
-            setApplicationReturnValue (isToolTempo (tempo) && writeTestSong (findDataRoot(), resolvePath (args[index + 1]), tempo) ? 0 : 1);
-            quit();
-            return;
-        }
-
-        // --chartscore <드럼만 분리한 WAV> <템포> <보고서 파일>: --testsong의 패턴이 든 소리를 받아 적고 패턴과 견줘 채점한다.
-        if (const auto index = args.indexOf ("--chartscore"); index >= 0)
-        {
-            juce::String report;
-            const auto tempo = args[index + 2].getDoubleValue();
-            auto ok = false;
-
-            if (isToolTempo (tempo))
-                ok = scoreStemAgainstPattern (resolvePath (args[index + 1]), tempo, report);
-            else
-                report << "FAILED: the tempo must be 30 to 300\n";
-
-            writeReport (args[index + 3], report);
-            setApplicationReturnValue (ok ? 0 : 1);
-            quit();
-            return;
-        }
-
-        // --analyse <보고서 파일> <음악 파일>...: 프로그램 안에서 "채보 만들기"를 누른 것과 같은 길로 채보를 만든다.
-        // 드럼 분리 도구가 있으면 쓴다. 채보는 평소와 같은 자리(charts/)에 저장되므로 프로그램에서 바로 쓸 수 있다.
-        if (const auto index = args.indexOf ("--analyse"); index >= 0)
-        {
-            juce::Array<juce::File> files;
-
-            for (int i = index + 2; i < args.size(); ++i)
-                files.add (resolvePath (args[i]));
-
-            runAnalysis (args[index + 1], files);
-            return;
-        }
-
         // --mousecheck <보고서 파일>: 작은 창을 잠깐 띄워, 화면 쪽이 계산한 실제 화소 좌표(입력 스레드가 마우스 클릭을 받을 때 쓴다)가
         // Windows가 알려 주는 좌표와 맞는지 본다. 화면 스레드가 바쁠 때 입력 쪽 클릭 처리가 기다리지 않는지,
         // 팝업 메뉴나 대화 상자가 떠 있으면 입력 스레드에 클릭을 맡기지 않는지도 본다.
@@ -2591,8 +2428,8 @@ public:
             return;
         }
 
-        // --screenshot <PNG 파일> [--page play|kit|keys|mixer|track|game|gameplay] [--after <ms>] [--press <키,키>]: 화면을 그려 PNG로 저장하고 끝낸다.
-        // gameplay는 리듬 게임의 연습 패턴을 시범 연주로 돌리는 모습이다. --after로 찍을 때까지 기다릴 시간을 정한다.
+        // --screenshot <PNG 파일> [--page play|kit|keys|mixer|track|practice] [--after <ms>] [--press <키,키>]: 화면을 그려 PNG로 저장하고 끝낸다.
+        // --after로 찍을 때까지 기다릴 시간을 정한다.
         // --press는 찍기 전에 누를 키 이름이다(예: Pedal1). 주지 않으면 Space, J, D를 누른다.
         // --footswitch는 풋스위치가 꽂혀 있는 것으로 친다. --track <음악>은 그 곡을 반주로 열어 3분의 1쯤에 둔다.
         // --size <가로x세로>는 창 크기(기본 1120x760, 가장 작은 창은 1000x680).
@@ -2606,7 +2443,6 @@ public:
             const auto sizeIndex = args.indexOf ("--size");
             const auto stateIndex = args.indexOf ("--state");
             const auto pageName = pageIndex >= 0 ? args[pageIndex + 1] : juce::String ("play");
-            const auto demo = pageName == "gameplay";
 
             screenshotSize = {};
             screenshotStates = stateIndex >= 0 ? juce::StringArray::fromTokens (args[stateIndex + 1], ",", {}) : juce::StringArray();
@@ -2623,9 +2459,8 @@ public:
                     if (const auto key = hvd::keyFromName (name.trim().toStdString()))
                         pressKeys.push_back (*key);
 
-            saveScreenshot (args[index + 1], demo ? MainComponent::pageIndexFromName ("game") : MainComponent::pageIndexFromName (pageName),
-                            demo, afterIndex >= 0 ? args[afterIndex + 1].getIntValue() : (demo ? 6500 : 360), pressKeys,
-                            args.contains ("--footswitch"), trackIndex >= 0 ? resolvePath (args[trackIndex + 1]) : juce::File());
+            saveScreenshot (args[index + 1], MainComponent::pageIndexFromName (pageName), afterIndex >= 0 ? args[afterIndex + 1].getIntValue() : 360,
+                            pressKeys, args.contains ("--footswitch"), trackIndex >= 0 ? resolvePath (args[trackIndex + 1]) : juce::File());
             return;
         }
 
@@ -2666,8 +2501,6 @@ public:
         mainWindow = nullptr;
         videoTool = nullptr;
         headless = nullptr;
-        analysis = nullptr;
-        batch = nullptr;
         checkProbe = nullptr;
         checkWindow = nullptr;
 
@@ -2782,10 +2615,9 @@ private:
         bool ok = true;
         int takeHits = 0;
         int hitsBeforeReplay = 0;
-        int songIndex = -1;
-        int laneIndex = -1, lanePad = -1;      // 리듬 게임에서 마우스로 누를 레인과 그 패드
-        std::uint32_t lanePadHits = 0;
-        int waited = 0;
+        juce::File song;                       // 틀어 두고 타격을 놓아 본 곡
+        std::vector<double> songHits;          // 시각을 정해 넘긴 타격들의 곡 위치
+        int hitsBeforeSong = 0;
         double videoStart = 0.0;               // 영상으로 만들어 보는 구간의 시작 (로그의 시각)
         juce::var portraitBefore;              // 세로 영상 설정의 원래 값
         std::unique_ptr<SessionLog> earlyLog;  // 파일이 생기기 전에 튼 반주를 보는 따로 된 로그
@@ -2863,7 +2695,7 @@ private:
                          .getChildFile ("hvd-selftest-" + juce::String (juce::Time::currentTimeMillis()));
         test->temp.createDirectory();
 
-        // 평소 30초쯤 걸린다. 어느 단계가 끝나지 않으면(영상 인코더가 멈추는 등) 이 시간 뒤에 그때까지의 결과로 맺는다.
+        // 평소 20초쯤 걸린다. 어느 단계가 끝나지 않으면(영상 인코더가 멈추는 등) 이 시간 뒤에 그때까지의 결과로 맺는다.
         juce::Timer::callAfterDelay (selfTestLimitMs, [this, test]
         {
             if (test->finished)
@@ -3042,7 +2874,7 @@ private:
             test->expect (accessibilitykeys::currentFlags() == before, "they come back as they were");
         }
 
-        // 장치를 열지 못했으면(다른 프로그램이 독점 모드로 쓰는 중 등) 소리가 나야 하는 6~15단계는 돌리지 않는다.
+        // 장치를 열지 못했으면(다른 프로그램이 독점 모드로 쓰는 중 등) 소리가 나야 하는 6~13단계는 돌리지 않는다.
         // 코드의 실패와 섞이지 않게 건너뛴 것으로 따로 적고 종료 코드도 3으로 가른다.
         if (! session.getAudio().getStatus().open)
         {
@@ -3193,7 +3025,7 @@ private:
             test->expect (s.getTrack().isLoopEnabled() && s.getTrack().getLoopStart() == 1.0 && s.getTrack().getLoopEnd() == 2.0,
                           "the player keeps the loop for every screen");
 
-            // 속도 올리기: 정한 시작 속도에서 시작하고, 이 사인파에는 채보가 없어 박자를 잴 수 없다.
+            // 속도 올리기: 정한 시작 속도에서 시작하고, 아직 친 것이 없어 박자를 잴 수 없다.
             // 켜 둔 동안 손으로 바꾼 속도는 이어 받고, 구간을 끄면 그만둔다.
             auto& trainer = s.getLoopTrainer();
             const auto savedSettings = trainer.getSettings();
@@ -3229,7 +3061,7 @@ private:
         });
 
         // 기록은 2초 남짓이다. 넉넉히 기다린 뒤 다 쳤는지 본다.
-        schedule (test, 3600, [this, test] (Session& s)
+        schedule (test, 3600, [test] (Session& s)
         {
             s.poll();
             const auto replayed = totalHits (s) - test->hitsBeforeReplay;
@@ -3237,77 +3069,133 @@ private:
             test->expect (replayed == test->takeHits, "replay played every hit");
             test->expect (! s.isTakePlaying(), "replay finished");
 
-            // 9. 리듬 게임: 곡 없이 연습 패턴을 시범 연주로 돌린다. 프로그램이 정확한 시각에 치므로 모두 퍼펙트여야 한다.
-            test->report << "\n[rhythm game]\n";
-            headless->showPage (MainComponent::pageIndexFromName ("game"));
-            gamePage().startDemo (true);
-            test->expect (gamePage().getRunner().getState() == GameRunner::State::playing, "practice pattern started");
+            // 9. 곡에 타격 놓기: 곡을 틀어 두고, 프로그램이 대신 치는 타격을 곡의 정한 자리에 울리게 시각을 정해 넘긴다.
+            //    연주 로그에 그 자리가 곡 위치로 적혀야 한다.
+            test->report << "\n[hits on a song]\n";
+            test->song = test->temp.getChildFile ("music").getChildFile ("test song.wav");
+            test->song.getParentDirectory().createDirectory();
+            test->expect (writeSineWav (test->song, 12.0, 44100.0) && s.loadTrack (test->song).isEmpty(), "song loaded");
+            s.getTrack().setSpeed (1.0f);
+            s.getTrack().setPlaying (true);
         });
 
-        schedule (test, 7000, [this, test] (Session&)
+        // 오디오 스레드가 재생을 받아들인 뒤에 넘긴다. 그 전의 곡 위치는 요청 전의 옛 자리다.
+        schedule (test, 400, [test] (Session& s)
         {
-            const auto& game = gamePage().getRunner().getGame();
-            test->report << "practice pattern after 7 s: perfect " << game.getCount (hvd::Judgement::perfect)
-                         << ", great " << game.getCount (hvd::Judgement::great) << ", good " << game.getCount (hvd::Judgement::good)
-                         << ", miss " << game.getCount (hvd::Judgement::miss) << ", combo " << game.getCombo() << "\n";
-            test->expect (game.getCount (hvd::Judgement::perfect) >= 20, "autoplay hits were judged perfect");
-            test->expect (game.getCount (hvd::Judgement::miss) == 0 && game.getCount (hvd::Judgement::good) == 0, "no misses in autoplay");
+            auto& engine = s.getEngine();
+            const auto sync = s.getAudio().getTrackSync();
+            const auto rate = engine.getSampleRate();
+            const auto clock = engine.getClock();
+            const auto now = sync.positionAt (clock, rate);
+            const auto* kit = s.getKit();
+            const auto pad = kit != nullptr ? kit->findPad ("snare") : -1;
 
-            // 도중에 오토 모드를 끄면 더 치지 않고, 그 판은 오토 모드를 쓴 판으로 남는다.
-            gamePage().getRunner().setAutoplay (false);
-            test->expect (! gamePage().getRunner().isAutoplay() && gamePage().getRunner().wasAssisted(), "auto mode can be switched off while playing");
+            test->expect (sync.active && sync.reflects (s.getTrack().getRequestSerial()) && pad >= 0, "the song is playing");
+            test->hitsBeforeSong = totalHits (s);
 
-            // 마우스로 레인을 누르면 그 레인의 대표 패드를 친다. 창이 없어 입력 스레드는 받지 않으므로 화면 쪽이 바로 친다.
-            auto& highway = gamePage().getHighway();
-            const auto areas = highway.getClickAreas();
-            const auto snare = std::find_if (areas.begin(), areas.end(), [] (const GameHighway::ClickArea& area) { return area.lane == hvd::Lane::snare; });
-            auto apart = areas.size() == hvd::numLanes;
-
-            for (std::size_t i = 0; i < areas.size(); ++i)
-                for (auto j = i + 1; j < areas.size(); ++j)
-                    apart = apart && ! areas[i].bounds.intersects (areas[j].bounds);
-
-            test->expect (apart, "every lane has its own click area");
-            test->lanePad = gamePage().getRunner().getPreferredPad (hvd::Lane::snare);
-            test->laneIndex = snare != areas.end() ? static_cast<int> (snare - areas.begin()) : -1;
-            test->expect (test->laneIndex >= 0 && test->lanePad >= 0, "the snare lane has a pad to click");
-        });
-
-        // 오토 모드가 0.3초 앞서 넘겨 둔 타격이 다 울린 뒤에 누른다.
-        schedule (test, 400, [this, test] (Session& s)
-        {
-            if (test->laneIndex >= 0 && test->lanePad >= 0 && gamePage().getHighway().onLaneClicked != nullptr)
+            // 0.3초 뒤부터 0.2초마다 여덟 번
+            for (int i = 0; i < 8 && pad >= 0; ++i)
             {
-                test->lanePadHits = s.getEngine().getHitCount (test->lanePad);
-                gamePage().getHighway().onLaneClicked (test->laneIndex, false);
+                const auto place = now + 0.3 + 0.2 * i;
+
+                hvd::EngineCommand command;
+                command.type = hvd::EngineCommand::Type::hitAt;
+                command.pad = static_cast<std::uint16_t> (pad);
+                command.velocity = 0.8f;
+                command.time = clock + static_cast<std::uint64_t> (std::llround ((place - now) * rate));
+                command.origin.source = hvd::HitSource::autoplay;
+
+                if (engine.postFromControl (command))
+                    test->songHits.push_back (place);
             }
         });
 
-        schedule (test, 300, [this, test] (Session& s)
+        schedule (test, 2300, [this, test] (Session& session)
         {
-            test->expect (test->lanePad >= 0 && s.getEngine().getHitCount (test->lanePad) == test->lanePadHits + 1, "clicking the snare lane plays the snare");
-            gamePage().endPlay();
-            test->ok = checkGameSongIdentity (gamePage(), s.getCharts(), test->temp.getChildFile ("game songs"), test->report) && test->ok;
+            session.poll();
+            const auto played = totalHits (session) - test->hitsBeforeSong;
+            test->report << "hits placed on the song: " << played << " of " << static_cast<int> (test->songHits.size())
+                         << ", song at " << juce::String (session.getTrack().getPosition(), 2) << " s\n";
+            test->expect (test->songHits.size() == 8 && played == 8, "hits handed over with a time were played while the song ran");
+            test->expect (session.getTrack().isPlaying() && session.getTrack().getPosition() > 2.0, "the song kept playing");
+            session.getTrack().setPlaying (false);
+            test->expect (session.getAudio().getLateCallbackCount() < 5, "almost no late audio callbacks");
 
-            // 10. 기본 킷으로 연주한 곡을 음악 폴더에 넣고, 받아 적게 한다 (드럼 분리 도구는 쓰지 않는다).
-            const auto musicFolder = test->temp.getChildFile ("music");
-            const auto song = musicFolder.getChildFile ("test song.wav");
-            test->expect (writeTestSong (findDataRoot(), song, 120.0), "test song written");
+            // 10. 연주 로그: 지금까지 한 것이 파일에 제대로 적혔는지 읽어 본다.
+            session.poll();
+            session.flushPlayLog();
+            test->ok = checkPlayLog (test->temp.getChildFile ("logs"), test->takeHits, test->songHits, test->report) && test->ok;
 
-            auto& charts = headless->getSession().getCharts();
-            charts.setUseSeparator (false);
-            charts.setMusicFolder (musicFolder);
-            test->songIndex = charts.findSong (song);
-            test->expect (charts.getNumSongs() == 1 && test->songIndex == 0, "music folder lists the song");
-            charts.analyse ({ test->songIndex }, true);
-            waitForChart (test);
+            // 11. 백업과 되돌리기
+            test->ok = checkBackupRoundTrip (session, test->report) && test->ok;
+
+            // 고쳤다고 알려 두면 다음 poll()이 마우스를 놓은 뒤에 저장한다 (창이 없으니 단추는 떨어져 있다).
+            session.getKeymapDocument().setBindingProperty (0, "note", "saved after release");
+            session.markKeymapEdited();
+            session.poll();
+            test->expect (session.getKeymapFile().loadFileAsString().contains ("saved after release"), "a marked keymap edit is saved by poll");
+
+            // 12. 연습 기록: 로그에서 연주를 읽어 박자를 재고, 화면이 그것을 보여 주는지.
+            //     로그에는 템포 120, 첫 박이 1초인 곡에 맞춰 친 것을 적는다. 화면은 친 것에서 박 격자를 찾아 잰다.
+            const hvd::TempoMap grid (120.0, 1.0);
+            constexpr double songLength = 40.0;
+            auto& practice = dynamic_cast<PracticePage&> (headless->getPage (MainComponent::pageIndexFromName ("practice")));
+            test->ok = checkPracticeLog (test->temp.getChildFile ("logs"), test->song, grid, songLength, test->report) && test->ok;
+            test->ok = checkPracticeLogGenerated (test->temp.getChildFile ("logs-v3"), test->song, grid, songLength, test->report) && test->ok;
+            test->ok = checkProblemText (test->temp, test->report) && test->ok;
+            test->ok = checkPracticeSeeks (test->temp.getChildFile ("seek logs"), test->report) && test->ok;
+            test->ok = checkSettingsFile (test->temp.getChildFile ("settings"), test->report) && test->ok;
+            test->ok = checkDialogKeys (test->report) && test->ok;
+            headless->showPage (MainComponent::pageIndexFromName ("practice"));
+            test->expect (practice.getNumTakes() == 2, "practice page lists the takes found in the log folder");
+            test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws a take");
+
+            // 흐름 그래프에서 구간을 고르면 버튼이 구간 영상으로 바뀌고, 그 구간의 로그 시각이 나온다. Esc로 푼다.
+            double sectionStart = 0.0, sectionEnd = 0.0;
+            test->expect (practice.selectSections (0, 1, sectionStart, sectionEnd) && sectionEnd > sectionStart, "sections picked in the flow chart map to the log");
+            practice.tick();
+            const auto pickedText = practice.getVideoButtonText();
+            test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws the picked sections");
+            test->expect (practice.escapePressed(), "escape clears the picked sections");
+            practice.tick();
+            test->expect (pickedText != practice.getVideoButtonText(), "the video button tells a section clip from the whole take");
+
+            // 13. 영상 만들기: 로그의 첫 연주 3초를 영상으로 만들어 본다 (로그 읽기, 소리 다시 내기, 그림, MP4 쓰기).
+            // 이 검사가 남긴 로그에서 첫 타격을 찾아 그 앞뒤를 쓴다.
+            auto firstHit = -1.0;
+            juce::StringArray logLines;
+            logLines.addLines (session.getPlayLogFile().loadFileAsString());
+
+            for (const auto& line : logLines)
+            {
+                juce::var parsed;
+
+                if (line.contains ("\"e\":\"hit\"") && juce::JSON::parse (line, parsed).wasOk())
+                {
+                    firstHit = static_cast<double> (parsed["t"]);
+                    break;
+                }
+            }
+
+            if (firstHit < 0.0)
+            {
+                test->expect (false, "a hit in the log to make a video of");
+                finishSelfTest (test);
+                return;
+            }
+
+            const auto videoFile = test->temp.getChildFile ("take.mp4");
+            test->videoStart = firstHit - 0.5;
+            test->expect (session.startVideo (session.getPlayLogFile(), test->videoStart, test->videoStart + 3.0, "selftest", videoFile).isEmpty(),
+                          "video export started");
+            waitForVideo (test, videoFile, 0);
         });
 
-        // 리플레이와 리듬 게임은 화면 타이머가 돌아야 진행된다. 창이 없어도 MainComponent의 타이머는 돈다.
+        // 리플레이는 화면 타이머가 돌아야 진행된다 (Session::poll). 창이 없어도 MainComponent의 타이머는 돈다.
     }
 
-    /** 속도 올리기는 반주기가 이음매를 낸 바퀴로 센다. 이음매 뒤의 타격은 다음 바퀴로 간다. 이 사인파에는 채보가 없어
-        여덟 번 이상 친 바퀴 둘마다 속도를 올린다. 반주가 재생 중이고 속도 올리기가 켜져 있을 때 부른다. */
+    /** 속도 올리기는 반주기가 이음매를 낸 바퀴로 센다. 이음매 뒤의 타격은 다음 바퀴로 간다. 스무 번 친 것으로는 박 격자를
+        찾지 못해, 여덟 번 이상 친 바퀴 둘마다 속도를 올린다. 반주가 재생 중이고 속도 올리기가 켜져 있을 때 부른다. */
     static void checkTrainerLaps (SelfTest& test, Session& s)
     {
         auto& trainer = s.getLoopTrainer();
@@ -3332,167 +3220,6 @@ private:
 
         s.getTrack().setSpeed (speedBefore);    // 뒤 검사가 보던 속도로 되돌린다
         trainer.update (s.getTrackFile());
-    }
-
-    /** 리듬 게임의 판정 시각. 곡 없는 판을 엔진 시계를 정해 돌린다. 판정 보정을 늦게 두어도 늦은 쪽 판정 구간이
-        줄지 않고, 보정은 오토 모드인지가 아니라 누가 쳤는지로 정하며, 노트 순서가 섞여 있어도 마지막 노트 뒤에 끝난다.
-        검사 끝에 부르므로 다른 검사에 닿지 않는다. */
-    void checkGameTiming (SelfTest& test)
-    {
-        auto& session = headless->getSession();
-        const auto& engine = session.getEngine();
-        const auto rate = engine.getSampleRate();
-        test.report << "\n[game timing]\n";
-
-        // 채보 파일의 노트는 시간순으로 읽는다.
-        hvd::Chart chart;
-        test.expect (chartFromJson (R"({"notes": [[2.0, "snare", 0.8], [1.0, "kick", 0.8]]})", chart) && chart.notes.size() == 2
-                         && chart.notes[0].seconds == 1.0,
-                     "chart notes are read in time order");
-
-        GameRunner runner (session);
-        const auto pad = runner.getPreferredPad (hvd::Lane::snare);
-
-        GameRunner::Setup setup;
-        setup.offsetMs = 100.0;
-
-        for (const auto seconds : { 1.0, 9.0, 3.0, 2.0 })    // 시간순이 아니다
-        {
-            hvd::ChartNote note;
-            note.seconds = seconds;
-            note.lane = hvd::Lane::snare;
-            setup.notes.push_back (note);
-        }
-
-        const auto startClock = engine.getClock();
-        test.expect (pad >= 0 && runner.start ({}, setup).isEmpty(), "a game without a track starts");
-
-        // 곡의 seconds가 장치로 나가는 엔진 시계 (준비 시간 3초 뒤가 곡의 0초). 판이 시작한 시계와 오디오 한 조각쯤 다를 수 있다.
-        const auto clockAt = [&] (double seconds) { return startClock + static_cast<std::uint64_t> (std::llround ((seconds + 3.0) * rate)); };
-        const auto shift = 0.1;    // 사람의 타격에서 빼는 값: 판정 보정 100ms뿐 (출력 지연은 빼지 않는다)
-
-        const auto hit = [&] (double seconds, hvd::HitSource source)
-        {
-            hvd::HitEvent event;
-            event.time = clockAt (seconds);
-            event.pad = static_cast<std::uint16_t> (juce::jmax (0, pad));
-            event.velocity = 0.8f;
-            event.origin.source = source;
-
-            if (session.onHit != nullptr)
-                session.onHit (event);
-
-            const auto feedback = runner.takeFeedback();
-            return feedback.empty() ? GameRunner::Feedback() : feedback.back();
-        };
-
-        // 1초 노트를 보정 기준으로 0.13초 늦게 친다. 그 타격이 넘어오기 전에 화면이 한 번 돈다.
-        runner.tickAt (clockAt (1.13 + shift + 0.005));
-        const auto late = hit (1.13 + shift, hvd::HitSource::key);
-        test.report << "late hit: judgement " << static_cast<int> (late.judgement) << ", " << juce::String (late.offsetMs, 1) << " ms\n";
-        test.expect (late.judgement == hvd::Judgement::good && std::abs (late.offsetMs - 130.0f) < 15.0f
-                         && runner.getGame().getCount (hvd::Judgement::miss) == 0,
-                     "a late hit inside the window is not missed when the offset is set late");
-
-        // 오토 모드를 켠 동안 사람이 친 타격은 보정하고, 끈 뒤에 남은 시범 타격은 보정하지 않는다.
-        runner.setAutoplay (true);
-        const auto human = hit (2.03 + shift, hvd::HitSource::key);
-        runner.setAutoplay (false);
-        const auto demo = hit (3.0, hvd::HitSource::autoplay);
-        test.report << "hits around auto mode: " << juce::String (human.offsetMs, 1) << " ms, " << juce::String (demo.offsetMs, 1) << " ms\n";
-        test.expect (human.judgement == hvd::Judgement::perfect && std::abs (human.offsetMs - 30.0f) < 15.0f,
-                     "a player's hit in auto mode is judged like any other player's hit");
-        test.expect (demo.judgement == hvd::Judgement::perfect && std::abs (demo.offsetMs) < 15.0f,
-                     "a demo hit left after auto mode is judged without the player's offset");
-
-        // 마지막 노트는 9초다. 노트 순서가 섞여 있어도 그 전에 끝나지 않는다.
-        runner.tickAt (clockAt (6.0));
-        test.expect (runner.getState() == GameRunner::State::playing, "a game with notes out of order does not end before its last note");
-
-        runner.stop();
-    }
-
-    /** 리듬 게임과 반주. 판은 판 전의 반주(곡, 구간, 속도, 위치)를 돌려놓고, 멈춘 사이 다른 화면에서 반주를 옮겨도
-        계속하면 멈춘 자리에서 잇는다. 드럼 뺀 반주 파일은 원곡의 이름으로 보인다. 검사 끝에 부른다. */
-    void checkGameAndTrack (SelfTest& test)
-    {
-        auto& session = headless->getSession();
-        auto& track = session.getTrack();
-        test.report << "\n[game and the backing track]\n";
-
-        const auto practiceSong = test.temp.getChildFile ("practice song.wav");
-        const auto gameSong = test.temp.getChildFile ("game song.wav");
-        const auto waitForAudio = [] { juce::Thread::sleep (150); };    // 오디오 스레드가 요청을 받아 몇 조각 낼 만큼
-
-        hvd::ChartNote note;
-        note.seconds = 6.0;
-        note.lane = hvd::Lane::snare;
-
-        test.expect (writeSineWav (practiceSong, 8.0, 44100.0) && writeSineWav (gameSong, 8.0, 44100.0) && session.loadTrack (practiceSong).isEmpty(),
-                     "a practice song is open");
-        track.setSpeed (0.8f);
-        track.setLoop (2.0, 4.0, true);
-        track.seek (3.0);
-        waitForAudio();
-
-        GameRunner runner (session);
-        GameRunner::Setup setup;
-        setup.notes.push_back (note);
-        test.expect (runner.start (gameSong, std::move (setup)).isEmpty() && session.getTrackFile() == gameSong && ! track.isLoopEnabled()
-                         && track.getSpeed() == 1.0f,
-                     "a game plays its own song");
-
-        // 준비 시간에 멈추고, 그사이 다른 화면에서 반주를 옮겨 다른 속도로 튼다. 계속하면 멈춘 자리(곡 앞)에서 판의 속도로 잇는다.
-        waitForAudio();
-        runner.setPaused (true);
-        track.setSpeed (0.6f);
-        track.seek (5.0);
-        track.setPlaying (true);
-        waitForAudio();
-        runner.setPaused (false);
-        waitForAudio();
-        runner.tick();
-        test.report << "after resuming: song " << juce::String (runner.getSongSeconds(), 2) << " s, speed " << juce::String (track.getSpeed(), 2) << "\n";
-        test.expect (runner.getState() == GameRunner::State::playing && runner.getSongSeconds() < 0.0 && track.getSpeed() == 1.0f,
-                     "resuming after the track was moved elsewhere goes on from where the game paused");
-
-        // 끝내면 판 전의 곡과 구간, 속도, 위치로 돌아간다.
-        runner.stopAndRestoreTrack();
-        waitForAudio();
-        test.report << "after the game: " << session.getTrackFile().getFileName() << ", speed " << juce::String (track.getSpeed(), 2)
-                    << ", loop " << juce::String (track.getLoopStart(), 1) << " ~ " << juce::String (track.getLoopEnd(), 1)
-                    << ", position " << juce::String (track.getPosition(), 2) << " s\n";
-        test.expect (session.getTrackFile() == practiceSong && std::abs (track.getSpeed() - 0.8f) < 0.001f && track.isLoopEnabled()
-                         && track.getLoopStart() == 2.0 && track.getLoopEnd() == 4.0 && std::abs (track.getPosition() - 3.0) < 0.05 && ! track.isPlaying(),
-                     "ending the game puts the practice song back as it was");
-
-        // 판 전에 곡이 없었으면 끝낸 뒤에도 없다. 다시 하기로 잇따라 해도 처음 판 전의 것으로 돌아간다.
-        session.unloadTrack();
-
-        for (int round = 0; round < 2; ++round)
-        {
-            GameRunner::Setup again;
-            again.notes.push_back (note);
-            runner.start (gameSong, std::move (again));
-        }
-
-        runner.stopAndRestoreTrack();
-        test.expect (session.getTrackFile() == juce::File(), "a game started with no song open leaves none open");
-
-        // 드럼 뺀 반주 파일(채보 폴더의 <id>.backing.ogg)은 원곡으로 알아본다. 화면의 반주 이름, 영상, 연습 기록이 이것을 쓴다.
-        auto& charts = session.getCharts();
-
-        if (juce::isPositiveAndBelow (test.songIndex, charts.getNumSongs()))
-        {
-            const auto& song = charts.getSong (test.songIndex);
-            const auto backing = charts.getChartsFolder().getChildFile (song.id + ".backing.ogg");
-            test.expect (charts.getOriginalFile (backing) == song.file && charts.getOriginalFile (practiceSong) == practiceSong,
-                         "a drumless backing file is known by its song");
-        }
-        else
-        {
-            test.expect (false, "the test song is in the chart library");
-        }
     }
 
     /** 영상의 [세로]는 반주·녹음 화면과 연습 기록 화면에 하나씩 있다. 한쪽에서 바꾸면 다른 쪽도 그 화면을 볼 때 따라간다. */
@@ -3542,167 +3269,6 @@ private:
         test.expect (onTrack->getToggleState() == before, "the track page follows a portrait change made on the practice page");
 
         session.setSetting ("videoPortrait", before);    // 검사가 바꾼 설정을 되돌린다
-    }
-
-    GamePage& gamePage()
-    {
-        return dynamic_cast<GamePage&> (headless->getPage (MainComponent::pageIndexFromName ("game")));
-    }
-
-    /** 채보가 만들어질 때까지 0.25초마다 살핀다. 다 되면 그 곡으로 한 판을 시범 연주한다. */
-    void waitForChart (const std::shared_ptr<SelfTest>& test)
-    {
-        juce::Timer::callAfterDelay (250, [this, test]
-        {
-            if (headless == nullptr)
-                return;
-
-            auto& charts = headless->getSession().getCharts();
-            const auto& song = charts.getSong (test->songIndex);
-
-            if (! song.hasChart && song.error.isEmpty() && ++test->waited < 240)
-            {
-                waitForChart (test);
-                return;
-            }
-
-            test->report << "analysis took " << juce::String (test->waited * 0.25, 1) << " s: tempo " << juce::String (song.tempo, 1)
-                         << ", stars " << juce::String (song.stars[0], 1) << " / " << juce::String (song.stars[1], 1) << " / " << juce::String (song.stars[2], 1)
-                         << " / " << juce::String (song.stars[3], 1)
-                         << ", notes " << song.noteCounts[0] << " / " << song.noteCounts[1] << " / " << song.noteCounts[2] << " / " << song.noteCounts[3]
-                         << (song.error.isNotEmpty() ? "  error: " + song.error : juce::String()) << "\n";
-
-            test->expect (song.hasChart, "chart was made from the song");
-            test->expect (std::abs (song.tempo - 120.0f) < 3.0f, "tempo of the song found");
-            test->expect (song.stars[0] > 0.0f && song.stars[0] <= song.stars[1] && song.stars[1] <= song.stars[2]
-                              && song.stars[2] <= song.stars[3] && song.stars[3] <= 5.0f,
-                          "star ratings rise with the level");
-
-            hvd::Chart chart;
-            test->expect (charts.loadChart (test->songIndex, chart) && static_cast<int> (chart.notes.size()) == song.noteCounts[3], "chart file reads back");
-
-            // 11. 그 곡으로 한 판: 곡을 틀고 채보를 시범 연주한다.
-            const auto error = gamePage().startSong (test->songIndex, true);
-            test->expect (error.isEmpty(), "song started" + (error.isNotEmpty() ? ": " + error : juce::String()));
-
-            // 준비 시간에 멈췄다가 계속한다. 계속한 바로 뒤의 틱은 반주가 아직 멈춰 있어도 판을 끝내지 않는다.
-            juce::Timer::callAfterDelay (1500, [this]
-            {
-                if (headless != nullptr)
-                    gamePage().getRunner().setPaused (true);
-            });
-
-            juce::Timer::callAfterDelay (1700, [this, test]
-            {
-                if (headless == nullptr)
-                    return;
-
-                auto& runner = gamePage().getRunner();
-                const auto stopped = ! headless->getSession().getAudio().getTrackSync().active;
-                runner.setPaused (false);
-                runner.tick();
-                test->expect (stopped && runner.getState() == GameRunner::State::playing, "the first tick after resuming does not end the game");
-            });
-
-            juce::Timer::callAfterDelay (7000, [this, test]
-            {
-                if (headless == nullptr)
-                    return;
-
-                auto& session = headless->getSession();
-                const auto& runner = gamePage().getRunner();
-                const auto& game = runner.getGame();
-                const auto sync = session.getAudio().getTrackSync();
-
-                test->report << "song after 7 s: position " << juce::String (runner.getSongSeconds(), 2) << " s, perfect "
-                             << game.getCount (hvd::Judgement::perfect) << ", great " << game.getCount (hvd::Judgement::great)
-                             << ", miss " << game.getCount (hvd::Judgement::miss) << "\n";
-
-                test->expect (sync.active && runner.getSongSeconds() > 3.0 && runner.getSongSeconds() < 4.6, "song position follows the audio clock");
-                // 기본 단계(가볍게)는 킥과 스네어의 4분음표뿐이라 4초 동안 대여섯 개다.
-                test->expect (game.getCount (hvd::Judgement::perfect) >= 5 && game.getCount (hvd::Judgement::miss) == 0, "autoplay follows the chart in time with the song");
-
-                // 다시 하기: 곡이 돌던 자리에서 처음부터 다시 시작한다. 바로 뒤의 틱은 반주에 남은 옛 자리로 판정하지 않는다.
-                test->expect (gamePage().startSong (test->songIndex, true).isEmpty(), "song restarted");
-                gamePage().getRunner().tick();
-                test->report << "first tick after restarting: position " << juce::String (runner.getSongSeconds(), 2) << " s, miss "
-                             << game.getCount (hvd::Judgement::miss) << "\n";
-                test->expect (runner.getState() == GameRunner::State::playing && game.getCount (hvd::Judgement::miss) == 0 && runner.getSongSeconds() < 0.0,
-                              "the first tick after restarting does not use the old track position");
-
-                gamePage().endPlay();
-                test->expect (! session.getTrack().isPlaying(), "song stopped with the game");
-                test->expect (session.getAudio().getLateCallbackCount() < 5, "almost no late audio callbacks");
-
-                // 12. 연주 로그: 지금까지 한 것이 파일에 제대로 적혔는지 읽어 본다.
-                hvd::Chart songChart;
-                session.getCharts().loadChart (test->songIndex, songChart);
-                session.poll();
-                session.flushPlayLog();
-                test->ok = checkPlayLog (test->temp.getChildFile ("logs"), test->takeHits, songChart.notes, test->report) && test->ok;
-
-                // 13. 백업과 되돌리기
-                test->ok = checkBackupRoundTrip (session, test->report) && test->ok;
-
-                // 고쳤다고 알려 두면 다음 poll()이 마우스를 놓은 뒤에 저장한다 (창이 없으니 단추는 떨어져 있다).
-                session.getKeymapDocument().setBindingProperty (0, "note", "saved after release");
-                session.markKeymapEdited();
-                session.poll();
-                test->expect (session.getKeymapFile().loadFileAsString().contains ("saved after release"), "a marked keymap edit is saved by poll");
-
-                // 14. 연습 기록: 로그에서 연주를 읽어 박자를 재고, 화면이 그것을 보여 주는지
-                auto& practice = dynamic_cast<PracticePage&> (headless->getPage (MainComponent::pageIndexFromName ("practice")));
-                test->ok = checkPracticeLog (test->temp.getChildFile ("logs"), session.getCharts().getSong (test->songIndex).file, songChart, test->report) && test->ok;
-                test->ok = checkPracticeLogGenerated (test->temp.getChildFile ("logs-v3"), session.getCharts().getSong (test->songIndex).file, songChart, test->report) && test->ok;
-                test->ok = checkProblemText (test->temp, test->report) && test->ok;
-                test->ok = checkPracticeSeeks (test->temp.getChildFile ("seek logs"), test->report) && test->ok;
-                test->ok = checkSettingsFile (test->temp.getChildFile ("settings"), test->report) && test->ok;
-                test->ok = checkDialogKeys (test->report) && test->ok;
-                headless->showPage (MainComponent::pageIndexFromName ("practice"));
-                test->expect (practice.getNumTakes() == 2, "practice page lists the takes found in the log folder");
-                test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws a take");
-
-                // 흐름 그래프에서 구간을 고르면 버튼이 구간 영상으로 바뀌고, 그 구간의 로그 시각이 나온다. Esc로 푼다.
-                double sectionStart = 0.0, sectionEnd = 0.0;
-                test->expect (practice.selectSections (0, 1, sectionStart, sectionEnd) && sectionEnd > sectionStart, "sections picked in the flow chart map to the log");
-                practice.tick();
-                const auto pickedText = practice.getVideoButtonText();
-                test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws the picked sections");
-                test->expect (practice.escapePressed(), "escape clears the picked sections");
-                practice.tick();
-                test->expect (pickedText != practice.getVideoButtonText(), "the video button tells a section clip from the whole take");
-
-                // 15. 영상 만들기: 로그의 첫 연주 3초를 영상으로 만들어 본다 (로그 읽기, 소리 다시 내기, 그림, MP4 쓰기).
-                // 이 검사가 남긴 로그에서 첫 타격을 찾아 그 앞뒤를 쓴다.
-                auto firstHit = -1.0;
-                juce::StringArray logLines;
-                logLines.addLines (session.getPlayLogFile().loadFileAsString());
-
-                for (const auto& line : logLines)
-                {
-                    juce::var parsed;
-
-                    if (line.contains ("\"e\":\"hit\"") && juce::JSON::parse (line, parsed).wasOk())
-                    {
-                        firstHit = static_cast<double> (parsed["t"]);
-                        break;
-                    }
-                }
-
-                if (firstHit < 0.0)
-                {
-                    test->expect (false, "a hit in the log to make a video of");
-                    finishSelfTest (test);
-                    return;
-                }
-
-                const auto videoFile = test->temp.getChildFile ("take.mp4");
-                test->videoStart = firstHit - 0.5;
-                test->expect (session.startVideo (session.getPlayLogFile(), test->videoStart, test->videoStart + 3.0, "selftest", videoFile).isEmpty(),
-                              "video export started");
-                waitForVideo (test, videoFile, 0);
-            });
-        });
     }
 
     /** 영상이 다 만들어지면 파일을 확인하고, 다음 영상을 만들거나 검사를 맺는다.
@@ -3838,20 +3404,18 @@ private:
         {
             checkDeviceRecovery (*test);
             checkNoticeBand (*test);
-            checkGameTiming (*test);
             checkPortraitToggles (*test);
-            checkGameAndTrack (*test);
         }
         }
 
         test->earlyLog = nullptr;    // 세션을 읽으므로 세션보다 먼저
         headless = nullptr;
 
-        // 16. 읽지 못하는 킷과 키 배열, 큰 변경 앞의 백업. 세션을 따로 열므로 화면 세션을 닫은 뒤에 한다 (오디오 장치를 겹쳐 열지 않게).
+        // 14. 읽지 못하는 킷과 키 배열, 큰 변경 앞의 백업. 세션을 따로 열므로 화면 세션을 닫은 뒤에 한다 (오디오 장치를 겹쳐 열지 않게).
         test->ok = checkSmallKitFiles (test->temp, test->report) && test->ok;
         test->ok = checkEditPages (test->temp, test->report) && test->ok;
 
-        // 17. 검사가 사용자의 기본 킷과 기본 키 배열을 다시 쓰지 않았는지
+        // 15. 검사가 사용자의 기본 킷과 기본 키 배열을 다시 쓰지 않았는지
         auto untouched = true;
 
         for (const auto& [file, text] : test->untouched)
@@ -3862,7 +3426,7 @@ private:
 
         if (test->deviceSkipped)
             test->report = "DEVICE CHECKS SKIPPED: the output device could not be opened (another program may be using it in exclusive mode).\n"
-                           "Sound, recording, backing track, replay, rhythm game, play log and video were not checked.\n\n"
+                           "Sound, recording, backing track, replay, play log and video were not checked.\n\n"
                          + test->report;
 
         test->report << "\nresult: " << (! test->ok ? "FAILED" : (test->deviceSkipped ? "DEVICE CHECKS SKIPPED (the rest passed)" : "ALL OK")) << "\n";
@@ -3946,7 +3510,7 @@ private:
         test.expect (picked->getStringAttribute ("audioOutputDeviceName") == "Monitor", "a device picked in the settings window is saved");
     }
 
-    /** 문제 띠는 화면 아래에 따로 자리를 차지해 아래 줄(반주 줄, 게임의 멈춤 단추, 킷의 추가·삭제)을 가리지 않는다.
+    /** 문제 띠는 화면 아래에 따로 자리를 차지해 아래 줄(반주 줄, 킷의 추가·삭제)을 가리지 않는다.
         마우스 맡기기를 그만두게 해 문제 한 줄을 만든다. 검사 끝에 부르므로 다른 검사에 닿지 않는다. */
     void checkNoticeBand (SelfTest& test)
     {
@@ -4189,7 +3753,7 @@ private:
         juce::PopupMenu::dismissAllActiveMenus();
     }
 
-    void saveScreenshot (const juce::String& path, int page, bool gameDemo, int afterMs, std::vector<hvd::KeyCode> pressKeys, bool footswitch,
+    void saveScreenshot (const juce::String& path, int page, int afterMs, std::vector<hvd::KeyCode> pressKeys, bool footswitch,
                          const juce::File& trackFile)
     {
         // 연습 기록 화면은 사용자의 연주 로그를 읽어서 그린다. 읽기만 하고, 이 실행에서는 로그를 남기지 않는다.
@@ -4199,11 +3763,6 @@ private:
 
         headless = std::make_unique<MainComponent> (options);
         headless->getSession().getAudio().setOutputMuted (true);
-
-        // 리듬 게임 화면은 곡 목록을 다른 스레드에서 훑는다. 찍을 때 목록이 차 있게 먼저 훑어 둔다.
-        if (page == MainComponent::pageIndexFromName ("game"))
-            headless->getSession().getCharts().rescan();
-
 
         if (screenshotSize.x > 0 && screenshotSize.y > 0)
             headless->setSize (juce::jlimit (400, 4000, screenshotSize.x), juce::jlimit (300, 3000, screenshotSize.y));
@@ -4216,18 +3775,12 @@ private:
         if (trackFile.existsAsFile())
             headless->getSession().loadTrack (trackFile);
 
-        juce::Timer::callAfterDelay (250, [this, page, gameDemo, pressKeys = std::move (pressKeys)]
+        juce::Timer::callAfterDelay (250, [this, page, pressKeys = std::move (pressKeys)]
         {
             if (headless == nullptr)
                 return;
 
             applyScreenshotStates (page);
-
-            if (gameDemo)
-            {
-                gamePage().startDemo (true);
-                return;
-            }
 
             // 패드가 켜진 모습도 보이도록 키 몇 개를 누른 뒤에 찍는다. 기본은 Space, J, D.
             auto& session = headless->getSession();
@@ -4305,212 +3858,8 @@ private:
         return false;
     }
 
-    /** --analyse: 곡을 하나씩 받아 적는다. 곡마다 그 곡이 든 폴더를 음악 폴더로 삼아 목록에서 찾는다. */
-    struct Analysis
-    {
-        std::unique_ptr<ChartLibrary> library;
-        juce::Array<juce::File> files;
-        juce::String report, reportPath;
-        int next = 0, current = -1, failures = 0;
-        double started = 0.0;
-    };
-
-    void runAnalysis (const juce::String& reportPath, const juce::Array<juce::File>& files)
-    {
-        analysis = std::make_unique<Analysis>();
-        analysis->library = std::make_unique<ChartLibrary> (findDataRoot());
-        analysis->files = files;
-        analysis->reportPath = reportPath;
-        analysis->report << "separator installed: " << (analysis->library->isSeparatorInstalled() ? "yes" : "no") << "\n";
-        stepAnalysis();
-    }
-
-    void stepAnalysis()
-    {
-        if (analysis == nullptr)
-            return;
-
-        auto& state = *analysis;
-        auto& library = *state.library;
-        library.poll();
-
-        if (state.current >= 0)
-        {
-            const auto& song = library.getSong (state.current);
-
-            if (! song.hasChart && song.error.isEmpty())
-            {
-                juce::Timer::callAfterDelay (250, [this] { stepAnalysis(); });
-                return;
-            }
-
-            const auto seconds = (juce::Time::getMillisecondCounterHiRes() - state.started) / 1000.0;
-            state.report << song.title << ": " << (song.hasChart ? "ok" : "FAILED " + song.error) << " in " << juce::String (seconds, 1) << " s";
-
-            if (song.hasChart)
-            {
-                state.report << ", " << (song.precise ? "separated drums" : "full mix") << ", tempo " << juce::String (song.tempo, 1) << ", stars";
-
-                for (int level = 0; level < hvd::numChartLevels; ++level)
-                    state.report << " " << juce::String (song.stars[static_cast<std::size_t> (level)], 1);
-
-                state.report << ", notes";
-
-                for (int level = 0; level < hvd::numChartLevels; ++level)
-                    state.report << " " << song.noteCounts[static_cast<std::size_t> (level)];
-
-                state.report << (song.hasBacking ? ", backing saved" : "");
-            }
-            else
-            {
-                ++state.failures;
-            }
-
-            state.report << "\n";
-            writeReport (state.reportPath, state.report);    // 중간에 끊겨도 그때까지의 결과가 남게 한다
-            state.current = -1;
-        }
-
-        if (state.next >= state.files.size())
-        {
-            writeReport (state.reportPath, state.report);
-            setApplicationReturnValue (state.failures == 0 ? 0 : 1);
-            analysis = nullptr;
-            quit();
-            return;
-        }
-
-        const auto file = state.files[state.next++];
-        library.setMusicFolder (file.getParentDirectory());
-        state.current = library.findSong (file);
-
-        if (state.current < 0)
-        {
-            state.report << file.getFullPathName() << ": FAILED (not found among the " << library.getNumSongs()
-                         << " songs of " << file.getParentDirectory().getFullPathName() << ")\n";
-            ++state.failures;
-        }
-        else
-        {
-            state.started = juce::Time::getMillisecondCounterHiRes();
-            library.analyse ({ state.current }, true);
-        }
-
-        juce::Timer::callAfterDelay (250, [this] { stepAnalysis(); });
-    }
-
-    /** --analyse-folder: 폴더의 곡을 모두 받아 적는다. */
-    struct Batch
-    {
-        std::unique_ptr<ChartLibrary> library;
-        juce::String reportPath, indexProblem;
-        juce::File stopFile;
-        double started = 0.0;
-        int total = 0, workers = 1, ticks = 0;
-    };
-
-    void runBatch (const juce::String& reportPath, const juce::File& folder, int workers, bool force)
-    {
-        batch = std::make_unique<Batch>();
-        batch->library = std::make_unique<ChartLibrary> (findDataRoot());
-        batch->reportPath = reportPath;
-        batch->stopFile = resolvePath (reportPath + ".stop");
-        batch->stopFile.deleteFile();
-        batch->workers = juce::jlimit (1, 8, workers);
-        batch->started = juce::Time::getMillisecondCounterHiRes();
-
-        auto& library = *batch->library;
-
-        if (folder != juce::File())
-            library.setMusicFolder (folder);
-        else
-            library.rescan();
-
-        std::vector<int> wanted;
-
-        for (int i = 0; i < library.getNumSongs(); ++i)
-            if (force || ! library.getSong (i).hasChart)
-                wanted.push_back (i);
-
-        batch->total = static_cast<int> (wanted.size());
-        library.setNumWorkers (batch->workers);
-        library.analyse (wanted, force);
-        stepBatch();
-    }
-
-    void stepBatch()
-    {
-        if (batch == nullptr)
-            return;
-
-        auto& state = *batch;
-        auto& library = *state.library;
-        library.poll();
-
-        const auto progress = library.getProgress();
-        const auto finished = progress.done >= state.total;
-        const auto stopRequested = state.stopFile.existsAsFile();
-
-        if (finished || stopRequested || state.ticks++ % 4 == 0)
-        {
-            const auto elapsed = (juce::Time::getMillisecondCounterHiRes() - state.started) / 1000.0;
-            const auto perSong = progress.done > 0 ? elapsed / progress.done : 0.0;
-            const auto clock = [] (double seconds)
-            {
-                const auto total = static_cast<int> (seconds);
-                return juce::String (total / 3600) + ":" + juce::String ((total / 60) % 60).paddedLeft ('0', 2) + ":" + juce::String (total % 60).paddedLeft ('0', 2);
-            };
-
-            juce::String report;
-            report << ko ("채보 만들기: ") << progress.done << " / " << state.total << ko ("곡 완료 (실패 ") << progress.failed << ")\n"
-                   << ko ("음악 폴더: ") << library.getMusicFolder().getFullPathName() << ko ("  ·  전체 ") << library.getNumSongs() << ko ("곡") << "\n"
-                   << ko ("경과 ") << clock (elapsed);
-
-            if (progress.done > 0)
-                report << ko ("  ·  곡당 평균 ") << juce::String (perSong, 1) << ko ("초  ·  남은 시간 약 ") << clock (perSong * (state.total - progress.done));
-
-            report << "\n" << ko ("드럼 분리: ") << (library.getSeparatorDevice().isNotEmpty() ? library.getSeparatorDevice() : ko ("준비 중"))
-                   << ko ("  ·  함께 처리하는 곡 ") << state.workers << "\n";
-
-            if (! finished && ! stopRequested && progress.title.isNotEmpty())
-                report << ko ("방금 시작한 곡: ") << progress.title << "\n";
-
-            report << ko ("상태: ") << (finished ? ko ("끝남") : (stopRequested ? ko ("멈춤 (다시 실행하면 남은 곡부터 이어서 합니다)") : ko ("진행 중"))) << "\n";
-
-            if (const auto problem = library.takeIndexProblem(); problem.isNotEmpty())
-                state.indexProblem = problem;
-
-            if (state.indexProblem.isNotEmpty())
-                report << state.indexProblem << "\n";
-
-            juce::StringArray failures;
-
-            for (int i = 0; i < library.getNumSongs(); ++i)
-                if (const auto& song = library.getSong (i); song.error.isNotEmpty())
-                    failures.add ("  " + song.title + ": " + song.error);
-
-            if (! failures.isEmpty())
-                report << "\n" << ko ("실패한 곡:") << "\n" << failures.joinIntoString ("\n") << "\n";
-
-            writeReport (state.reportPath, report);
-        }
-
-        if (finished || stopRequested)
-        {
-            state.stopFile.deleteFile();
-            setApplicationReturnValue (0);
-            batch = nullptr;    // 하던 곡을 그만두고 분리 도구를 끝낸다
-            quit();
-            return;
-        }
-
-        juce::Timer::callAfterDelay (500, [this] { stepBatch(); });
-    }
-
     std::unique_ptr<ui::LookAndFeel> lookAndFeel;    // 맨 먼저 만들고 맨 나중에 없앤다
-    std::unique_ptr<Batch> batch;
     std::unique_ptr<VideoExport> videoTool;    // --video
-    std::unique_ptr<Analysis> analysis;
     juce::File keymapFile;
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<MainComponent> headless;

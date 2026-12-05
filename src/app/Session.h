@@ -15,7 +15,6 @@
 #include "Backups.h"
 #include "LoopTrainer.h"
 #include "Documents.h"
-#include "PlayLog.h"
 #include "RawKeyboard.h"
 #include "SessionLog.h"
 #include "TakeRecorder.h"
@@ -339,7 +338,7 @@ public:
 
     //==============================================================================
     // 타이밍: 메트로놈이 켜져 있을 때 타격이 16분음표 격자에서 얼마나 벗어났는지
-    /** 엔진이 낸 타격마다 불린다 (화면 스레드, poll() 안에서). 리듬 게임이 판정에 쓴다. */
+    /** 엔진이 낸 타격마다 불린다 (화면 스레드, poll() 안에서). */
     std::function<void (const hvd::HitEvent&)> onHit;
 
     const hvd::MetronomeTiming& getTiming() const noexcept   { return timing; }
@@ -352,15 +351,6 @@ public:
     bool isPlayLogActive() const noexcept                    { return sessionLog.isActive(); }
     juce::File getPlayLogFolder() const                      { return playLogFolder; }
     juce::File getPlayLogFile() const                        { return sessionLog.getFile(); }
-
-    /** 지금 시각으로 로그 줄을 시작한다. 화면 쪽이 상황(게임을 시작했다 등)을 적을 때 쓴다. */
-    PlayLog::Line beginLogLine (const char* event) const     { return sessionLog.beginLine (event); }
-
-    /** 상황을 알리는 줄을 적는다. 아직 친 것이 없어 파일이 없으면 버린다. */
-    void writeLogNote (const PlayLog::Line& line)            { sessionLog.writeNote (line); }
-
-    /** 연주에 해당하는 줄을 적는다. 파일이 없으면 만들고, 그때의 상황(장치, 킷, 곡, 템포)부터 적는다. */
-    void writeLogPlay (const PlayLog::Line& line)            { sessionLog.writePlay (line); }
 
     /** 아직 디스크에 넘기지 않은 로그를 넘긴다. */
     void flushPlayLog()                                      { sessionLog.flush(); }

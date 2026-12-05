@@ -115,7 +115,7 @@ void LoopTrainer::update (const juce::File& currentSong)
     if (! on)
         return;
 
-    // 구간 반복을 끄거나 다른 곡을 열면(리듬 게임 포함) 그만둔다.
+    // 구간 반복을 끄거나 다른 곡을 열면 그만둔다.
     if (currentSong != song || ! track.isLoopEnabled())
     {
         stop();

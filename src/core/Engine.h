@@ -20,7 +20,7 @@ enum class HitSource : std::uint8_t
     key,         // 키보드나 페달의 키
     midi,        // MIDI 입력
     replay,      // 기록해 둔 연주를 다시 재생
-    autoplay,    // 리듬 게임의 오토 모드
+    autoplay,    // 프로그램이 대신 친 것 (연주 로그의 auto)
     mouse        // 연주 화면의 패드를 마우스로 눌러 친 것
 };
 
