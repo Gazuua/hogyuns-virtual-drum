@@ -282,7 +282,10 @@ void Session::poll()
                 scoreChanged();
 
     // 악보의 자동연주: 곧 울릴 음표를 엔진에 넘긴다. 곡이 멈췄거나 끝까지 쳤으면 그만둔다.
-    scorePlayer.pump ({ scores.getCurrent(), scores.getSerial(), isTrackOfScore(), shownKit });
+    // 메트로놈이 켜져 있으면 악보의 박도 넘긴다: 곡이 진행되는 동안 메트로놈이 곡의 박에 맞춰 울린다.
+    scorePlayer.setClicks (engine.isMetronomeOn());
+    scorePlayer.pump ({ scores.getCurrent(), scores.getSerial(), isTrackOfScore(), shownKit, track.getLength() });
+    engine.setMetronomeFollowing (scorePlayer.isFeedingClicks());
 
     if (scoreArmed && ! (scoreFree ? scorePlayer.isFree() : isTrackOfScore() && track.isPlaying()))
     {
@@ -379,8 +382,15 @@ void Session::drainHitEvents()
 
         if (measuring && hvd::isPlayedByHand (event.origin))
         {
-            // 가장 가까운 16분음표 자리에서 얼마나 벗어났는지 잰다.
-            const auto grid = sampleRate * 60.0 / static_cast<double> (engine.getTempo()) / 4.0;
+            // 가장 가까운 16분음표 자리에서 얼마나 벗어났는지 잰다. 메트로놈이 악보의 박을 따르는 중이면 그 박의 길이로 잰다
+            // (곡을 느리게 틀면 박도 그만큼 길다).
+            auto beatsPerMinute = static_cast<double> (engine.getTempo());
+
+            if (const auto* score = scores.getCurrent(); score != nullptr && engine.isMetronomeFollowing() && score->tempo.isValid())
+                beatsPerMinute = scoreFree ? score->tempo.bpmAt (0.0)
+                                           : score->tempo.bpmAt (track.getPosition()) * static_cast<double> (std::clamp (track.getSpeed(), 0.25f, 4.0f));
+
+            const auto grid = sampleRate * 60.0 / std::max (1.0, beatsPerMinute) / 4.0;
             timing.add (static_cast<float> (hvd::gridOffsetMs (event.time, engine.getLastBeatTime(), grid, sampleRate)));
         }
     }

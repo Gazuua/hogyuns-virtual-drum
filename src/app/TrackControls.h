@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 #include "Session.h"
 #include "Ui.h"
@@ -43,6 +44,9 @@ public:
     /** 재생기의 지금 상태로 맞춘다. */
     void update (const hvd::TrackPlayer&);
 
+    /** 재생기의 상태와 함께, 지금 곡이 고른 악보의 곡이면 그 악보의 마디선도 보인다 (박자가 곡에 맞게 놓였는지 눈으로 본다). */
+    void update (Session&);
+
     std::function<void (double seconds)> onSeek;
 
     void paint (juce::Graphics&) override;
@@ -54,6 +58,10 @@ private:
 
     double position = 0.0, length = 0.0, loopStart = 0.0, loopEnd = 0.0;
     bool loopEnabled = false;
+
+    std::vector<double> barSeconds;     // 마디가 시작하는 곡 안의 시각. 비어 있으면 마디선을 그리지 않는다
+    std::uint32_t barsSerial = 0;       // 그 마디선을 만든 악보의 번호
+    bool barsShown = false;
 };
 
 //==============================================================================

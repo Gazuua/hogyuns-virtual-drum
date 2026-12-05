@@ -14,6 +14,9 @@
     화면 스레드가 poll마다 pump()를 부르면, 곧(0.3초 안에) 울릴 음표를 엔진 시계의 정확한 시각으로 미리 넘긴다 (hitAt).
     그래서 화면이 잠깐 늦어져도 타이밍은 샘플 단위로 맞는다. 타격의 출처는 autoplay다 (연주 로그의 "auto").
 
+    메트로놈도 악보의 박을 따르게 한다 (setClicks): 곡이 진행되는 동안 박마다의 클릭을 같은 길로 넘긴다 (clickAt).
+    자동연주를 켜지 않고 곡만 틀어도 넘긴다. 엔진에는 Session이 그동안 스스로 박을 세지 말라고 알린다.
+
     두 가지로 돈다.
     - 곡을 따라가기: 악보에 이어진 곡이 반주로 진행되는 동안 곡의 자리를 따라 친다. 재생·멈춤·옮기기·속도·구간 반복은
       반주가 하고, 여기서는 그 자리를 보고 따라간다. 구간이 끝에서 처음으로 도는 이음매는 미리 넘겨 둔다.
@@ -27,6 +30,12 @@ public:
     /** 자동연주를 켜거나 끈다. 끄면 다음 pump가 넘겨 둔 타격(0.3초 안쪽)을 지운다. */
     void setEnabled (bool shouldPlay) noexcept        { enabled = shouldPlay; }
     bool isEnabled() const noexcept                   { return enabled; }
+
+    /** 메트로놈의 박도 넘길지 (메트로놈이 켜져 있는 동안 Session이 켠다). */
+    void setClicks (bool shouldClick) noexcept        { clicks = shouldClick; }
+
+    /** 지금 메트로놈의 박을 넘기고 있는지: 박을 넘기기로 했고, 곡을 따라가고 있거나 곡 없이 치고 있다. */
+    bool isFeedingClicks() const noexcept             { return clicks && (following || (freeRunning && freeStartSeconds > -1.0e8)); }
 
     /** 대신 칠 악기 (hvd::ScoreVoice의 비트들). 기본은 전부. 어느 악기인지 모르는 패드는 늘 친다. */
     void setVoices (hvd::ScoreVoices voicesToPlay);
@@ -53,6 +62,7 @@ public:
         std::uint32_t scoreSerial = 0;        // 악보가 바뀔 때마다 달라지는 번호
         bool followsTrack = false;            // 지금 반주가 이 악보의 곡인지
         const hvd::Kit* kit = nullptr;
+        double trackSeconds = 0.0;            // 그 곡의 길이 (메트로놈의 박을 곡 끝까지 놓는다). 모르면 0
     };
 
     /** poll마다 부른다. */
@@ -67,6 +77,10 @@ public:
         double seconds = 0.0;
         std::uint16_t pad = 0;
         float velocity = 1.0f;
+
+        // 메트로놈의 박이면 음표가 아니다 (accentClick은 마디의 첫 박). eventsOf는 음표만 돌려준다.
+        enum class Kind : std::uint8_t { note, click, accentClick };
+        Kind kind = Kind::note;
     };
 
     /** 악보를 그 킷으로 칠 때의 타격들 (시각 순). 음표마다 하나, 뒤따르는 타격(롤·스웰)은 친 간격 그대로,
@@ -90,11 +104,13 @@ private:
     AudioHost& audio;
 
     bool enabled = false;
-    bool wasEnabled = false;                // 지난 runFree 때 켜져 있었는지
+    bool clicks = false;
+    int postedFlags = 0;                    // 지난 pump 때의 enabled와 clicks. 달라지면 넘겨 둔 것을 지우고 다시 넘긴다
     hvd::ScoreVoices voices = hvd::allVoices;
 
     std::vector<Event> events;              // seconds 순
     std::uint32_t eventsScoreSerial = 0, eventsKitSerial = 0;
+    double eventsTrackSeconds = 0.0;
     bool eventsBuilt = false, eventsStale = false;
 
     // 곡을 따라가기

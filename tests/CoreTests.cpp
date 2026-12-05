@@ -1927,6 +1927,62 @@ void testMetronome()
     CHECK (engine.getBeatCount() == 2);
 }
 
+void testMetronomeFollowing()
+{
+    // 밖에서 넘겨 준 박을 따르는 메트로놈 (곡의 박에 맞춘 메트로놈)
+    hvd::Engine engine;
+    engine.prepare (48000.0);
+    engine.setTempo (120.0f);    // 한 박이 24000프레임
+    engine.setBeatsPerBar (4);
+    engine.setMetronomeOn (true);
+    engine.setMetronomeFollowing (true);
+
+    // 따르는 동안에는 스스로 세지 않는다.
+    CHECK (findOnsets (render (engine, 4800)).empty());
+    CHECK (engine.getBeatCount() == 0);
+
+    const auto clickAt = [&engine] (std::uint64_t time, bool accent)
+    {
+        hvd::EngineCommand command;
+        command.type = hvd::EngineCommand::Type::clickAt;
+        command.time = time;
+        command.pad = accent ? 1 : 0;
+        return engine.postFromControl (command);
+    };
+
+    // 넘겨 준 박은 그 시각에 울린다: 10000(마디의 첫 박, 센 소리)과 30000.
+    CHECK (clickAt (10000, true) && clickAt (30000, false));
+    const auto block = render (engine, 40000);    // 시계 4800 ~ 44800
+    CHECK (engine.getBeatCount() == 2 && engine.getLastBeatTime() == 30000);
+    CHECK (block.left[10000 - 4800 - 10] == 0.0f);
+    CHECK (std::fabs (block.left[10000 - 4800 + 5]) > 0.001f);
+    CHECK (std::fabs (block.left[30000 - 4800 + 5]) > 0.001f);
+    CHECK (std::fabs (block.left[10000 - 4800 + 5]) > std::fabs (block.left[30000 - 4800 + 5]));    // 첫 박이 더 크다
+
+    // 지운 박은 울리지 않는다 (곡을 옮기거나 멈췄다).
+    CHECK (clickAt (50000, false));
+    hvd::EngineCommand cancel;
+    cancel.type = hvd::EngineCommand::Type::cancelAutoplay;
+    CHECK (engine.postFromControl (cancel));
+    CHECK (findOnsets (render (engine, 10000)).empty());    // 44800 ~ 54800
+    CHECK (engine.getBeatCount() == 2);
+
+    // 따르기를 끄면 마지막 박(30000)에 이어서 제 템포로 센다: 다음 박은 78000이다 (30000 + 두 박).
+    engine.setMetronomeFollowing (false);
+    render (engine, 30000);    // 54800 ~ 84800
+    CHECK (engine.getBeatCount() == 3 && engine.getLastBeatTime() == 78000);
+
+    // 메트로놈이 꺼져 있으면 넘겨 준 박도 울리지 않고 쌓이지도 않는다.
+    engine.setMetronomeOn (false);
+    engine.setMetronomeFollowing (true);
+    render (engine, 4000);    // 클릭의 꼬리가 끝난다
+    CHECK (clickAt (90000, false));
+    CHECK (findOnsets (render (engine, 10000)).empty());    // 88800 ~ 98800
+    engine.setMetronomeOn (true);
+    CHECK (findOnsets (render (engine, 10000)).empty());
+    CHECK (engine.getBeatCount() == 3);
+}
+
 void testHumanize()
 {
     hvd::Kit kit;
@@ -5967,6 +6023,7 @@ int hvd::runCoreTests (std::string& log)
         testChordAccent,
         testTapTempo,
         testMetronome,
+        testMetronomeFollowing,
         testHumanize,
         testMappingChangeStopsRunners,
         testMappingChangeKeepsHeldKeys,

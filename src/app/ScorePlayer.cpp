@@ -84,9 +84,39 @@ void ScorePlayer::rebuildEvents (const Context& context)
     eventsStale = false;
     eventsScoreSerial = context.scoreSerial;
     eventsKitSerial = context.kit != nullptr ? context.kit->serial : 0;
+    eventsTrackSeconds = context.trackSeconds;
 
-    if (context.score != nullptr && context.kit != nullptr)
-        events = eventsOf (*context.score, *context.kit, voices);
+    if (context.score == nullptr)
+        return;
+
+    const auto& score = *context.score;
+
+    if (context.kit != nullptr)
+        events = eventsOf (score, *context.kit, voices);
+
+    // 메트로놈의 박: 곡이 이어진 악보는 곡의 처음부터 끝까지 (첫 마디 앞의 박도), 곡 없는 악보는 첫 마디부터 마지막 마디까지.
+    if (score.tempo.isValid())
+    {
+        const auto perBar = score.beatsPerBar();
+        const auto lastBar = score.secondsOfTick (static_cast<double> (score.barCount()) * score.ticksPerBar());
+        const auto from = score.hasSong() ? 0.0 : score.secondsOfTick (0.0);
+        const auto to = score.hasSong() ? std::max ({ context.trackSeconds, score.songSeconds, lastBar }) : lastBar - 1.0e-6;
+        const auto firstBeat = static_cast<std::int64_t> (std::ceil (score.tempo.beatAt (from) - 1.0e-9));
+        constexpr std::int64_t mostBeats = 20000;    // 템포가 잘못 적힌 악보에서도 끝이 있게
+
+        for (auto beat = firstBeat; beat < firstBeat + mostBeats; ++beat)
+        {
+            const auto seconds = score.tempo.secondsAt (static_cast<double> (beat));
+
+            if (seconds > to)
+                break;
+
+            const auto inBar = ((beat % perBar) + perBar) % perBar;
+            events.push_back ({ seconds, 0, 1.0f, inBar == 0 ? Event::Kind::accentClick : Event::Kind::click });
+        }
+
+        std::stable_sort (events.begin(), events.end(), [] (const Event& a, const Event& b) { return a.seconds < b.seconds; });
+    }
 }
 
 double ScorePlayer::post (double from, double to, double aheadSeconds, double speed, std::uint64_t clock, double sampleRate)
@@ -95,20 +125,35 @@ double ScorePlayer::post (double from, double to, double aheadSeconds, double sp
 
     for (; next != events.end() && next->seconds <= to; ++next)
     {
+        // 음표는 자동연주가 켜져 있을 때, 박은 메트로놈이 켜져 있을 때만 넘긴다.
+        const auto isNote = next->kind == Event::Kind::note;
+
+        if (isNote ? ! enabled : ! clicks)
+            continue;
+
         const auto wait = aheadSeconds + (next->seconds - from) / speed;
 
         hvd::EngineCommand command;
-        command.type = hvd::EngineCommand::Type::hitAt;
-        command.pad = next->pad;
-        command.velocity = next->velocity;
         command.time = clock + static_cast<std::uint64_t> (std::llround (std::max (0.0, wait) * sampleRate));
-        command.origin.source = hvd::HitSource::autoplay;
-        command.kitSerial = eventsKitSerial;
+
+        if (isNote)
+        {
+            command.type = hvd::EngineCommand::Type::hitAt;
+            command.pad = next->pad;
+            command.velocity = next->velocity;
+            command.origin.source = hvd::HitSource::autoplay;
+            command.kitSerial = eventsKitSerial;
+        }
+        else
+        {
+            command.type = hvd::EngineCommand::Type::clickAt;
+            command.pad = next->kind == Event::Kind::accentClick ? 1 : 0;
+        }
 
         if (! engine.postFromControl (command))
             return next == events.begin() ? from : std::max (from, std::prev (next)->seconds);    // 큐가 찼다. 다음에 이어서 넘긴다
 
-        ++numPosted;
+        numPosted += isNote ? 1 : 0;
     }
 
     return to;
@@ -135,10 +180,16 @@ void ScorePlayer::pump (const Context& context)
 {
     const auto kitSerial = context.kit != nullptr ? context.kit->serial : 0u;
 
-    if (! eventsBuilt || eventsStale || eventsScoreSerial != context.scoreSerial || eventsKitSerial != kitSerial)
-    {
-        // 악보나 킷이 바뀌었다. 넘겨 둔 것은 옛 악보의 것이므로 지우고 지금 자리부터 다시 넘긴다.
+    const auto flags = (enabled ? 1 : 0) | (clicks ? 2 : 0);
+    const auto stale = ! eventsBuilt || eventsStale || eventsScoreSerial != context.scoreSerial || eventsKitSerial != kitSerial
+                    || (context.followsTrack && eventsTrackSeconds != context.trackSeconds);
+
+    if (stale)
         rebuildEvents (context);
+
+    if (stale || flags != postedFlags)
+    {
+        // 악보나 킷이 바뀌었거나, 자동연주나 메트로놈을 켜고 껐다. 넘겨 둔 것은 옛것이므로 지우고 지금 자리부터 다시 넘긴다.
         stopFollowing();
 
         if (freeRunning && freeStartSeconds > -1.0e8)
@@ -147,6 +198,8 @@ void ScorePlayer::pump (const Context& context)
             postedUntil = -1.0e9;    // runFree가 지금 자리로 맞춘다
         }
     }
+
+    postedFlags = flags;
 
     if (freeRunning)
         runFree (context);
@@ -158,8 +211,9 @@ void ScorePlayer::follow (const Context& context)
 {
     const auto sync = audio.getTrackSync();
 
-    // 꺼졌거나, 곡이 멈췄거나, 옮기라는 요청이 아직 소리에 닿지 않았으면(그 전의 자리는 옛 자리다) 넘겨 둔 것을 지우고 기다린다.
-    if (! enabled || context.score == nullptr || ! context.followsTrack || ! sync.active || ! track.isPlaying()
+    // 넘길 것이 없거나(자동연주도 메트로놈도 꺼짐), 곡이 멈췄거나, 옮기라는 요청이 아직 소리에 닿지 않았으면
+    // (그 전의 자리는 옛 자리다) 넘겨 둔 것을 지우고 기다린다.
+    if (! (enabled || clicks) || context.score == nullptr || ! context.followsTrack || ! sync.active || ! track.isPlaying()
         || ! sync.reflects (track.getRequestSerial()))
     {
         stopFollowing();
@@ -292,7 +346,7 @@ void ScorePlayer::runFree (const Context& context)
     if (postedUntil < -1.0e8)
         postedUntil = now;    // 듣는 중에 악보가 바뀌었다: 지금 자리부터 다시 넘긴다
 
-    if (enabled)
+    if (enabled || clicks)
     {
         const auto to = now + lookAheadSeconds * freeSpeed;
 
@@ -301,13 +355,8 @@ void ScorePlayer::runFree (const Context& context)
     }
     else
     {
-        if (wasEnabled)
-            dropPosted();
-
-        postedUntil = now;    // 꺼 둔 동안 지나간 음표는 켰을 때 몰아서 치지 않는다
+        postedUntil = now;    // 꺼 둔 동안 지나간 음표는 켰을 때 몰아서 치지 않는다 (넘겨 둔 것은 pump가 지웠다)
     }
-
-    wasEnabled = enabled;
 
     // 마지막 마디의 끝을 지나면 멈춘다.
     const auto end = context.score->secondsOfTick (static_cast<double> (context.score->barCount()) * context.score->ticksPerBar());

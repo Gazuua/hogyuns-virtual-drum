@@ -90,6 +90,33 @@ void TrackBar::update (const hvd::TrackPlayer& track)
     setState (track.getPosition(), track.getLength(), track.getLoopStart(), track.getLoopEnd(), track.isLoopEnabled());
 }
 
+void TrackBar::update (Session& session)
+{
+    // 마디선은 악보가 바뀌었을 때만 다시 센다.
+    const auto* score = session.isTrackOfScore() ? session.getScores().getCurrent() : nullptr;
+    const auto serial = session.getScores().getSerial();
+
+    if ((score != nullptr) != barsShown || (score != nullptr && serial != barsSerial))
+    {
+        barsShown = score != nullptr;
+        barsSerial = serial;
+        barSeconds.clear();
+
+        if (score != nullptr)
+        {
+            const auto numBars = score->barCount();
+            barSeconds.reserve (static_cast<std::size_t> (numBars) + 1);
+
+            for (int bar = 0; bar <= numBars; ++bar)
+                barSeconds.push_back (score->secondsOfTick (static_cast<double> (bar) * score->ticksPerBar()));
+        }
+
+        repaint();
+    }
+
+    update (session.getTrack());
+}
+
 void TrackBar::paint (juce::Graphics& g)
 {
     const auto& t = ui::theme();
@@ -113,10 +140,33 @@ void TrackBar::paint (juce::Graphics& g)
         g.fillRect (juce::Rectangle<float> (toX (loopStart), bounds.getY(), toX (loopEnd) - toX (loopStart), bounds.getHeight()));
     }
 
-    // 지나온 부분과 지금 위치
+    // 지나온 부분
     const auto x = toX (position);
     g.setColour (t.info.withAlpha (0.35f));
     g.fillRoundedRectangle (bounds.withRight (x), radius);
+
+    // 악보의 마디선: 너무 촘촘하면 2, 4, 8마디마다. 네 번째마다(악보의 한 줄) 조금 진하게.
+    if (barSeconds.size() > 1)
+    {
+        const auto perBar = (toX (barSeconds.back()) - toX (barSeconds.front())) / static_cast<float> (barSeconds.size() - 1);
+        auto step = 1;
+
+        while (perBar * static_cast<float> (step) < 4.0f && step < 64)
+            step *= 2;
+
+        for (std::size_t bar = 0; bar < barSeconds.size(); bar += static_cast<std::size_t> (step))
+        {
+            if (barSeconds[bar] < 0.0 || barSeconds[bar] > length)
+                continue;
+
+            const auto strong = (bar / static_cast<std::size_t> (step)) % 4 == 0;
+            g.setColour (t.text.withAlpha (strong ? 0.34f : 0.16f));
+            g.fillRect (toX (barSeconds[bar]) - 0.5f, bounds.getY() + (strong ? 0.0f : bounds.getHeight() * 0.35f), 1.0f,
+                        strong ? bounds.getHeight() : bounds.getHeight() * 0.65f);
+        }
+    }
+
+    // 지금 위치
     g.setColour (t.text);
     g.fillRect (x - 1.0f, bounds.getY(), 2.0f, bounds.getHeight());
 }
@@ -181,7 +231,7 @@ void TrackStrip::update()
     if (! hasTrack)
         return;
 
-    bar.update (track);
+    bar.update (session);
 
     // 글자는 열 번에 한 번 (곡이 끝나 저절로 멈추면 버튼 글자도 맞춘다).
     if (tickCount++ % 10 != 0)

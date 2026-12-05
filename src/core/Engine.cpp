@@ -438,6 +438,14 @@ void Engine::handle (const EngineCommand& command) noexcept
                     ++i;
             }
 
+            numScheduledClicks = 0;
+            break;
+
+        case EngineCommand::Type::clickAt:
+            // 자리가 없으면 버린다 (박은 0.3초 앞까지만 넘어오므로 서넛을 넘지 않는다).
+            if (numScheduledClicks < maxScheduledClicks)
+                scheduledClicks[static_cast<std::size_t> (numScheduledClicks++)] = { command.time, command.pad != 0 };
+
             break;
 
         case EngineCommand::Type::setKit:
@@ -1127,36 +1135,90 @@ void Engine::mixVoice (Voice& voice, int numFrames, bool withSend) noexcept
 void Engine::renderMetronome (float* left, float* right, int numFrames) noexcept
 {
     const auto on = metronomeOn.load (std::memory_order_relaxed);
+    const auto following = metronomeFollowing.load (std::memory_order_relaxed);
+    const auto counting = on && ! following;    // 스스로 박을 센다
+    const auto perBar = std::max (1, beatsPerBar.load (std::memory_order_relaxed));
 
-    // 켜는 순간 첫 박부터 시작한다.
-    if (on && ! metronomeWasOn)
+    // 밖에서 넘겨 준 박 가운데 이 조각에 울릴 것을 꺼낸다 (가장 이른 것 하나: 박은 조각보다 훨씬 길다).
+    // 메트로놈이 꺼져 있거나 스스로 세는 중이면 버린다.
+    auto dueFrame = -1;
+    auto dueAccent = false;
+
+    for (int i = 0; i < numScheduledClicks;)
     {
-        samplesToNextBeat = 0.0;
-        beatInBar = 0;
+        const auto click = scheduledClicks[static_cast<std::size_t> (i)];
+
+        if (click.time < clock + static_cast<std::uint64_t> (numFrames))
+        {
+            const auto frame = click.time > clock ? static_cast<int> (click.time - clock) : 0;
+
+            if (on && following && (dueFrame < 0 || frame < dueFrame))
+            {
+                dueFrame = frame;
+                dueAccent = click.accent;
+            }
+
+            scheduledClicks[static_cast<std::size_t> (i)] = scheduledClicks[static_cast<std::size_t> (--numScheduledClicks)];
+        }
+        else
+        {
+            ++i;
+        }
+    }
+
+    if (counting && ! metronomeWasCounting)
+    {
+        if (metronomeWasOn)
+        {
+            // 밖의 박을 따르다 돌아왔다 (곡이 멈췄다): 마지막으로 낸 박에 이어서, 그 박자 그대로 센다.
+            const auto perBeat = samplesPerBeat();
+            const auto since = static_cast<double> (clock - lastBeatTime.load (std::memory_order_relaxed));
+            const auto passed = std::floor (since / perBeat);
+
+            samplesToNextBeat = perBeat - (since - passed * perBeat);
+            beatInBar = static_cast<int> ((static_cast<std::int64_t> (beatInBar) + static_cast<std::int64_t> (std::min (passed, 1.0e9))) % perBar);
+        }
+        else
+        {
+            // 켜는 순간 첫 박부터 시작한다.
+            samplesToNextBeat = 0.0;
+            beatInBar = 0;
+        }
     }
 
     metronomeWasOn = on;
+    metronomeWasCounting = counting;
 
     if (! on && clickRemaining <= 0)
         return;
 
+    const auto startClick = [this] (bool accent, int frame)
+    {
+        clickRemaining = static_cast<int> (clickSeconds * sampleRate);
+        clickPhase = 0.0;
+        clickPhaseStep = twoPi * (accent ? accentClickFrequency : clickFrequency) / sampleRate;
+        clickGain = metronomeGain.load (std::memory_order_relaxed) * (accent ? 1.0f : 0.7f);
+        clickDecay = static_cast<float> (std::exp (-1.0 / (0.008 * sampleRate)));
+
+        beatCount.fetch_add (1, std::memory_order_relaxed);
+        lastBeatTime.store (clock + static_cast<std::uint64_t> (frame), std::memory_order_relaxed);
+    };
+
     for (int i = 0; i < numFrames; ++i)
     {
-        if (on)
+        if (i == dueFrame)
+        {
+            // 넘겨받은 박. 다음에 스스로 세게 되면 이 박에서 이어 간다.
+            startClick (dueAccent, i);
+            beatInBar = dueAccent ? 1 % perBar : (beatInBar + 1) % perBar;
+        }
+
+        if (counting)
         {
             if (samplesToNextBeat <= 0.0)
             {
-                const auto accent = beatInBar == 0;
-
-                clickRemaining = static_cast<int> (clickSeconds * sampleRate);
-                clickPhase = 0.0;
-                clickPhaseStep = twoPi * (accent ? accentClickFrequency : clickFrequency) / sampleRate;
-                clickGain = metronomeGain.load (std::memory_order_relaxed) * (accent ? 1.0f : 0.7f);
-                clickDecay = static_cast<float> (std::exp (-1.0 / (0.008 * sampleRate)));
-
-                beatCount.fetch_add (1, std::memory_order_relaxed);
-                lastBeatTime.store (clock + static_cast<std::uint64_t> (i), std::memory_order_relaxed);
-                beatInBar = (beatInBar + 1) % std::max (1, beatsPerBar.load (std::memory_order_relaxed));
+                startClick (beatInBar == 0, i);
+                beatInBar = (beatInBar + 1) % perBar;
                 samplesToNextBeat += samplesPerBeat();
             }
 

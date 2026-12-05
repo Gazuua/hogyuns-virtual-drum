@@ -583,7 +583,7 @@ void TrackPage::tick()
         refresh();
 
     auto& track = session.getTrack();
-    bar.update (track);
+    bar.update (session);
 
     // [세로]는 연습 기록 화면에도 있다. 거기서 바꾼 것을 화면에 들어오자마자 따라간다.
     portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);

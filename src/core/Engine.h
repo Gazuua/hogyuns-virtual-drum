@@ -61,7 +61,8 @@ struct EngineCommand
         hitAt,                   // pad를 엔진 시계가 time이 될 때 친다 (리플레이). 이미 지났으면 바로 친다
         chokePad,                // pad에서 울리고 있는 소리를 멈춘다
         allSoundOff,             // 모든 소리와 이어 치기를 멈춘다
-        cancelAutoplay,          // 예약해 둔 타격(hitAt) 가운데 프로그램이 대신 치는 것(autoplay)만 지운다. 울리던 소리는 둔다
+        cancelAutoplay,          // 예약해 둔 타격(hitAt) 가운데 프로그램이 대신 치는 것(autoplay)과 예약해 둔 박(clickAt)을 지운다. 울리던 소리는 둔다
+        clickAt,                 // 엔진 시계가 time이 될 때 메트로놈 소리를 낸다 (곡의 박을 따르는 메트로놈). pad가 0이 아니면 마디의 첫 박
         setKit,                  // 킷을 바꾼다. 이전 킷은 popRetiredKit()으로 돌려준다
         runnerStart,             // runner 설정대로 pad를 이어 치기 시작한다 (반복, 버즈 롤, 패턴)
         runnerStop,              // runnerId의 이어 치기를 멈춘다
@@ -143,6 +144,11 @@ public:
     void setMetronomeOn (bool shouldBeOn) noexcept        { metronomeOn.store (shouldBeOn, std::memory_order_relaxed); }
     bool isMetronomeOn() const noexcept                   { return metronomeOn.load (std::memory_order_relaxed); }
     void setMetronomeGain (float gain) noexcept           { metronomeGain.store (gain, std::memory_order_relaxed); }
+
+    /** 메트로놈이 밖에서 넘겨 준 박(clickAt)을 따르게 한다: 곡의 박에 맞춘 메트로놈.
+        켜 둔 동안에는 스스로 박을 세지 않고 받은 박만 낸다. 끄면 마지막으로 낸 박에 이어서 제 템포로 센다. */
+    void setMetronomeFollowing (bool shouldFollow) noexcept   { metronomeFollowing.store (shouldFollow, std::memory_order_relaxed); }
+    bool isMetronomeFollowing() const noexcept                { return metronomeFollowing.load (std::memory_order_relaxed); }
 
     /** 세기 레이어의 경계에서 크기가 튀지 않게 잇는다 (layerStepCorrectionDb). 기본은 켜 둠. */
     void setSmoothLayerSteps (bool shouldSmooth) noexcept { smoothLayerSteps.store (shouldSmooth, std::memory_order_relaxed); }
@@ -289,6 +295,17 @@ private:
 
     // 메트로놈 (오디오 스레드 쪽 상태)
     bool metronomeWasOn = false;
+    bool metronomeWasCounting = false;    // 지난 조각에서 스스로 박을 셌다 (켜져 있고 밖의 박을 따르지 않았다)
+
+    struct ScheduledClick
+    {
+        std::uint64_t time = 0;
+        bool accent = false;
+    };
+
+    static constexpr int maxScheduledClicks = 32;
+    std::array<ScheduledClick, maxScheduledClicks> scheduledClicks {};    // 밖에서 넘겨 준 박 (clickAt)
+    int numScheduledClicks = 0;
     double samplesToNextBeat = 0.0;
     int beatInBar = 0;
     int clickRemaining = 0;
@@ -324,6 +341,7 @@ private:
     std::atomic<float> tempo { 120.0f };
     std::atomic<int> beatsPerBar { 4 };
     std::atomic<bool> metronomeOn { false };
+    std::atomic<bool> metronomeFollowing { false };
     std::atomic<bool> smoothLayerSteps { true };
     std::atomic<float> metronomeGain { 0.35f };
     std::atomic<std::uint32_t> beatCount { 0 };

@@ -1174,6 +1174,42 @@ bool checkScores (const juce::File& temp, juce::String& report)
                 "with the kick chosen the drums play only the kick; choosing all brings the rest in at once, nothing played twice");
     }
 
+    // 곡의 박을 따르는 메트로놈: 메트로놈을 켜고 악보의 곡을 틀면(자동연주 없이도) 클릭이 곡의 박(1.0, 1.5, 2.0초 …)에 놓인다.
+    // 곡을 멈추면 마지막 박에 이어서 제 템포로 센다.
+    {
+        auto& engine = session.getEngine();
+        session.getTrack().seek (0.6);
+        run (100);
+        engine.setMetronomeOn (true);
+        run (150);    // 곡이 멈춰 있는 동안에는 스스로 센다
+        const auto aloneBefore = ! engine.isMetronomeFollowing() && engine.getBeatCount() > 0;
+        const auto countBefore = engine.getBeatCount();
+
+        session.getTrack().setPlaying (true);
+        run (1700);    // 곡의 0.6초에서 2.3초쯤까지: 박 1.0, 1.5, 2.0초
+        const auto following = engine.isMetronomeFollowing();
+        const auto last = engine.getLastBeatTime();
+        const auto at = session.getAudio().getTrackSyncAt (last).positionAt (last, engine.getSampleRate());
+        const auto beats = (at - 1.0) / 0.5;
+        const auto off = std::abs (beats - std::round (beats)) * 0.5;
+        const auto countPlaying = static_cast<int> (engine.getBeatCount() - countBefore);
+
+        session.getTrack().setPlaying (false);
+        run (150);
+        const auto released = ! engine.isMetronomeFollowing();
+        const auto countPaused = engine.getBeatCount();
+        run (1100);
+        const auto goesOn = engine.getBeatCount() >= countPaused + 2;
+        engine.setMetronomeOn (false);
+        run (50);
+
+        report << "metronome on the beats of the song: last click at " << juce::String (at, 4) << " s (" << juce::String (off * 1000.0, 2)
+               << " ms off the beat), " << countPlaying << " clicks while playing\n";
+        expect (aloneBefore && following && off < 0.002 && countPlaying >= 3 && countPlaying <= 5,
+                "with the metronome on, playing the song of a score puts the clicks on the beats of the song");
+        expect (released && goesOn, "pausing the song lets the metronome count on by itself");
+    }
+
     // 곡 없는 악보: 템포 240으로 박마다 여덟 번. 엔진 시계로 0.25초 간격이고, 마지막 마디가 끝나면 스스로 멈춘다.
     hvd::Score free;
     free.name = "free";
