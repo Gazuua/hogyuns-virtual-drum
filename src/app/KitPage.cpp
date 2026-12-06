@@ -803,6 +803,10 @@ void KitPage::resized()
     padList.setBounds (list);
     fitPadRows();
 
+    // 다 안 들어가면 줄의 배수로 잘라 반쯤 잘린 줄이 보이지 않게 한다 (넘기면 된다).
+    if (const auto rowHeight = padList.getRowHeight(); rowHeight > 0 && getNumRows() * rowHeight > list.getHeight())
+        padList.setBounds (list.withHeight (list.getHeight() / rowHeight * rowHeight));
+
     area.removeFromLeft (ui::space::large);
     editorPanel = area;
     editorArea = area.reduced (ui::space::xlarge, juce::jmin (18, juce::jmax (ui::space::large, area.getHeight() / 40)));
@@ -1134,9 +1138,10 @@ void KitPage::renderStage()
     shownAs = std::move (built.shownAs);
     previewView.setItems (std::move (built.items));
 
-    // 미리보기는 작게 줄여 보이므로 그림 크기 그대로(배율 1) 한 번 그려 둔다. 킷이나 키 배열이 바뀔 때만 다시 그린다.
-    previewStage = juce::Image (juce::Image::ARGB, stageWidth, stageHeight, true);
-    previewView.renderTo (previewStage, 1.0f);
+    // 잘라서 키워 보이므로 1.5배로 한 번 그려 둔다 (흐려지지 않게). 킷이나 키 배열이 바뀔 때만 다시 그린다.
+    constexpr float stageScale = 1.5f;
+    previewStage = juce::Image (juce::Image::ARGB, juce::roundToInt (stageWidth * stageScale), juce::roundToInt (stageHeight * stageScale), true);
+    previewView.renderTo (previewStage, stageScale);
 }
 
 void KitPage::showPad()
