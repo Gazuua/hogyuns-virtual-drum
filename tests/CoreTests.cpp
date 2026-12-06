@@ -40,6 +40,7 @@
 #include "core/TempoFit.h"
 #include "core/TempoMap.h"
 #include "core/TrackPlayer.h"
+#include "core/TrackWaveform.h"
 
 namespace
 {
@@ -3755,6 +3756,83 @@ void testTrackSwapFades()
     player.detachTrack();
 }
 
+/** 곡의 파형: 곡을 칸으로 나눠 칸마다 가장 큰 크기와 평균 크기(RMS)를 담는다. 진행 막대의 바탕에 그린다. */
+void testTrackWaveform()
+{
+    // 왼쪽 꼭대기 16000, 오른쪽은 그 절반인 사인파. 앞 절반은 8분의 1로 줄인다.
+    auto track = makeSineTrack (440.0, 2.0, 48000.0);
+
+    for (std::size_t i = 0; i < track.samples.size() / 2; ++i)
+        track.samples[i] = static_cast<std::int16_t> (track.samples[i] / 8);
+
+    const auto wave = hvd::makeTrackWaveform (track, 100);
+    constexpr auto loud = 16000.0f / 32768.0f;
+    const auto loudLevel = std::sqrt ((loud * loud + loud * loud / 4.0f) / 4.0f);    // 두 채널의 제곱 평균 (사인파는 꼭대기 제곱의 절반)
+
+    CHECK (wave.size() == 100 && wave.levels.size() == 100);
+    CHECK (std::abs (wave.seconds - 2.0) < 1.0e-9);
+    CHECK (isNear (wave.highestPeak, loud, 0.001f));
+    CHECK (isNear (wave.peaks[90], loud, 0.001f) && isNear (wave.peaks[10], loud / 8.0f, 0.001f));          // 큰 구간과 조용한 구간
+    CHECK (isNear (wave.levels[90], loudLevel, 0.003f) && isNear (wave.levels[10], loudLevel / 8.0f, 0.003f));
+    CHECK (isNear (wave.peaks[49], loud / 8.0f, 0.001f) && isNear (wave.peaks[50], loud, 0.001f));          // 바뀌는 자리가 제 칸에
+
+    // 좌우 가운데 큰 쪽이 꼭대기다. 음수 쪽 끝(-32768)은 1이다.
+    {
+        hvd::TrackData lopsided;
+        lopsided.samples.assign (2000, 0);
+
+        for (std::size_t i = 1; i < lopsided.samples.size(); i += 2)
+            lopsided.samples[i] = 20000;
+
+        auto made = hvd::makeTrackWaveform (lopsided, 10);
+        CHECK (isNear (made.peaks[3], 20000.0f / 32768.0f, 1.0e-6f));
+        CHECK (isNear (made.levels[3], 20000.0f / 32768.0f / std::sqrt (2.0f), 1.0e-5f));
+
+        lopsided.samples[400] = -32768;
+        made = hvd::makeTrackWaveform (lopsided, 10);
+        CHECK (made.peaks[2] == 1.0f && made.highestPeak == 1.0f);
+    }
+
+    // 프레임마다 꼭 한 칸에 든다 (칸 수로 나누어떨어지지 않는 길이).
+    {
+        hvd::TrackData clicks;
+        clicks.samples.assign (1003 * 2, 0);
+        clicks.samples[99 * 2] = 1000;
+        clicks.samples[100 * 2 + 1] = 2000;
+        clicks.samples[1002 * 2] = 3000;
+
+        const auto made = hvd::makeTrackWaveform (clicks, 10);
+        CHECK (made.size() == 10);
+        CHECK (isNear (made.peaks[0], 1000.0f / 32768.0f, 1.0e-6f) && isNear (made.peaks[1], 2000.0f / 32768.0f, 1.0e-6f));
+        CHECK (isNear (made.peaks[9], 3000.0f / 32768.0f, 1.0e-6f) && made.peaks[5] == 0.0f && made.levels[5] == 0.0f);
+    }
+
+    // 칸 수보다 짧은 곡은 프레임마다 한 칸, 빈 곡은 빈 파형.
+    {
+        hvd::TrackData tiny;
+        tiny.samples.assign (10 * 2, 0);
+        tiny.samples[7 * 2] = 5000;
+
+        const auto made = hvd::makeTrackWaveform (tiny);
+        CHECK (made.size() == 10 && made.peaks[7] > 0.1f && made.peaks[6] == 0.0f && made.peaks[8] == 0.0f);
+
+        const auto none = hvd::makeTrackWaveform (hvd::TrackData());
+        CHECK (none.size() == 0 && none.highestPeak == 0.0f && none.seconds == 0.0);
+    }
+
+    // 화소 하나가 덮는 구간의 가장 큰 값
+    {
+        const std::vector<float> values { 0.1f, 0.5f, 0.2f, 0.9f };
+        const auto highest = [&values] (double from, double to) { return hvd::TrackWaveform::highestBetween (values, from, to); };
+
+        CHECK (highest (0.0, 0.25) == 0.1f && highest (0.0, 0.5) == 0.5f && highest (0.5, 1.0) == 0.9f);
+        CHECK (highest (0.2, 0.6) == 0.5f);                                   // 걸친 칸은 모두 본다
+        CHECK (highest (0.3, 0.3) == 0.5f && highest (0.6, 0.55) == 0.2f);    // 한 칸보다 좁으면 시작하는 칸
+        CHECK (highest (-1.0, 0.1) == 0.1f && highest (0.99, 1.5) == 0.9f && highest (1.0, 1.0) == 0.9f);
+        CHECK (hvd::TrackWaveform::highestBetween ({}, 0.0, 1.0) == 0.0f);
+    }
+}
+
 void testSyncRing()
 {
     // 오디오 스레드가 조각마다 남기는 (엔진 시계, 반주 위치) 짝. 화면 스레드는 타격이 난 조각의 짝을 찾는다.
@@ -6516,6 +6594,7 @@ int hvd::runCoreTests (std::string& log)
         testTrackSeekWhilePaused,
         testTrackPrepareAgain,
         testTrackSwapFades,
+        testTrackWaveform,
         testSyncRing,
         testDrumParts,
         testScoreVoices,
