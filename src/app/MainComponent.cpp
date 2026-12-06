@@ -240,8 +240,6 @@ public:
 private:
     void showTab (int index)
     {
-        shown = index;
-
         for (int i = 0; i < static_cast<int> (tabs.size()); ++i)
             tabs[static_cast<std::size_t> (i)].setToggleState (i == index, juce::dontSendNotification);
 
@@ -319,7 +317,6 @@ private:
 
     Session& session;
     std::array<juce::TextButton, 3> tabs;
-    int shown = 0;
     juce::AudioDeviceSelectorComponent selector;
     juce::Component::SafePointer<juce::ComboBox> originalTypes;
     juce::ComboBox koreanTypes;

@@ -24,13 +24,13 @@ constexpr hvd::KeyCode spaceCode = 0x39, leftControl = 0x1d, rightControl = 0x11
 constexpr hvd::KeyCode f3Code = 0x3d, f4Code = 0x3e, homeCode = 0x147, escapeCode = 0x01;
 
 /** 키의 차례는 툴팁에 먼저 적을 차례다. F3 · F4는 왼손이 닿고 F1(탭 템포) · F2(메트로놈)에 이어진다.
-    Ctrl+Space는 Space가 드럼 키인 키 배열(기본 배열 포함)에서는 꺼진다. 미디어 재생 키는 드럼 키가 될 수 없다. */
+    Ctrl+Space는 Space가 드럼 키인 키 배열(기본 배열 포함)에서는 꺼진다. 미디어 재생 키(E0 22)를 키 배열에 적었으면 그것도 넘긴다. */
 const std::vector<KeyDef>& keyDefs()
 {
     static const std::vector<KeyDef> defs {
         { Action::playPause, "F3", juce::KeyPress::F3Key, false, { f3Code } },
         { Action::playPause, "Ctrl+Space", juce::KeyPress::spaceKey, true, { spaceCode, leftControl, rightControl } },
-        { Action::playPause, ko ("미디어 재생 키"), juce::KeyPress::playKey, false, {} },
+        { Action::playPause, ko ("미디어 재생 키"), juce::KeyPress::playKey, false, { 0x122 } },
         { Action::toStart, "F4", juce::KeyPress::F4Key, false, { f4Code } },
         { Action::toStart, "Home", juce::KeyPress::homeKey, false, { homeCode, 0x47 } },    // 숫자판 7(NumLock 끔)도 Home으로 온다
         { Action::soundOff, "Esc", juce::KeyPress::escapeKey, false, { escapeCode } },
