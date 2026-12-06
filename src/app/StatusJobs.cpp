@@ -143,6 +143,44 @@ juce::String describe (Job job, const Jobs& jobs)
     return state.tail.isNotEmpty() ? text + ko (" · ") + state.tail : text;
 }
 
+std::vector<ui::StatusLamp::State> shortenings (const ui::StatusLamp::State& state)
+{
+    std::vector<ui::StatusLamp::State> list { state };
+    auto next = state;
+
+    const auto add = [&list, &next]
+    {
+        if (! (next == list.back()))
+            list.push_back (next);
+    };
+
+    next.tail.clear();
+    add();
+
+    next.more = 0;
+    add();
+
+    // 카운트인: 박 점은 두고 글을 줄인 뒤, 그래도 넓으면 박 점 대신 지금 박 "2/4"
+    if (next.beats > 0)
+    {
+        next.text = ko ("세는 중");
+        add();
+
+        next.tail = juce::String (juce::jmax (-1, next.beat) + 1) + "/" + juce::String (next.beats);    // 첫 박 전에는 "0/4"
+        next.beats = 0;
+        next.beat = -1;
+        add();
+    }
+
+    next.tail.clear();
+    next.beats = 0;
+    next.beat = -1;
+    next.icon.reset();
+    add();
+
+    return list;
+}
+
 Lamp choose (const Jobs& jobs, const juce::String& page)
 {
     Lamp lamp;

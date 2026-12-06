@@ -125,11 +125,15 @@ public:
 
     HeaderParts getHeaderParts() const;
 
+    /** 윗줄의 메트로놈 칩 (검사용: 마우스로 누른 것처럼 켜고 꺼 본다). */
+    ui::SwitchChip& getMetronomeChip() noexcept    { return metronomeChip; }
+
     /** 상태 줄의 부품들 (검사용). */
     struct StatusParts
     {
         juce::Rectangle<int> documents, tools, right;
         juce::String documentsText, rightText;
+        bool documentsClickable = true;    // 킷 · 키 배열 글을 누르면 목록이 뜨는지 (연주 화면은 아니다)
     };
 
     StatusParts getStatusParts() const;
@@ -155,15 +159,21 @@ private:
     void fitLampState();
     statusjobs::Jobs readJobs();
 
-    /** 상태 줄 왼쪽 글: 누르면 킷과 키 배열을 바꾸는 목록이 뜬다. 올리면 밝아진다. */
+    /** 상태 줄 왼쪽 글: 누르면 킷과 키 배열을 바꾸는 목록이 뜬다. 올리면 밝아진다.
+        연주 화면에서는 누르기를 받지 않는다 (빗나가 눌러 목록이 뜨면 그동안 마우스 드럼이 막힌다). */
     class DocumentsLabel final : public juce::Label
     {
     public:
         DocumentsLabel();
         std::function<void()> onClick;
+        void setClickable (bool shouldClick);
+        bool isClickable() const noexcept    { return clickable; }
         void mouseEnter (const juce::MouseEvent&) override;
         void mouseExit (const juce::MouseEvent&) override;
         void mouseUp (const juce::MouseEvent&) override;
+
+    private:
+        bool clickable = true;
     };
 
     Session session;
@@ -175,6 +185,7 @@ private:
 
     juce::int64 lastButtonTapMs = 0;
     int tick = 0;
+    juce::int64 keysQuietUntil = 0;     // 키 지정이 끝난 뒤 단축키를 쉬는 때 (currentTimeMillis)
 
     // 켜지는 시간 기록: 처음 그려진 다음 틱에 한 번 적는다.
     bool firstPaintSeen = false, startupLogged = false;

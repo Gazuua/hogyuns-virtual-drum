@@ -4,6 +4,7 @@
 
 #include <array>
 #include <optional>
+#include <vector>
 
 #include "Widgets.h"
 
@@ -66,5 +67,9 @@ bool pageCanStop (Job, const juce::String& page);
 
 /** 한 줄 설명: "받아 적는 중 · 37타". 툴팁과 검사에 쓴다. */
 juce::String describe (Job, const Jobs&);
+
+/** 자리가 모자랄 때 차례로 줄인 모양. 맨 앞은 state 그대로, 갈수록 좁다. 쓰는 쪽은 들어가는 첫 것을 고른다 (모두 넘치면 마지막).
+    숫자 꼬리 → "+n" → 박 점이 있으면(카운트인) 글을 "세는 중"으로 → 박 점 대신 "2/4" → 앞머리 없이 글만. 툴팁에는 늘 전부 있다. */
+std::vector<ui::StatusLamp::State> shortenings (const ui::StatusLamp::State& state);
 
 } // namespace statusjobs

@@ -39,12 +39,13 @@ struct RightPlan
 
 // 넓은 창부터: 음량 슬라이더를 줄이고, [탭 템포]를 아이콘으로, 음량 값을 빼고,
 // 가장 좁으면(1000px쯤) [탭 템포]와 "BPM"도 뺀다 (탭 템포는 키 배열의 키로, 템포는 툴팁으로).
+// 슬라이더는 64px 아래로 줄이지 않는다 (0 ~ 3을 끌 길이가 남게).
 constexpr RightPlan rightPlans[] = { { 120, true, false, true, true },
                                      { 96, true, false, true, true },
                                      { 80, true, true, true, true },
                                      { 64, true, true, true, true },
                                      { 64, false, true, true, true },
-                                     { 48, false, true, false, false } };
+                                     { 64, false, true, false, false } };
 
 int dotsWidth (int beats)
 {
@@ -75,7 +76,7 @@ void translateDeviceCombos (juce::Component& parent, const juce::ComboBox* skip)
     }
 }
 
-/** 단축키 목록 (설정 창). 키 배열이 쓰는 키라 꺼진 것은 옅게 "꺼짐"을 붙인다. */
+/** 단축키 목록 (설정 창). 키 하나에 한 줄. 드럼 키와 겹쳐 꺼진 것은 옅게 "꺼짐 (까닭)"을 붙인다. */
 class ShortcutList final : public juce::Component
 {
 public:
@@ -130,7 +131,7 @@ public:
 
             g.setFont (ui::font (ui::type::body));
             g.setColour (row.off ? t.faint : t.quiet);
-            ui::drawTextLine (g, row.off ? row.what + ko ("  ·  꺼짐 (키 배열이 쓰는 키)") : row.what, line);
+            ui::drawTextLine (g, row.off ? row.what + ko ("  ·  꺼짐 (") + row.why + ")" : row.what, line);
         }
     }
 
@@ -240,6 +241,8 @@ public:
 private:
     void showTab (int index)
     {
+        currentTab = index;
+
         for (int i = 0; i < static_cast<int> (tabs.size()); ++i)
             tabs[static_cast<std::size_t> (i)].setToggleState (i == index, juce::dontSendNotification);
 
@@ -251,12 +254,22 @@ private:
         themeNote.setVisible (index == 1 && ui::themeIds()[themeCombo.getSelectedItemIndex()] != ui::theme().id);
         shortcutList.setVisible (index == 2);
         shortcutNote.setVisible (index == 2);
+        updateSize();
     }
 
+    /** 칸마다 그 내용의 높이로 (창도 따라 바뀐다). */
     void updateSize()
     {
-        const auto contentHeight = juce::jmax (selector.getHeight(), shortcutList.getWantedHeight() + 2 * ui::space::small + 36, 300);
-        setSize (panelWidth, tabRowHeight + contentHeight);
+        auto contentHeight = 0;
+
+        switch (currentTab)
+        {
+            case 0:   contentHeight = selector.getHeight(); break;
+            case 1:   contentHeight = themeRowHeight + ui::space::large; break;
+            default:  contentHeight = shortcutList.getWantedHeight() + 2 * ui::space::small + 36; break;
+        }
+
+        setSize (panelWidth, tabRowHeight + juce::jmax (contentHeight, minContentHeight));
     }
 
     /** 장치 종류 목록: JUCE의 칸은 영어 이름으로 고른 것을 맞추므로(setText) 글을 바꾸면 고르기가 깨진다.
@@ -313,9 +326,10 @@ private:
         translateDeviceCombos (selector, originalTypes.getComponent());
     }
 
-    static constexpr int panelWidth = 560, tabRowHeight = 52, themeRowHeight = 64;
+    static constexpr int panelWidth = 560, tabRowHeight = 52, themeRowHeight = 64, minContentHeight = 120;
 
     Session& session;
+    int currentTab = 0;
     std::array<juce::TextButton, 3> tabs;
     juce::AudioDeviceSelectorComponent selector;
     juce::Component::SafePointer<juce::ComboBox> originalTypes;
@@ -510,9 +524,21 @@ MainComponent::DocumentsLabel::DocumentsLabel()
     ui::noFocus (*this);
 }
 
+void MainComponent::DocumentsLabel::setClickable (bool shouldClick)
+{
+    if (clickable == shouldClick)
+        return;
+
+    clickable = shouldClick;
+    setMouseCursor (clickable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    setTooltip (clickable ? ko ("눌러서 킷 · 키 배열 바꾸기") : ko ("킷 · 키 배열 (킷 · 키 배열 화면에서 바꿈)"));
+    setColour (juce::Label::textColourId, ui::theme().faint);
+}
+
 void MainComponent::DocumentsLabel::mouseEnter (const juce::MouseEvent&)
 {
-    setColour (juce::Label::textColourId, ui::theme().text);
+    if (clickable)
+        setColour (juce::Label::textColourId, ui::theme().text);
 }
 
 void MainComponent::DocumentsLabel::mouseExit (const juce::MouseEvent&)
@@ -522,7 +548,7 @@ void MainComponent::DocumentsLabel::mouseExit (const juce::MouseEvent&)
 
 void MainComponent::DocumentsLabel::mouseUp (const juce::MouseEvent& event)
 {
-    if (event.mouseWasClicked() && onClick != nullptr)
+    if (clickable && event.mouseWasClicked() && onClick != nullptr)
         onClick();
 }
 
@@ -574,23 +600,27 @@ MainComponent::MainComponent (const Options& options)
     ui::setupButton (*this, tapButton, ko ("탭 템포"), [this] { tapTempoFromButton(); });
     ui::setButtonKind (tapButton, ui::ButtonKind::quiet);
 
-    // 메트로놈: 글자 + 스위치. 켜져 있을 때만 꼬리의 박 점이 돈다 (카운트인의 박은 상태 등에만 보인다).
+    // 메트로놈: 글자 + 스위치 + 박 점. 박 점은 켜져 있을 때만 돌고, 꺼지면 옅게 멈춰 있다
+    // (켜고 꺼도 칩의 폭이 같아 윗줄이 움직이지 않는다). 카운트인의 박은 상태 등에만 보인다.
+    // ToggleButton은 onClick 전에 켜짐을 이미 바꿔 둔다. 박 점 자리는 updateTempoControls가 맞춘다.
     metronomeChip.setButtonText (ko ("메트로놈"));
     metronomeChip.onClick = [this]
     {
         session.getEngine().setMetronomeOn (metronomeChip.getToggleState());
         session.resetTiming();
         updateTempoControls();
+        updateMetronomeDots();
     };
     metronomeChip.paintTail = [this] (juce::Graphics& g, juce::Rectangle<int> area)
     {
         const auto& t = ui::theme();
+        const auto on = metronomeChip.getToggleState();
         const auto beats = juce::jlimit (1, maxMetronomeDots, session.getEngine().getBeatsPerBar());
         auto x = static_cast<float> (area.getRight() - dotsWidth (beats));
 
         for (int i = 0; i < beats; ++i, x += dotSize + dotGap)
         {
-            g.setColour (i == metronomeBeat ? t.flame : t.onLine);
+            g.setColour (! on ? t.lineStrong : (i == metronomeBeat ? t.flame : t.onLine));
             g.fillEllipse (x, static_cast<float> (area.getCentreY()) - dotSize * 0.5f, dotSize, dotSize);
         }
     };
@@ -679,6 +709,7 @@ void MainComponent::showPage (int index)
     }
 
     pages[static_cast<std::size_t> (currentPage)]->pageShown();
+    documentsLabel.setClickable (currentPage != pageIndexFromName ("play"));    // 연주 화면은 마우스 드럼 자리 곁이다
     attachStatusTools();
     updateStatusLamp();    // [■]는 화면에 따라 붙고 빠진다
     notices.toFront (false);
@@ -844,16 +875,14 @@ void MainComponent::layoutHeader()
         tabArea = tabArea.getUnion (button.getBounds());
     }
 
-    // 오른쪽 묶음의 폭: 메트로놈 칩은 켜졌을 때의 박 점 자리까지 넣어 셈한다 (켜고 꺼도 고른 줄임이 바뀌지 않게).
+    // 오른쪽 묶음의 폭. 메트로놈 칩은 켜고 꺼도 박 점 자리가 늘 있다 (윗줄이 움직이지 않게).
     const auto bodyFont = ui::font (ui::type::body);
     const auto tapTextWidth = ui::textWidth (bodyFont, ko ("탭 템포")) + 24;
     const auto numberWidth = ui::textWidth (ui::numberFont (ui::type::number, true), "300") + 4;
     const auto bpmWidth = 3 + ui::textWidth (ui::numberFont (ui::type::small, true), "BPM") + 2;
     const auto tempoWidthOf = [&] (bool bpm) { return 2 + stepWidth + numberWidth + (bpm ? bpmWidth : 2) + stepWidth + 2; };
-    const auto beats = juce::jlimit (1, maxMetronomeDots, session.getEngine().getBeatsPerBar());
-    const auto metronomeOn = session.getEngine().isMetronomeOn();
-    metronomeChip.setTailWidth (metronomeOn ? dotsWidth (beats) : 0);
-    const auto metronomeReserve = ui::idealButtonWidth (metronomeChip) + dotsWidth (beats) + 6;
+    metronomeChip.setTailWidth (dotsWidth (session.getEngine().getBeatsPerBar()));
+    const auto metronomeReserve = metronomeChip.getIdealWidth();
 
     const auto widthOf = [&] (const RightPlan& plan, int metronomeWidth)
     {
@@ -995,6 +1024,7 @@ MainComponent::StatusParts MainComponent::getStatusParts() const
     parts.right = rightLabel.getBounds();
     parts.documentsText = documentsLabel.getText();
     parts.rightText = rightLabel.getText();
+    parts.documentsClickable = documentsLabel.isClickable();
     return parts;
 }
 
@@ -1003,10 +1033,17 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     auto& page = *pages[static_cast<std::size_t> (currentPage)];
     const auto mapping = session.getMapping();
 
+    // 키 배열 화면의 [키 지정]이나 페달 등록이 키를 기다리는 동안에는 그 키가 지정될 키다 (입력 스레드가 받는다).
+    // 단축키로도 쓰면 지정하면서 곡이 멈추거나 소리가 꺼진다. 입력 스레드가 키를 먼저 받아 기다림이 끝났을 수 있어
+    // 끝난 뒤 잠깐(keysQuietUntil)도 쉰다.
+    if (session.isKeyCaptureArmed() || session.isPedalLearning() || juce::Time::currentTimeMillis() < keysQuietUntil)
+        return true;
+
     // Esc는 보고 있는 화면에 먼저 넘긴다 (고른 마디 풀기, 편집 마치기, 고른 구간 풀기). 화면이 쓰지 않았으면 소리를 끈다.
+    // Esc를 드럼 키로 쓰는 키 배열이면 아무것도 하지 않는다 (연주된다).
     if (key == juce::KeyPress::escapeKey)
     {
-        if (! page.escapePressed())
+        if (! shortcuts::isDrumKey (key, mapping.get()) && ! page.escapePressed())
             if (const auto action = shortcuts::actionOf (key, mapping.get()))
                 shortcuts::perform (*action, session);
 
@@ -1051,12 +1088,12 @@ void MainComponent::updateTempoControls()
     auto& engine = session.getEngine();
     tempoField.setValue (juce::roundToInt (engine.getTempo()));
 
-    // 켜고 끄면 칩의 폭(박 점)이 바뀌므로 윗줄을 다시 놓는다.
+    // 키(F2 등)로 켜고 끈 것을 칩에 맞춘다. 칩의 폭은 켜짐과 상관없고, 마디의 박 수가 바뀌면(박자표) 박 점 자리가 바뀐다.
     if (const auto on = engine.isMetronomeOn(); on != metronomeChip.getToggleState())
-    {
         metronomeChip.setToggleState (on, juce::dontSendNotification);
+
+    if (metronomeChip.getTailWidth() != dotsWidth (engine.getBeatsPerBar()))
         layoutHeader();
-    }
 
     // 키 배열이 정한 키를 툴팁에 적는다 ("탭 템포 (F1)").
     const auto mapping = session.getMapping();
@@ -1076,6 +1113,10 @@ void MainComponent::updateMetronomeDots()
     auto& engine = session.getEngine();
     const auto on = engine.isMetronomeOn();
     const auto count = engine.getBeatCount();
+
+    // 키(F2 등)로 켜고 끈 것을 바로 칩에 보인다 (1초에 60번이라 다음 그림에 맞는다).
+    if (on != metronomeChip.getToggleState())
+        metronomeChip.setToggleState (on, juce::dontSendNotification);
 
     if (on && ! metronomeWasOn)
         metronomeBeatBase = count;
@@ -1199,8 +1240,8 @@ void MainComponent::updateStatusLamp()
 
 void MainComponent::fitLampState()
 {
-    // 자리가 모자라면 숫자 꼬리("· 37타")를 먼저 빼고, 그래도 모자라면 "+n"을 뺀다 (툴팁에는 그대로 있다).
-    // 늘 고른 그대로(lampChosen)에서 시작한다 (창을 넓히면 뺀 것이 돌아온다).
+    // 자리가 모자라면 statusjobs::shortenings의 차례로 줄인다: 숫자 꼬리("· 37타") → "+n" → 카운트인 글 → 박 점 → 앞머리.
+    // 툴팁에는 그대로 있다. 늘 고른 그대로(lampChosen)에서 시작한다 (창을 넓히면 뺀 것이 돌아온다).
     const auto room = juce::jmin (lampRegionWidth, lampMaxWidth);
 
     // 고른 것도 자리도 그대로면 지난번 결과 그대로다 (1초에 20번 불리므로 다시 그리지 않게).
@@ -1211,19 +1252,17 @@ void MainComponent::fitLampState()
     fittedRoom = room;
     fittedStop = lampJobStops;
 
-    auto state = lampChosen;
-    statusLamp.setState (state);
+    statusLamp.setState (lampChosen);
 
     if (lampRegionWidth <= 0 || ! statusLamp.isActive() || statusLamp.getIdealWidth() <= room)
         return;
 
-    state.tail.clear();
-    statusLamp.setState (state);
-
-    if (state.more > 0 && statusLamp.getIdealWidth() > room)
+    for (const auto& state : statusjobs::shortenings (lampChosen))
     {
-        state.more = 0;
         statusLamp.setState (state);
+
+        if (statusLamp.getIdealWidth() <= room)
+            return;
     }
 }
 
@@ -1231,13 +1270,19 @@ void MainComponent::stopLampJob()
 {
     using statusjobs::Job;
 
-    if (! lampJob.has_value())
+    // 상태 등은 1초에 20번 맞추므로, 그 사이 일이 저절로 끝났을 수 있다 (곡이 끝나 받아 적기를 마침).
+    // 띄운 일이 아직 돌고 있을 때만 멈춘다 (끝난 받아 적기를 다시 켜지 않게).
+    const auto shown = lampJob;
+    updateStatusLamp();
+
+    if (! shown.has_value() || lampJob != shown)
         return;
 
     switch (*lampJob)
     {
         case Job::scoreRecording:
-            scorecontrols::toggleRecording (session, 0.0);    // 받아 적는 중이면 마친다
+            if (session.isScoreRecording())
+                scorecontrols::toggleRecording (session, 0.0);    // 마친다
             break;
 
         case Job::wavRecording:
@@ -1389,7 +1434,7 @@ void MainComponent::refreshStatus()
     juce::String latency;
 
     if (status.open && status.sampleRate > 0.0)
-        latency << juce::String (1000.0 * status.bufferSize / status.sampleRate, 1) << "ms";
+        latency << ko ("지연 ") << juce::String (1000.0 * status.bufferSize / status.sampleRate, 1) << "ms";
     else
         latency << ko ("장치 없음");
 
@@ -1509,6 +1554,10 @@ void MainComponent::timerCallback()
     // 글자를 입력하는 칸에 커서가 있는 동안에는 키를 눌러도 연주하지 않는다.
     session.setPlayingSuspended (isTyping());
     keepKeyboardFocus (*this);
+
+    // 키 지정 · 페달 등록이 키를 기다리는 동안과 그 뒤 0.5초는 단축키를 받지 않는다 (keyPressed).
+    if (session.isKeyCaptureArmed() || session.isPedalLearning())
+        keysQuietUntil = juce::Time::currentTimeMillis() + 500;
 
     pages[static_cast<std::size_t> (currentPage)]->tick();
 
