@@ -4813,6 +4813,67 @@ void testTempoFitMeter()
         CHECK (swing.found && swing.division == 3 && swing.map.beatsPerBar == 4 && isNear (static_cast<float> (swing.map.bpmAt (0.0)), 126.0f, 0.05f));
     }
 
+    // 짧게 친 것 (100 BPM으로 16박: 킥과 스네어가 박마다 번갈아, 8분음표 하이햇. 받아 적기의 자체 검사와 같은 타격):
+    // 알고 있는 템포 100을 주면 따른다. 킥과 스네어가 여덟 개씩뿐이어도 박마다 모여 있으므로 주지 않아도 100이다.
+    {
+        std::vector<hvd::TempoFitHit> hits;
+
+        for (int i = 0; i < 16; ++i)
+        {
+            const auto t = 2.4 + i * 0.6 + (i % 3 == 0 ? 0.006 : -0.004);
+            hits.push_back ({ t, i % 2 == 0 ? hvd::DrumPart::kick : hvd::DrumPart::snare });
+            hits.push_back ({ t + 0.002, hvd::DrumPart::hihat });
+            hits.push_back ({ t + 0.3, hvd::DrumPart::hihat });
+
+            if (i == 0)
+                hits.push_back ({ t + 0.001, hvd::DrumPart::crash });
+        }
+
+        hvd::TempoFitOptions options;
+        options.hintBpm = 100.0;
+
+        for (const auto& fit : { hvd::fitTempo (hits, options), hvd::fitTempo (hits) })
+        {
+            CHECK (fit.found && fit.map.beatsPerBar == 4 && fit.division == 4 && fit.map.getAnchors().size() == 1);
+            CHECK (isNear (static_cast<float> (fit.map.bpmAt (0.0)), 100.0f, 0.05f));
+
+            // 박 0은 0초 이후의 첫 마디줄이다: 킥(짝수 박)이 마디의 첫 박에 온다
+            const auto firstKick = fit.map.beatAt (2.4);
+            CHECK (std::abs (firstKick - std::round (firstKick)) < 0.05 && static_cast<int> (std::lround (firstKick)) % 2 == 0);
+        }
+    }
+
+    // 흔한 록 패턴 (킥 1·3, 스네어 2·4, 8분음표 하이햇)은 알고 있는 템포 없이도 80 ~ 180 BPM에서 두 배·절반으로 읽히지 않는다.
+    for (const auto bpm : { 80.0, 90.0, 100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0, 180.0 })
+    {
+        hvd::TempoMap truth (bpm, 0.9);
+        PlayedOnGrid played (truth, 20.0, 2600u + static_cast<std::uint32_t> (bpm));
+
+        for (int bar = 0; bar < 48; ++bar)
+            playBarInFour (played, bar * 4.0, bar, 0);
+
+        const auto fit = hvd::fitTempo (played.hits);
+        const auto error = measureGrid (fit.map, truth, 0, 192);
+        CHECK (fit.found && fit.map.beatsPerBar == 4 && fit.division == 4 && isNear (static_cast<float> (fit.map.bpmAt (0.0)), static_cast<float> (bpm), 0.05f));
+        CHECK (error.sameBars && error.worstMs < 8.0);
+
+        // 크래시와 필인이 없는 맨 패턴으로 열두 마디만 쳐도 (킥 24, 스네어 24)
+        PlayedOnGrid brief (truth, 20.0, 2700u + static_cast<std::uint32_t> (bpm));
+
+        for (int bar = 0; bar < 12; ++bar)
+        {
+            for (int eighth = 0; eighth < 8; ++eighth)
+                brief.add (bar * 4.0 + eighth * 0.5, hvd::DrumPart::hihat);
+
+            for (int beat = 0; beat < 4; ++beat)
+                brief.add (bar * 4.0 + beat, beat % 2 == 0 ? hvd::DrumPart::kick : hvd::DrumPart::snare);
+        }
+
+        // (짧아서 템포의 끝자리는 조금 다를 수 있다)
+        const auto short12 = hvd::fitTempo (brief.hits);
+        CHECK (short12.found && short12.map.beatsPerBar == 4 && isNear (static_cast<float> (short12.map.bpmAt (0.0)), static_cast<float> (bpm), 0.5f));
+    }
+
     // 6/8 느낌 (점4분음표 박에 8분음표 셋, 킥이 첫 박·스네어가 둘째 박): 세 박이 아니라 점4분음표가 박인 네 박 마디,
     // 박을 셋으로 나눈 것으로 나온다 (6/8 두 마디가 한 마디).
     {

@@ -248,7 +248,14 @@ double polishCell (const std::vector<double>& times, double cell)
 /** 타격들이 주기 period에 우연이라고 보기 어려울 만큼 모였는지. 타격이 적을수록 더 뚜렷해야 한다. */
 bool gathersAt (const std::vector<double>& times, double period) noexcept
 {
-    return times.size() >= 16 && resultantOf (times, period).length >= std::max (0.15, 2.5 / std::sqrt (static_cast<double> (times.size())));
+    return times.size() >= 8 && resultantOf (times, period).length >= std::max (0.15, 2.5 / std::sqrt (static_cast<double> (times.size())));
+}
+
+/** 타격들이 주기 period에 모이지 않는 것이 분명한지: 타격이 넉넉한데(16개 이상) 모인 정도가 아무렇게나 친 것과 다를 바 없다.
+    타격이 적으면 알 수 없다 (false). */
+bool isScatteredAt (const std::vector<double>& times, double period) noexcept
+{
+    return times.size() >= 16 && resultantOf (times, period).length < 1.5 / std::sqrt (static_cast<double> (times.size()));
 }
 
 /** 그 주기가 "박다운"지: 킥이나 스네어나 타격 전체가 그 주기에 모인다
@@ -273,8 +280,10 @@ struct BeatChoice
 
 /** 칸 몇 개가 한 박인지 고른다 (마디는 네 박이고 스네어가 2·4박에 온다고 본다).
 
-    1. 알고 있는 템포가 이 격자의 어느 배수와 맞으면 그것. 다만 그 박에 아무것도 모이지 않는데 박다운 배수가 따로 있으면
-       알고 있다는 템포가 틀린 것이다 (곧은 170 BPM을 그 2/3인 113.3 BPM으로 알고 있던 곡이 있었다): 따르지 않는다.
+    1. 알고 있는 템포가 이 격자의 어느 배수와 맞으면 그것. 다만 그 박에 아무것도 모이지 않는 것이 분명하고
+       (킥도 스네어도 넉넉히 쳤는데 타격 전체도 킥도 스네어도 흩어져 있다) 박다운 배수가 따로 있으면, 알고 있다는 템포가
+       틀린 것이다 (곧은 170 BPM을 그 2/3인 113.3 BPM으로 알고 있던 곡이 있었다): 따르지 않는다.
+       짧게 쳐서 킥이나 스네어가 몇 개 없으면 가릴 근거가 없으므로 알고 있는 템포를 따른다.
     2. 아니면 템포가 범위 안이고 "박다운" 배수 가운데서: 킥이나 스네어나 전체가 그 주기에 모여야 한다.
     3. 그 가운데 135 BPM에 가까운 쪽. 스네어가 두 박마다 오는(백비트) 배수는 더 쳐 준다:
        스네어가 한 박 주기와 두 박 주기에는 모이고 네 박 주기에는 흩어진다.
@@ -288,6 +297,10 @@ BeatChoice chooseCellsPerBeat (const std::vector<double>& times, const std::vect
     const auto apart = [] (double a, double b) { return std::abs (std::log (a / b)); };
     const auto inRange = [&] (double multiple) { return tempoInRange (cell, multiple, options); };
     const auto beatLike = [&] (double multiple) { return isBeatLike (times, kicks, snares, cell * multiple); };
+    const auto scattered = [&] (double multiple)
+    {
+        return isScatteredAt (times, cell * multiple) && isScatteredAt (kicks, cell * multiple) && isScatteredAt (snares, cell * multiple);
+    };
     const auto closestTo = [&] (double bpm, bool onlyInRange)
     {
         auto best = 0.0, bestApart = 1.0e9;
@@ -311,7 +324,7 @@ BeatChoice chooseCellsPerBeat (const std::vector<double>& times, const std::vect
     // 너그럽게 보면 셋잇단 쪽 배수(100 BPM의 133.3)가 엉뚱한 값과 맞아 버린다.
     if (options.hintBpm > 0.0)
         if (const auto match = closestTo (options.hintBpm, false); apart (bpmOf (match), options.hintBpm) < std::log (1.015))
-            if (beatLike (match) || std::none_of (beatMultiples.begin(), beatMultiples.end(), [&] (double multiple) { return inRange (multiple) && beatLike (multiple); }))
+            if (! scattered (match) || std::none_of (beatMultiples.begin(), beatMultiples.end(), [&] (double multiple) { return inRange (multiple) && beatLike (multiple); }))
                 return { match, true };
 
     auto best = 0.0, bestScore = -1.0e9;
