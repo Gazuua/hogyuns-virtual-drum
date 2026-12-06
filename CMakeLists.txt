@@ -146,17 +146,22 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/AudioHost.cpp
     src/app/BackingLibrary.cpp
     src/app/Backups.cpp
+    src/app/CommandLine.cpp
     src/app/DocumentBar.cpp
+    src/app/DocumentCheck.cpp
     src/app/Documents.cpp
     src/app/EditPagesCheck.cpp
     src/app/DrumSeparator.cpp
+    src/app/InputCheck.cpp
     src/app/KeymapLoader.cpp
     src/app/KeyboardView.cpp
     src/app/KeysPage.cpp
+    src/app/KitCheck.cpp
     src/app/KitLoader.cpp
     src/app/KitArt.cpp
     src/app/KitPage.cpp
     src/app/KitView.cpp
+    src/app/LogCheck.cpp
     src/app/LookAndFeel.cpp
     src/app/LoopTrainer.cpp
     src/app/LoudnessTool.cpp
@@ -193,6 +198,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/StartupTrace.cpp
     src/app/TakeRecorder.cpp
     src/app/Theme.cpp
+    src/app/TrackCheck.cpp
     src/app/TrackControls.cpp
     src/app/TrackPage.cpp
     src/app/WindowIcon.cpp
