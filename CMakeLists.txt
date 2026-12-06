@@ -55,6 +55,18 @@ add_library(hvd_core STATIC
 target_include_directories(hvd_core PUBLIC src)
 target_compile_options(hvd_core PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4>")
 
+# 코어 자동 테스트의 소스. 본 프로그램(`--coretests`, 자체 검사)과 hvd_core_tests(scripts/test.ps1)에 함께 넣는다.
+set(HVD_CORE_TEST_SOURCES
+    tests/CoreTests.cpp
+    tests/EngineTests.cpp
+    tests/MixTests.cpp
+    tests/PerformerTests.cpp
+    tests/QuantizeTests.cpp
+    tests/ScoreTests.cpp
+    tests/TempoFitTests.cpp
+    tests/TimingTests.cpp
+    tests/TrackTests.cpp)
+
 # JUCE 모듈.
 #
 # JUCE가 제공하는 CMake 함수(juce_add_gui_app 등)는 쓰지 않고, 필요한 모듈의 소스를 여기서 직접 컴파일한다.
@@ -208,7 +220,7 @@ add_executable(HogyunsVirtualDrum WIN32
     # 실행 파일의 아이콘 (assets/icon.ico, `python -I tools/make_icon.py`로 만든다)과 버전 정보
     assets/app.rc
     # 코어 자동 테스트. `--coretests <보고서>` 옵션으로 돌린다 (자체 검사도 부른다).
-    tests/CoreTests.cpp)
+    ${HVD_CORE_TEST_SOURCES})
 
 set_target_properties(HogyunsVirtualDrum PROPERTIES
     OUTPUT_NAME "${HVD_PRODUCT_NAME}"
@@ -250,7 +262,7 @@ target_link_libraries(HogyunsVirtualDrum PRIVATE hvd_core hvd_juce)
 # 평소 빌드에는 넣지 않는다: cmake --build <폴더> --target hvd_core_tests
 add_executable(hvd_core_tests EXCLUDE_FROM_ALL
     tests/CoreTestsMain.cpp
-    tests/CoreTests.cpp)
+    ${HVD_CORE_TEST_SOURCES})
 
 target_compile_options(hvd_core_tests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4>")
 target_link_libraries(hvd_core_tests PRIVATE hvd_core)
