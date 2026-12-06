@@ -207,6 +207,10 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/SampleCache.cpp
     src/app/SelfTest.cpp
     src/app/Session.cpp
+    src/app/SessionInput.cpp
+    src/app/SessionKit.cpp
+    src/app/SessionMedia.cpp
+    src/app/SessionScore.cpp
     src/app/SessionLog.cpp
     src/app/SfzImport.cpp
     src/app/StartupTrace.cpp
