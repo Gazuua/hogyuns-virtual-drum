@@ -193,6 +193,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/MusicFile.cpp
     src/app/NumberField.cpp
     src/app/PadGrid.cpp
+    src/app/PlayCheck.cpp
     src/app/PlayLog.cpp
     src/app/PlayPage.cpp
     src/app/PracticeLog.cpp
@@ -213,6 +214,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/ScorePageMenus.cpp
     src/app/ScorePlayer.cpp
     src/app/ScoreSheet.cpp
+    src/app/ScoreStand.cpp
     src/app/ScoreStore.cpp
     src/app/ScoreTool.cpp
     src/app/ScoreToolbar.cpp

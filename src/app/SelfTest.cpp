@@ -233,6 +233,7 @@ void DrumApplication::runSelfTest (const juce::String& reportPath, bool pretendN
     test->expect (! session.isKeyCaptureArmed(), "leaving the keys page stops waiting for a key");
     session.cancelKeyCapture();
     test->ok = checkPageRebuilds (*headless, test->temp, test->report) && test->ok;
+    test->ok = checkPlayPage (*headless, test->temp, test->report) && test->ok;
     test->ok = checkDesign (*headless, test->report) && test->ok;
     test->ok = checkShell (*headless, test->temp, test->report) && test->ok;
 

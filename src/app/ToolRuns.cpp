@@ -311,6 +311,7 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
     for (const auto& state : screenshotStates)
     {
         auto done = false;
+        auto& session = headless->getSession();
 
         // 화면의 버튼은 화면 안이나, 화면이 상태 줄에 내놓은 도구(getStatusTools) 안에 있다.
         const auto press = [&page] (const juce::String& text)
@@ -323,6 +324,12 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
             done = press (ko ("타일"));
         else if (state == "edit")
             done = press (ko ("배치 편집")) || press (ko ("편집"));    // 연주 화면의 배치 편집, 악보 화면의 편집
+        else if (state == "collapsed")
+            done = (session.setSetting ("playScore", false), true);    // 연주 화면의 [악보]를 끈다 (보면대가 머리줄만 남게 접힌다)
+        else if (state == "playing")
+            done = session.getTrack().getLength() > 0.0 && (session.getTrack().setPlaying (true), true);    // 반주를 튼다 (반주 줄의 재생 중 모양)
+        else if (state == "recording")
+            done = session.startScoreRecording (session.isTrackOfScore() ? juce::jmax (0.0, session.getScoreTick()) : 0.0).isEmpty();    // 받아 적기를 시작한다 (카운트인부터)
         else if (state == "notice")
             done = (headless->getSession().giveUpMouseTakeover(), true);    // 마우스 맡기기를 그만두면 문제 띠에 한 줄이 뜬다
         else if (state == "drumless")

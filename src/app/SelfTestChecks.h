@@ -57,6 +57,9 @@ bool checkPlayLog (const juce::File& folder, int takeHits, const std::vector<dou
 // 화면 다시 만들기 (EditPagesCheck.cpp)
 bool checkPageRebuilds (MainComponent& main, const juce::File& temp, juce::String& report);
 
+// 연주 화면의 자리(보면대 · 드럼 · 반주 줄 · 상태 줄 도구)와 반주 줄의 누르기 규칙, 최근 곡 (PlayCheck.cpp)
+bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& report);
+
 } // namespace selftest
 
 // 킷·키 배열·믹서 화면을 작은 킷으로 열어 보는 검사 (EditPagesCheck.cpp)
