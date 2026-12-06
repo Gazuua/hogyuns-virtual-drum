@@ -163,6 +163,9 @@ public:
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override    { refresh(); }
 
+    /** 편집 중에만 Ctrl+Z · Y · C · V를 받는다 (Ctrl이 연주 키인 키 배열에서도). */
+    bool usesControlShortcuts() const;
+
     /** 위치 막대: 악보 칸 오른쪽의 얇은 세로 막대. 악보 전체에서 보이는 줄, 구간 이름표, 재생선의 자리를 보이고 끌어서 넘긴다. */
     class RowScroller final : public juce::Component,
                               public juce::SettableTooltipClient

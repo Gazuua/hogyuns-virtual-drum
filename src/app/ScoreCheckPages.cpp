@@ -659,6 +659,22 @@ void checkScorePages (ScoreCheckContext& context)
             page.shortcutPressed (juce::KeyPress ('z', juce::ModifierKeys::ctrlModifier, 0));
             expect (sameBars (4, 6, 2), "Ctrl+Z brings them back");
 
+            // 키 배열이 Ctrl을 연주 키로 써도(사용자 키 배열: 왼쪽 Ctrl이 멈춤) 악보 편집은 Ctrl+Z를 받는다
+            // (킷 · 키 배열 화면은 늘 연주하며 고치므로 끄지만, 악보 편집은 [편집]을 켠 동안만이다).
+            {
+                const auto line = session.getKeymapDocument().addBinding (juce::JSON::parse (R"({"key": "ControlLeft", "action": "choke", "pads": ["crash1"]})"));
+                session.saveKeymap();
+                session.sendSynchronousChangeMessage();
+                const auto controlPlays = session.playsControlKeys();
+                page.clearBars();
+                page.shortcutPressed (juce::KeyPress ('z', juce::ModifierKeys::ctrlModifier, 0));
+                const auto undone = sameBars (4, 6, 2);
+                session.getKeymapDocument().removeBinding (line);
+                session.saveKeymap();
+                session.sendSynchronousChangeMessage();
+                expect (controlPlays && undone && ! session.playsControlKeys(), "with Ctrl as a playing key, score editing still takes Ctrl+Z");
+            }
+
             // 마디 넣기: 고른 마디 앞에 그만큼의 빈 마디가 생기고 뒤의 것들이 밀린다. 고른 자리(새 빈 마디)는 그대로다.
             {
                 const auto barsBefore = scores.getCurrent()->barCount();

@@ -272,7 +272,14 @@ void ScorePage::pageShown()
     // 밖에서 넣거나 지운 악보 파일이 목록에 보이게 한다.
     hasShown = false;
     refresh();
-    session.setControlShortcuts (isEditing());
+    session.setControlShortcuts (usesControlShortcuts());
+}
+
+bool ScorePage::usesControlShortcuts() const
+{
+    // 편집 중에는 Ctrl+Z 등을 누르는 동안 Z가 드럼을 치지 않게 한다. 키 배열이 Ctrl을 연주 키로 써도(심벌 멈춤 등) 받는다:
+    // 킷 · 키 배열 화면은 늘 연주하며 고치므로 그때 단축키를 끄지만, 악보 편집은 [편집]을 켠 동안만이라 치는 중이 아니다.
+    return isEditing();
 }
 
 void ScorePage::pageHidden()
@@ -680,7 +687,7 @@ void ScorePage::setEditing (bool shouldEdit)
     scoreView.setEditing (shouldEdit);
     // 숨어 있을 때(바뀜 알림으로 편집을 마칠 때)는 건드리지 않는다: 지금 보이는 킷 · 키 배열 화면이 켠 값을 지우지 않게.
     if (isVisible())
-        session.setControlShortcuts (shouldEdit);
+        session.setControlShortcuts (usesControlShortcuts());
     updateButtons();
     resized();
     repaint();    // 보면대 테두리
