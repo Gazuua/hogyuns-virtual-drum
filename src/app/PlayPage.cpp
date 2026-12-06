@@ -247,11 +247,11 @@ void PlayPage::StatusTools::paint (juce::Graphics& g)
 
     if (! editTitleArea.isEmpty())
     {
-        // 배치 편집 중: 이름(불빛, 그림의 테두리와 같은 색)과 할 수 있는 것
+        // 배치 편집 중: 이름(굵은 글, 불빛은 [완료]에만)과 할 수 있는 것
         auto area = editTitleArea;
         const auto titleFont = ui::font (ui::type::caption, true);
         const auto titleText = ko ("배치 편집");
-        g.setColour (t.flame);
+        g.setColour (t.text);
         g.setFont (titleFont);
         g.drawText (titleText, area.removeFromLeft (ui::textWidth (titleFont, titleText) + 10), juce::Justification::centredLeft, false);
         g.setColour (t.muted);

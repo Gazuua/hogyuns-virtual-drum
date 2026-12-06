@@ -1170,14 +1170,15 @@ void KitView::paint (juce::Graphics& g)
 
     if (editing)
     {
-        // 옮길 수 있는 자리마다 테두리를 두르고, 그림 전체를 강조색 테두리로 감싸 편집 중임을 보인다.
+        // 옮길 수 있는 자리마다 테두리를 두르고, 그림 전체를 편집 중인 칸의 테두리(onLine, 악보 편집과 같다)로 감싼다.
+        // 불빛은 편집 막대의 [완료] 하나에만 쓴다.
         for (std::size_t i = 0; i < items.size(); ++i)
         {
             g.setColour (ui::theme().stage.nameText.withAlpha (static_cast<int> (i) == dragged ? 0.95f : 0.45f));
             g.drawEllipse (hitEllipseOf (items[i]), 1.2f);
         }
 
-        g.setColour (ui::theme().accent);
+        g.setColour (ui::theme().onLine);
         g.drawRoundedRectangle (bounds.toFloat().reduced (1.0f), ui::theme().panelRadius - 1.0f, editBorder);
     }
 }
