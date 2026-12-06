@@ -116,17 +116,20 @@ public:
     juce::String duplicateKit (const juce::String& newName);
 
     /** 같은 복제를 다른 스레드에서 한다 (샘플까지 복사해 몇십 초 걸려도 화면이 멈추지 않는다. 진행은 상태 등).
-        다 되면 poll()이 새 이름을 적고 그 킷으로 바꾸고, 알림 글을 takeKitCopyNotice로 한 번 내준다. 시작하지 못하면 이유를 돌려준다. */
+        다 되면 poll()이 새 이름을 적고 알림을 takeKitCopyNotice로 한 번 내준다. 킷은 바꾸지 않는다: 그동안 연주하고 있을 수 있어
+        (킷을 바꾸면 샘플을 다시 읽고 울리는 소리가 끊긴다) 바꾸기는 알림을 받은 화면이 정한다. 시작하지 못하면 이유를 돌려준다. */
     juce::String startKitCopy (const juce::String& newName);
     bool isCopyingKit() const noexcept                        { return kitCopier.isBusy(); }
     float getKitCopyProgress() const noexcept                 { return kitCopier.getProgress(); }
     void cancelKitCopy() noexcept                             { kitCopier.cancel(); }
 
-    /** 끝난 복제의 알림 (한 번만): 다 됐으면 ok와 킷 이름, 못 했으면 까닭. 취소했으면 없다. */
+    /** 끝난 복제의 알림 (한 번만): 다 됐으면 ok, 킷 이름(text), 새 킷 폴더(folder), 복사한 킷 폴더(source). 못 했으면 까닭(text).
+        취소했으면 없다. */
     struct KitCopyNotice
     {
         juce::String text;
         bool ok = false;
+        juce::String folder, source;
     };
 
     std::optional<KitCopyNotice> takeKitCopyNotice()          { return std::exchange (kitCopyNotice, std::nullopt); }
@@ -720,7 +723,7 @@ private:
     // 다른 스레드의 킷 복제 (startKitCopy). 마무리는 poll()의 finishKitCopy.
     void finishKitCopy();
     KitCopier kitCopier;
-    juce::String kitCopyName, kitCopyFolder;
+    juce::String kitCopyName, kitCopyFolder, kitCopySource;
     std::optional<KitCopyNotice> kitCopyNotice;
     double recordingIgnoreBefore = 0.0;     // 카운트인 중에 이 시각(악보의 시각)보다 앞에서 친 것은 적지 않는다
     bool recordingTrimBars = false;         // 빈 악보에 받아 적었다: 마칠 때 마디 수를 친 데까지로 줄인다

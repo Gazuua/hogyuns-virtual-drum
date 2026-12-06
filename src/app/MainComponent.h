@@ -91,6 +91,13 @@ public:
     static int pageIndexFromName (const juce::String& name);
     static juce::String pageNameOf (int index);
 
+    /** 다른 스레드의 킷 복제가 끝났을 때 그 킷으로 바로 바꾸는지: 킷 화면에서 기다리고 있고 복사한 킷이 아직 골라져 있을 때만
+        (전처럼 복제한 킷을 고치게). 아니면 연주 중일 수 있어 알림의 [바꾸기]로 넘긴다. */
+    static bool takesCopiedKitNow (const Session::KitCopyNotice& copied, bool kitPageShown, const juce::String& currentKit)
+    {
+        return copied.ok && kitPageShown && currentKit == copied.source;
+    }
+
     void refreshStatus();
 
     ui::Page& getPage (int index)     { return *pages[static_cast<std::size_t> (index)]; }

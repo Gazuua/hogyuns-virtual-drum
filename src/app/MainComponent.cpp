@@ -1426,10 +1426,26 @@ void MainComponent::noticeFinishedWork()
     // 킷 복제가 끝났다 (다른 스레드에서 복사하는 동안 화면은 상태 등에 진행을 보였다).
     if (const auto copied = session.takeKitCopyNotice())
     {
-        if (copied->ok)
-            ui::notify (ko ("킷을 복제했습니다 · ") + copied->text, ui::NoticeKind::done);
-        else
+        const auto switchTo = [this] (const juce::String& folder)
+        {
+            if (const auto error = session.selectKit (folder); error.isNotEmpty())
+                ui::showMessage (ko ("킷을 바꾸지 못했습니다"), error, ui::NoticeKind::warning);
+        };
+
+        if (! copied->ok)
+        {
             ui::showMessage (ko ("킷을 복제하지 못했습니다"), copied->text, ui::NoticeKind::warning);
+        }
+        else if (takesCopiedKitNow (*copied, currentPage == pageIndexFromName ("kit"), session.getKitFolderName()))
+        {
+            ui::notify (ko ("킷을 복제했습니다 · ") + copied->text, ui::NoticeKind::done);
+            switchTo (copied->folder);
+        }
+        else
+        {
+            ui::notify (ko ("킷을 복제했습니다 · ") + copied->text, ui::NoticeKind::done, ko ("바꾸기"),
+                        [switchTo, folder = copied->folder] { switchTo (folder); });
+        }
     }
 
     // 받아 적기가 저절로 끝났는데(곡이 끝남) 악보를 만들지 못했으면 어느 화면에서든 알린다.

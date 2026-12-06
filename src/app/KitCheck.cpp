@@ -495,7 +495,9 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
                 && kitsFolder.getChildFile ("small copy").getChildFile ("samples").getChildFile ("kick.wav").existsAsFile() && ! leftover.exists(),
             "a kit is copied whole under its name, and a half-done copy is not listed");
 
-    // 화면의 [복제]는 다른 스레드에서 복사한다 (화면이 멈추지 않는다). poll()이 마무리하고 그 킷으로 바꾸며 알림 글을 한 번 내준다.
+    // 화면의 [복제]는 다른 스레드에서 복사한다 (화면이 멈추지 않는다). poll()이 마무리하고 알림을 한 번 내준다.
+    // 킷은 바꾸지 않는다 (그동안 연주하고 있을 수 있다). 바꾸기는 알림을 받은 화면이 정한다 (MainComponent::takesCopiedKitNow).
+    const auto source = session.getKitFolderName();
     const auto started = session.startKitCopy ("small copy two").isEmpty() && session.isCopyingKit();
     const auto secondRefused = session.startKitCopy ("small copy three").isNotEmpty();
 
@@ -506,11 +508,22 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
     }
 
     const auto notice = session.takeKitCopyNotice();
-    report << "copy in the background: notice " << (notice.has_value() ? notice->text : juce::String ("none")) << "\n";
-    expect (started && secondRefused && ! session.isCopyingKit() && notice.has_value() && notice->ok && session.getKitFolderName() == "small copy two"
+    report << "copy in the background: notice " << (notice.has_value() ? notice->text + " (" + notice->folder + " from " + notice->source + ")" : juce::String ("none")) << "\n";
+    KitDocument copied;
+    expect (started && secondRefused && ! session.isCopyingKit() && notice.has_value() && notice->ok && notice->text == "small copy two"
+                && notice->folder == "small copy two" && notice->source == source && session.getKitFolderName() == source
                 && kitsFolder.getChildFile ("small copy two").getChildFile ("samples").getChildFile ("kick.wav").existsAsFile()
-                && session.getKitDocument().getName() == "small copy two" && ! session.takeKitCopyNotice().has_value(),
-            "the kit page's copy runs in the background, one at a time, then names the copy, switches to it and tells once");
+                && copied.load (kitsFolder.getChildFile ("small copy two").getChildFile ("kit.json")) && copied.getName() == "small copy two"
+                && ! session.takeKitCopyNotice().has_value(),
+            "the kit page's copy runs in the background, one at a time, then names the copy and tells once, keeping the kit in use");
+
+    // 바로 바꾸는 것은 킷 화면에서 기다리고 있고 복사한 킷이 아직 골라져 있을 때만. 아니면 알림의 [바꾸기]로.
+    expect (notice.has_value() && MainComponent::takesCopiedKitNow (*notice, true, source)
+                && ! MainComponent::takesCopiedKitNow (*notice, false, source) && ! MainComponent::takesCopiedKitNow (*notice, true, "another kit"),
+            "a finished copy is switched to at once only on the kit page with its source still chosen, otherwise by the notice's button");
+    expect (session.selectKit (notice.has_value() ? notice->folder : juce::String()).isEmpty() && session.getKitFolderName() == "small copy two"
+                && session.getKitDocument().getName() == "small copy two",
+            "the notice's button switches to the copy");
 
     return ok;
 }

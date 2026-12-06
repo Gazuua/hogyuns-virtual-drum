@@ -149,6 +149,7 @@ juce::String Session::startKitCopy (const juce::String& newName)
 
     kitCopyName = newName.trim();
     kitCopyFolder = folderName;
+    kitCopySource = kitFolder.getFileName();
     sendChangeMessage();
     return {};
 }
@@ -186,12 +187,11 @@ void Session::finishKitCopy()
             error = ko ("킷 폴더를 옮기지 못했습니다");
     }
 
-    if (error.isEmpty())
-        error = selectKit (kitCopyFolder);
-    else
+    // 킷은 바꾸지 않는다 (복사하는 동안 연주하고 있을 수 있다). 바꾸기는 알림을 받은 화면이 정한다.
+    if (error.isNotEmpty())
         copying.deleteRecursively();
 
-    kitCopyNotice = error.isEmpty() ? KitCopyNotice { kitCopyName, true } : KitCopyNotice { error, false };
+    kitCopyNotice = error.isEmpty() ? KitCopyNotice { kitCopyName, true, kitCopyFolder, kitCopySource } : KitCopyNotice { error, false, {}, {} };
     sendChangeMessage();
 }
 
