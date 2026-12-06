@@ -160,6 +160,13 @@ void DocumentBar::refresh()
 
     combo.setTooltip (tip.joinIntoString ("\n"));
 
+    // 고른 문서가 없으면(악보가 하나도 없을 때) 빈 칸 대신 "악보 없음"을 적고, 사본 · 백업은 끈다 (눌러도 할 것이 없다).
+    const auto hasCurrent = index >= 0;
+    combo.setTextWhenNothingSelected (source.noun.isNotEmpty() ? source.noun + ko (" 없음") : ko ("없음"));
+    combo.setTextWhenNoChoicesAvailable (source.noun.isNotEmpty() ? source.noun + ko (" 없음") : ko ("없음"));
+    duplicateButton.setEnabled (hasCurrent);
+    restoreButton.setEnabled (hasCurrent);
+
     if (source.replaceText != nullptr)
         checkFile();
 }

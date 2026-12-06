@@ -85,6 +85,11 @@ public:
     /** 부품을 모두 놓는 데 드는 폭. */
     int getIdealWidth() const;
 
+    /** [복제] · [백업]이 켜져 있는지 (검사용: 고른 문서가 없으면 꺼진다). 목록이 비었을 때의 글. */
+    bool isCopyOn() const noexcept       { return duplicateButton.isEnabled(); }
+    bool isBackupOn() const noexcept     { return restoreButton.isEnabled(); }
+    juce::String getEmptyText() const    { return combo.getTextWhenNothingSelected(); }
+
     void resized() override;
 
 private:

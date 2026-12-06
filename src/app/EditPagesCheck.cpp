@@ -512,6 +512,24 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
         main.setBounds (size);
     }
 
+    // 문서가 하나도 없으면(악보 화면) 목록은 "악보 없음"이고 [복제] · [백업]은 꺼진다. 고른 것이 있으면 켜진다.
+    {
+        juce::StringArray names;
+        DocumentBar::Source source;
+        source.noun = ko ("악보");
+        source.names = [&names] { return names; };
+        source.current = [&names] { return names.isEmpty() ? juce::String() : names[0]; };
+        DocumentBar bar (source);
+        bar.setSize (600, 40);
+        bar.refresh();
+
+        const auto emptyOk = bar.getEmptyText() == ko ("악보 없음") && ! bar.isCopyOn() && ! bar.isBackupOn();
+        names.add ("one");
+        bar.refresh();
+        expect (emptyOk && bar.isCopyOn() && bar.isBackupOn(),
+                "with no document the list reads \"none\" and copy and backup are off, and on again once one is chosen");
+    }
+
     // 화면 안 되돌리기 (키 배열): 동작을 지운 것을 되돌린다.
     {
         main.showPage (keysIndex);
