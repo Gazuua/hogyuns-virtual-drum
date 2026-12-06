@@ -41,10 +41,12 @@ constexpr double tripletClearMs = 40.0, tripletBlindMs = 20.0;
 
 // 이어진 줄
 constexpr double chordSeconds = 0.045;               // 이 안에 친 것은 함께 친 것이다: 사건 하나 (줄의 칸 길이의 절반까지만)
+constexpr double doubleStopSeconds = 0.020;          // 화음으로 볼 수 없는 둘(같은 패드, 손으로 치는 북 둘)은 이 안에 겹쳐 친 것만 함께 친 것이다
 constexpr double shortestRunCellSeconds = 0.060;     // 줄의 칸이 이보다 짧으면 보지 않는다 (손의 흔들림 20ms 남짓의 세 배)
 constexpr double runRatio = 0.6;                     // 줄의 칸에서 벗어난 정도가 다르게 놓을 때의 이 비율 아래여야 한다
 constexpr double looseEndBeyond = 0.3;               // 줄의 끝 사건이 나머지가 정한 자리에서 칸의 이만큼 넘게 벗어나 있으면 줄에서 뺀다
 constexpr double adriftFitWithin = 0.12;             // 칸에서 35% 넘게 밀려 있는 줄은 고른 간격에서 벗어난 정도가 칸의 이 안이어야 한다
+constexpr double fasterBelow = 0.87;                 // 촘촘하게 이어진 것의 간격의 평균이 칸의 이만큼이 안 되면 그 칸보다 빠른 연타다 (32분음표는 여섯잇단의 75%)
 
 /** 이어서 낸 타격 하나. */
 struct Follower
@@ -367,9 +369,24 @@ std::int64_t floorDivide (std::int64_t value, std::int64_t by) noexcept
     return value >= 0 ? value / by : -((by - 1 - value) / by);
 }
 
-/** 시각 순의 타격들을 사건으로 묶는다: 앞 사건의 첫 타격에서 45ms(cells칸의 칸 길이의 절반까지) 안에 친 다른 패드는 같은 사건이다.
-    같은 패드를 또 친 것은 함께 친 것이 아니다 (플램이거나 따로 친 음표다): 늘 새 사건으로 둔다. 그 사이는 어느 줄의 간격보다도
-    짧아서 줄이 거기서 끊긴다 (빠른 곡에서 몹시 흔들린 16분음표 둘이 하나로 묶여 셋잇단 간격처럼 보이는 일을 막는다). */
+/** 손으로 치는 북: 스네어와 탐. */
+bool isHandDrum (const Stroke& stroke) noexcept
+{
+    const auto instrument = instrumentOfPad (*stroke.pad);
+    return instrument == Instrument::snare || instrument == Instrument::tom;
+}
+
+/** 따로 친 두 타격을 화음 하나(어긋나게 함께 친 것)로 볼 수 없는지: 같은 패드의 둘이거나, 둘 다 손으로 치는 북(스네어, 탐)이다.
+    심벌이나 킥이 낀 둘은 두 손이나 손발이 어긋난 화음일 수 있다. */
+bool cannotBeChord (const Stroke& a, const Stroke& b) noexcept
+{
+    return *a.pad == *b.pad || (isHandDrum (a) && isHandDrum (b));
+}
+
+/** 시각 순의 타격들을 사건으로 묶는다: 앞 사건의 첫 타격에서 45ms(cells칸의 칸 길이의 절반까지) 안에 친 것은 같은 사건이다.
+    다만 화음으로 볼 수 없는 둘(같은 패드, 손으로 치는 북 둘: cannotBeChord)은 20ms 안에 겹쳐 친 것만 묶는다
+    (한 패드를 두 키로 겹쳐 누른 것, 두 탐을 함께 친 것). 그보다 벌어진 것은 따로 친 타격이다: 빠르게 이어 친 둘이 하나로 묶이면
+    사건 사이가 벌어져, 칸이 짧아 보지 않는 32분음표가 여섯잇단처럼, 빠른 곡의 몹시 흔들린 16분음표가 셋잇단처럼 보인다. */
 std::vector<Event> collectEvents (const std::vector<Stroke>& strokes, int cells)
 {
     std::vector<Event> events;
@@ -380,10 +397,13 @@ std::vector<Event> collectEvents (const std::vector<Stroke>& strokes, int cells)
         if (! events.empty())
         {
             auto& event = events.back();
-            const auto samePad = [&strokes, i] (const Stroke& other) { return *other.pad == *strokes[i].pad; };
+            const auto apart = [&strokes, i] (const Stroke& other)
+            {
+                return cannotBeChord (other, strokes[i]) && strokes[i].seconds - other.seconds > doubleStopSeconds;
+            };
 
             if (strokes[i].seconds - strokes[event.first].seconds <= std::min (chordSeconds, 0.5 * strokes[i].beatSeconds / cells)
-                && std::none_of (strokes.begin() + static_cast<std::ptrdiff_t> (event.first), strokes.begin() + static_cast<std::ptrdiff_t> (i), samePad))
+                && std::none_of (strokes.begin() + static_cast<std::ptrdiff_t> (event.first), strokes.begin() + static_cast<std::ptrdiff_t> (i), apart))
             {
                 ++event.count;
                 event.beats += (strokes[i].beats - event.beats) / static_cast<double> (event.count);
@@ -441,25 +461,29 @@ double offNearest (std::span<const Event> events, int cells)
     return std::sqrt (least / static_cast<double> (events.size())) / cells;
 }
 
-/** 손으로 치는 북: 스네어와 탐. */
-bool isHandDrum (const Stroke& stroke) noexcept
+/** 두 사건의 타격 가운데 keep이 참인 짝이 있는지. */
+template <typename Predicate>
+bool anyPair (const std::vector<Stroke>& strokes, const Event& a, const Event& b, Predicate&& keep)
 {
-    const auto instrument = instrumentOfPad (*stroke.pad);
-    return instrument == Instrument::snare || instrument == Instrument::tom;
+    for (auto i = a.first; i < a.first + a.count; ++i)
+        for (auto k = b.first; k < b.first + b.count; ++k)
+            if (keep (strokes[i], strokes[k]))
+                return true;
+
+    return false;
 }
 
-/** 줄의 타격들이 지금 놓인 칸으로는 담기지 않는지: 따로 친(다른 사건의) 둘이 한 칸에 놓였는데 화음 하나로 볼 수 없다.
-    같은 패드의 둘이거나, 둘 다 손으로 치는 북(스네어, 탐)일 때다. 심벌이나 킥이 낀 둘은 두 손이나 손발이 어긋난 화음일 수 있어서
-    (하이햇을 16분음표로 치는데 킥·스네어 쪽 손이 늦으면 32분음표처럼 번갈아 놓인다) 증거로 삼지 않는다. */
+/** 줄의 타격들이 지금 놓인 칸으로는 담기지 않는지: 따로 친(다른 사건의) 둘이 한 칸에 놓였는데 화음 하나로 볼 수 없다
+    (cannotBeChord). 심벌이나 킥이 낀 둘은 증거로 삼지 않는다: 하이햇을 16분음표로 치는데 킥·스네어 쪽 손이 늦으면
+    32분음표처럼 번갈아 놓인다. */
 bool overflows (const std::vector<Stroke>& strokes, std::span<const Event> events)
 {
+    const auto crowded = [] (const Stroke& a, const Stroke& b) { return a.tick == b.tick && cannotBeChord (a, b); };
+
     for (std::size_t a = 0; a < events.size(); ++a)
         for (auto b = a + 1; b < events.size() && b <= a + 3; ++b)    // 한 칸에 놓이는 것은 가까운 사건끼리다
-            for (auto i = events[a].first; i < events[a].first + events[a].count; ++i)
-                for (auto k = events[b].first; k < events[b].first + events[b].count; ++k)
-                    if (strokes[i].tick == strokes[k].tick
-                        && (*strokes[i].pad == *strokes[k].pad || (isHandDrum (strokes[i]) && isHandDrum (strokes[k]))))
-                        return true;
+            if (anyPair (strokes, events[a], events[b], crowded))
+                return true;
 
     return false;
 }
@@ -470,6 +494,13 @@ bool overflows (const std::vector<Stroke>& strokes, std::span<const Event> event
 bool fits (const std::vector<Stroke>& strokes, Run& run, const RunKind& kind, int division)
 {
     if (strokes[run.events.front().first].beatSeconds / kind.cells < shortestRunCellSeconds)
+        return false;
+
+    // 이어진 것 전체가 다른 쪽 촘촘한 칸에 더 잘 맞으면 이 칸의 줄이 아니다 (아래에서 끝을 덜어내다 보면 흔들린 몇 개가
+    // 우연히 이 칸에 맞는 일이 있다: 칸이 짧아 보지 않는 빠른 32분음표의 한 토막이 여섯잇단처럼 보이는 것).
+    const auto otherCells = kind.cells == 8 ? 6 : 8;
+
+    if (kind.finer && ! (offInARow (run.events, kind.cells) < offInARow (run.events, otherCells)))
         return false;
 
     auto off = 0.0;
@@ -502,7 +533,7 @@ bool fits (const std::vector<Stroke>& strokes, Run& run, const RunKind& kind, in
         || ! (off < runRatio * offNearest (events, division)))
         return false;
 
-    if (kind.finer && (! (off < runRatio * offInARow (events, kind.cells == 8 ? 6 : 8)) || ! overflows (strokes, events)))
+    if (kind.finer && (! (off < runRatio * offInARow (events, otherCells)) || ! overflows (strokes, events)))
         return false;
 
     run.off = off * kind.cells;
@@ -528,7 +559,33 @@ void findRuns (const std::vector<Stroke>& strokes, const RunKind& kind, int divi
             ++end;
         }
 
-        if (end - begin >= kind.minimumEvents)
+        // 촘촘한 줄이 그 칸보다 빠르게 이어 친 것의 한 토막이면 줄로 보지 않는다 (칸이 짧아 보지 않는 빠른 32분음표에서 흔들린 몇 개가
+        // 여섯잇단 간격으로 보이는 것). 줄의 앞뒤로 촘촘하게(간격이 highGap 안으로) 이어 친 것까지 모두 보아, 간격의 평균이 칸의 87%가
+        // 안 되면 그렇다 (32분음표는 여섯잇단 칸의 75%다: 그 둘의 가운데). 앞뒤로는 따로 친 것이 분명한 타격(같은 패드, 손으로 치는
+        // 북끼리)만 잇는다: 줄이 내려앉는 박의 킥과 심벌이 어긋난 것은 빠른 연타가 아니다.
+        auto faster = false;
+
+        if (kind.finer && end - begin >= kind.minimumEvents)
+        {
+            const auto joined = [&] (std::size_t i)    // i번째와 그다음 사건이 촘촘하게 이어 친 것인지
+            {
+                return (events[i + 1].beats - events[i].beats) * kind.cells <= kind.highGap && anyPair (strokes, events[i], events[i + 1], cannotBeChord);
+            };
+
+            auto first = begin, last = end - 1;
+
+            while (first > 0 && joined (first - 1))
+                --first;
+
+            while (last + 1 < events.size() && joined (last))
+                ++last;
+
+            // 사건의 자리는 첫 타격의 것으로 잰다: 끝의 타격에 다음 박의 화음이 묶이면 평균이 뒤로 밀려 간격이 길어 보인다.
+            const auto span = strokes[events[last].first].beats - strokes[events[first].first].beats;
+            faster = span * kind.cells < fasterBelow * static_cast<double> (last - first);
+        }
+
+        if (end - begin >= kind.minimumEvents && ! faster)
         {
             Run run;
             run.cells = kind.cells;

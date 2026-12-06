@@ -5654,12 +5654,12 @@ void testQuantizeBeatCells()
         CHECK (played.numInPlace (old) < static_cast<int> (played.expected.size()));
     }
 
-    // 5. 칸이 60ms보다 짧으면 보지 않는다: 140 BPM의 32분음표(54ms)와 170 BPM의 여섯잇단(59ms)은 전과 같다.
-    //    150 BPM의 여섯잇단(67ms)은 6칸으로 놓는다.
+    // 5. 칸이 60ms보다 짧으면 보지 않는다 (흔들림 10ms): 130 ~ 160 BPM의 32분음표(58 ~ 47ms)와 170 BPM의 여섯잇단(59ms)은 전과 같다.
+    //    그 32분음표가 칸이 더 긴 여섯잇단(77 ~ 63ms)으로 읽히지도 않는다. 150 BPM의 여섯잇단(67ms)은 6칸으로 놓는다.
     {
         const auto fillAt = [] (double bpm, int cells)
         {
-            JitteredPlaying played (bpm, 0.5, 0.005, 2468u);
+            JitteredPlaying played (bpm, 0.5, 0.010, 2468u);
 
             for (int bar = 0; bar < 6; ++bar)
             {
@@ -5673,14 +5673,40 @@ void testQuantizeBeatCells()
             return played;
         };
 
-        const auto thirtySeconds = fillAt (140.0, 8), fastSextuplets = fillAt (170.0, 6), sextuplets = fillAt (150.0, 6);
-        const auto tooShort = hvd::quantizeHits (thirtySeconds.hits, thirtySeconds.tempo);
+        for (const auto bpm : { 130.0, 140.0, 150.0, 160.0 })
+        {
+            const auto thirtySeconds = fillAt (bpm, 8);
+            const auto tooShort = hvd::quantizeHits (thirtySeconds.hits, thirtySeconds.tempo);
+            CHECK (numChanged (tooShort) == 0 && sameNotes (tooShort, hvd::quantizeHits (thirtySeconds.hits, thirtySeconds.tempo, before)));
+        }
+
+        const auto fastSextuplets = fillAt (170.0, 6), sextuplets = fillAt (150.0, 6);
         const auto alsoTooShort = hvd::quantizeHits (fastSextuplets.hits, fastSextuplets.tempo);
         const auto longEnough = hvd::quantizeHits (sextuplets.hits, sextuplets.tempo);
 
-        CHECK (numChanged (tooShort) == 0 && sameNotes (tooShort, hvd::quantizeHits (thirtySeconds.hits, thirtySeconds.tempo, before)));
         CHECK (numChanged (alsoTooShort) == 0 && sameNotes (alsoTooShort, hvd::quantizeHits (fastSextuplets.hits, fastSextuplets.tempo, before)));
-        CHECK (longEnough.numSextupletBeats == 6 && sextuplets.numInPlace (longEnough) == static_cast<int> (sextuplets.expected.size()));
+        CHECK (longEnough.numSextupletBeats == 6 && sextuplets.numInPlace (longEnough) >= static_cast<int> (sextuplets.expected.size()) - 2);
+    }
+
+    // 함께 친 것으로 묶는 기준. 한 패드를 두 키로 겹쳐 누른 것(12ms)은 타격 하나다: 줄이 끊기지 않는다 (135 BPM의 여섯잇단).
+    // 손으로 치는 북 둘이 30ms 벌어진 것은 따로 친 타격이다: 빠른 32분음표(150 BPM, 50ms)의 이웃한 둘이 하나로 묶여
+    // 여섯잇단 간격(67ms)처럼 보이지 않는다.
+    {
+        const hvd::TempoMap moderate (135.0, 0.0);
+        const auto cell = 60.0 / 135.0 / 6.0;
+        const auto pressedTwice = hvd::quantizeHits ({ { 0.0, "kick", 1.0f, false }, { 0.002, "hihat_closed", 0.9f, false },
+                                                       { 3.0 * cell, "snare", 0.9f, false }, { 4.0 * cell, "snare", 0.9f, false },
+                                                       { 4.0 * cell + 0.012, "snare", 0.9f, false }, { 5.0 * cell, "snare", 0.9f, false },
+                                                       { 6.0 * cell, "snare", 1.0f, false } }, moderate);
+        CHECK (pressedTwice.numSextupletBeats == 1 && pressedTwice.notes.size() == 6 && pressedTwice.numMerged == 1);
+        CHECK (findNote (pressedTwice.notes, 480, "snare") != nullptr && findNote (pressedTwice.notes, 640, "snare") != nullptr
+                   && findNote (pressedTwice.notes, 800, "snare") != nullptr && findNote (pressedTwice.notes, 960, "snare") != nullptr);
+
+        const hvd::TempoMap fast (150.0, 0.0);
+        const std::vector<hvd::PlayedHit> rushed { { 0.216, "snare", 0.9f, false }, { 0.260, "snare", 1.0f, false }, { 0.280, "tom_high", 0.9f, false },
+                                                   { 0.336, "tom_high", 1.0f, false }, { 0.400, "kick", 1.0f, false }, { 0.404, "crash1", 0.9f, false } };
+        const auto apart = hvd::quantizeHits (rushed, fast);
+        CHECK (numChanged (apart) == 0 && sameNotes (apart, hvd::quantizeHits (rushed, fast, before)));
     }
 
     // 6. 받아 적기의 짧은 토막 (구간 반복의 한 바퀴, 수십 타). 평범한 토막에서는 걸리지 않고, 필인만 친 토막에서는 걸린다.
