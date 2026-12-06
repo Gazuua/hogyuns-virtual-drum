@@ -14,6 +14,7 @@
 #include "SampleCache.h"
 #include "ScoreCheck.h"
 #include "ScoreFile.h"
+#include "ScorePage.h"
 #include "SfzImport.h"
 #include "StartupTrace.h"
 #include "Text.h"
@@ -2570,7 +2571,8 @@ public:
         // --press는 찍기 전에 누를 키 이름이다(예: Pedal1). 주지 않으면 Space, J, D를 누른다.
         // --footswitch는 풋스위치가 꽂혀 있는 것으로 친다. --track <음악>은 그 곡을 반주로 열어 3분의 1쯤에 둔다.
         // --size <가로x세로>는 창 크기(기본 1120x760, 가장 작은 창은 1000x680).
-        // --state <상태,상태>는 찍기 전에 만들 화면 상태다: tiles(연주 화면 타일 보기), edit(연주 화면의 배치 편집, 악보 화면의 편집), notice(문제 띠 한 줄), drumless(반주 화면의 [드럼 빼기]).
+        // --state <상태,상태>는 찍기 전에 만들 화면 상태다: tiles(연주 화면 타일 보기), edit(연주 화면의 배치 편집, 악보 화면의 편집), notice(문제 띠 한 줄), drumless(반주 화면의 [드럼 빼기]),
+        // hover(악보를 고치는 중에 마우스를 빈 칸에 올린 모습).
         // --score <demo|악보 파일>은 그 악보를 고른다. demo는 보기 악보이고 --track의 곡에 이어진다. 악보 파일은 사본을 쓰고,
         // --track을 주지 않으면 그 악보의 곡을 연다. 주지 않으면 악보가 없는 화면이다 (사용자의 악보 폴더는 읽지 않는다).
         if (const auto index = args.indexOf ("--screenshot"); index >= 0)
@@ -4123,6 +4125,8 @@ private:
                 done = (headless->getSession().giveUpMouseTakeover(), true);    // 마우스 맡기기를 그만두면 문제 띠에 한 줄이 뜬다
             else if (state == "drumless")
                 done = (headless->getSession().setDrumless (true), true);    // --track으로 준 곡의 드럼 뺀 반주로 바꾼다 (없으면 만들기 시작한다)
+            else if (state == "hover")
+                done = hoverOnScore (page);    // 악보를 고치는 중에 마우스를 빈 칸에 올린 모습 (놓일 음표와 악기 이름)
 
             if (! done)
             {
@@ -4130,6 +4134,21 @@ private:
                 screenshotStatesApplied = false;
             }
         }
+    }
+
+    /** 악보 화면에서, 보이는 첫 줄의 둘째 마디에 있는 스네어 자리의 빈 칸에 마우스를 올린 것처럼 한다. 악보 화면이 아니면 false. */
+    bool hoverOnScore (juce::Component& page)
+    {
+        auto* scorePage = dynamic_cast<ScorePage*> (&page);
+        const auto* score = headless->getSession().getScores().getCurrent();
+
+        if (scorePage == nullptr || score == nullptr)
+            return false;
+
+        auto& view = scorePage->getScoreView();
+        const auto bar = view.getFirstRow() * view.getBarsPerRow() + 1;
+        view.hoverAt (view.pointOf (static_cast<std::int64_t> (bar) * score->ticksPerBar() + 240, 1));
+        return true;
     }
 
     /** parent 아래에서 글이 text인 단추를 찾아 누른다 (onClick). 못 찾으면 false. */

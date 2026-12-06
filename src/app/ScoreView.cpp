@@ -73,12 +73,31 @@ void ScoreView::HoverMark::paint (juce::Graphics& g)
     g.drawEllipse (area, 1.5f);
 }
 
+ScoreView::HoverName::HoverName()
+{
+    setInterceptsMouseClicks (false, false);
+}
+
+void ScoreView::HoverName::paint (juce::Graphics& g)
+{
+    const auto& t = ui::theme();
+    const auto area = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (t.menu.withAlpha (0.94f));
+    g.fillRoundedRectangle (area, 4.0f);
+    g.setColour (t.border);
+    g.drawRoundedRectangle (area, 4.0f, 1.0f);
+    g.setColour (t.text);
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawText (text, getLocalBounds(), juce::Justification::centred, false);
+}
+
 //==============================================================================
 ScoreView::ScoreView()
 {
     setOpaque (false);
     setBufferedToImage (true);    // 악보는 바뀔 때만 다시 그린다. 재생선이 움직일 때는 그 자리만 버퍼에서 다시 찍힌다
     addChildComponent (hoverMark);
+    addChildComponent (hoverName);
     addChildComponent (playhead);
     metrics = metricsFor (800, 0);
 }
@@ -94,6 +113,7 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
     marks.clear();
     hairpins.clear();
     tempoMarks.clear();
+    notePads.clear();
 
     if (hasScore)
     {
@@ -101,6 +121,10 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
         ticksPerBar = static_cast<double> (scoreToShow->ticksPerBar());
         marks = scoreToShow->marks;
         hairpins = scoreToShow->hairpins;
+        notePads.reserve (scoreToShow->notes.size());
+
+        for (const auto& note : scoreToShow->notes)
+            notePads.push_back (note.pad);
 
         // 템포가 바뀌는 악보: 기준점이 든 마디마다 그 템포를 적는다 (첫 마디에도).
         if (const auto& anchors = scoreToShow->tempo.getAnchors(); anchors.size() > 1)
@@ -117,7 +141,7 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
     else if (selectionFirst >= 0)
         selectionLast = juce::jmin (selectionLast, static_cast<int> (bars.size()) - 1);
 
-    hoverMark.setVisible (false);
+    hideHover();
 
     // 음표나 쐐기를 끄는 중에 악보가 바뀌었으면 그 손짓은 버린다 (번호가 달라졌을 수 있다). 마디 고르기는 이어 간다.
     if (press == Press::note || press == Press::lane)
@@ -297,7 +321,7 @@ void ScoreView::setEditing (bool shouldEdit)
     editing = shouldEdit;
     press = Press::none;
     dragging = false;
-    hoverMark.setVisible (false);
+    hideHover();
     setMouseCursor (editing ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
 }
 
@@ -305,7 +329,7 @@ void ScoreView::setGrid (int cellsPerBeat)
 {
     // 칸의 틱이 정수로 떨어지는 것만 (2, 3, 4, 6, 8)
     grid = cellsPerBeat > 0 && hvd::ticksPerBeat % cellsPerBeat == 0 ? cellsPerBeat : 4;
-    hoverMark.setVisible (false);
+    hideHover();
 }
 
 bool ScoreView::getSelectedBars (int& firstBar, int& lastBar) const noexcept
@@ -491,19 +515,69 @@ void ScoreView::showHoverAt (std::int64_t tick, int step)
     hoverMark.setVisible (true);
 }
 
+void ScoreView::showNameAt (juce::Point<float> head, const std::string& pad)
+{
+    const auto name = onPadName != nullptr && ! pad.empty() ? onPadName (pad) : juce::String();
+
+    if (name.isEmpty())
+    {
+        hoverName.setVisible (false);
+        return;
+    }
+
+    // 머리의 오른쪽 위. 오른쪽 끝에서는 왼쪽 위로 넘긴다.
+    const auto s = metrics.space;
+    const auto width = juce::roundToInt (juce::GlyphArrangement::getStringWidth (juce::Font (juce::FontOptions (12.0f)), name)) + 14;
+    auto x = juce::roundToInt (head.x + 1.1f * s);
+
+    if (x + width > getWidth())
+        x = juce::roundToInt (head.x - 1.1f * s) - width;
+
+    hoverName.text = name;
+    hoverName.setBounds (x, juce::roundToInt (head.y - 1.2f * s) - 20, width, 20);
+    hoverName.setVisible (true);
+    hoverName.repaint();
+}
+
+void ScoreView::hideHover()
+{
+    hoverMark.setVisible (false);
+    hoverName.setVisible (false);
+}
+
 void ScoreView::updateHover (juce::Point<float> point)
 {
     std::int64_t tick = 0;
     auto step = 0;
 
-    // 음표 위나 마디 번호 띠, 세기 띠에서는 보이지 않는다 (거기는 누르면 다른 일을 한다).
-    if (! editing || isInNumberBand (point) || isInLane (point) || noteAt (point) >= 0 || ! spotAt (point, tick, step))
+    // 마디 번호 띠와 세기 띠에서는 보이지 않는다 (거기는 누르면 다른 일을 한다).
+    if (! editing || isInNumberBand (point) || isInLane (point))
     {
-        hoverMark.setVisible (false);
+        hideHover();
         return;
     }
 
+    // 음표 위: 놓일 자리는 보이지 않고, 그 음표가 어느 악기인지만 적는다.
+    if (const auto note = noteAt (point, step); note >= 0)
+    {
+        hoverMark.setVisible (false);
+        const auto bar = barAt (point);
+        const auto mid = midOf (bar / barsPerRow);
+        showNameAt ({ point.x, mid - static_cast<float> (step) * metrics.space * 0.5f },
+                    juce::isPositiveAndBelow (note, static_cast<int> (notePads.size())) ? notePads[static_cast<std::size_t> (note)] : std::string());
+        return;
+    }
+
+    if (! spotAt (point, tick, step))
+    {
+        hideHover();
+        return;
+    }
+
+    // 빈 자리: 놓일 음표와 그 자리의 악기 이름
     showHoverAt (tick, step);
+    const auto pads = hvd::padsAtStaffStep (step);
+    showNameAt (pointOf (tick, step), pads.empty() ? std::string() : std::string (pads.front()));
 }
 
 void ScoreView::mouseMove (const juce::MouseEvent& event)
@@ -513,7 +587,7 @@ void ScoreView::mouseMove (const juce::MouseEvent& event)
 
 void ScoreView::mouseExit (const juce::MouseEvent&)
 {
-    hoverMark.setVisible (false);
+    hideHover();
 }
 
 void ScoreView::mouseDown (const juce::MouseEvent& event)
@@ -525,7 +599,7 @@ void ScoreView::mouseDown (const juce::MouseEvent& event)
         return;
 
     const auto point = event.position;
-    hoverMark.setVisible (false);
+    hideHover();
 
     // 마디 번호 띠: 마디를 고른다 (편집 중이 아니어도). Shift를 누르고 있으면 고른 데서 잇는다.
     // 편집 중에 오른쪽 단추로 누르면 그 마디를 고르고(고른 마디 안이면 그대로) 마디 메뉴를 청한다.
@@ -651,7 +725,7 @@ void ScoreView::mouseDrag (const juce::MouseEvent& event)
 void ScoreView::mouseUp (const juce::MouseEvent& event)
 {
     const auto was = std::exchange (press, Press::none);
-    hoverMark.setVisible (false);
+    hideHover();
 
     if (was == Press::lane)
     {
@@ -709,7 +783,7 @@ void ScoreView::mouseWheelMove (const juce::MouseEvent& event, const juce::Mouse
         }
     }
 
-    hoverMark.setVisible (false);
+    hideHover();
     setFirstRow (firstRow + (wheel.deltaY < 0.0f ? 1 : -1));
 }
 

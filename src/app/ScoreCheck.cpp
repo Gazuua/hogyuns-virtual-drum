@@ -859,6 +859,15 @@ bool checkScores (const juce::File& temp, juce::String& report)
             expect (view.spotAt (view.pointOf (3840 + 480, 0), tick, step) && tick == 3840 + 480 && std::abs (step) == 1,
                     "the middle line is not a place for a note: the nearest place is taken");
 
+            // 마우스를 올린 자리 곁에 악기 이름이 뜬다: 빈 칸은 거기 놓일 악기, 음표 위는 그 음표의 악기. 세기 띠에서는 안 뜬다.
+            view.hoverAt (view.pointOf (240, 1));
+            const auto nameOnSpot = view.getHoverName();
+            view.hoverAt (view.pointOf (0, -3));
+            const auto nameOnNote = view.getHoverName();
+            view.hoverAt (view.lanePoint (3840 + 480));
+            expect (nameOnSpot == "Snare" && nameOnNote == "Kick" && view.getHoverName().isEmpty(),
+                    "the name of the instrument shows next to the place under the mouse");
+
             // 넣기 → 되돌리기 → 다시 하기
             view.onSpotClicked (240, -3);
             expect (has (240, "kick") && scores.getCurrent()->notes.size() == notesBefore + 1 && scores.canUndo(), "clicking an empty cell puts a note there");

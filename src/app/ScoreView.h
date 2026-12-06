@@ -92,6 +92,17 @@ public:
     std::function<void (int hairpin)> onHairpinClicked;
     std::function<void (int hairpin)> onHairpinRightClicked;
 
+    /** 패드 id가 화면에 보일 이름 (지금 킷의 이름). 고치는 중에 마우스를 올린 자리나 음표가 어느 악기인지 곁에 적는 데 쓴다.
+        정해 두지 않으면 이름을 적지 않는다. */
+    std::function<juce::String (const std::string& pad)> onPadName;
+
+    /** 마우스가 그 자리에 있을 때의 표시를 한다: 놓일 음표와 그 자리의 악기 이름, 음표 위에서는 그 음표의 악기 이름.
+        mouseMove가 부른다 (검사도 부른다). */
+    void hoverAt (juce::Point<float> point)         { updateHover (point); }
+
+    /** 마우스를 올린 자리 곁에 적힌 악기 이름 (보이지 않으면 빈 글. 검사용). */
+    juce::String getHoverName() const               { return hoverName.isVisible() ? hoverName.text : juce::String(); }
+
     /** 그 틱(from)에서 시작하는 세기 띠의 자리 (이 부품 안의 좌표: 쐐기가 그려지는 높이). */
     juce::Point<float> lanePoint (std::int64_t tick) const;
 
@@ -140,6 +151,16 @@ private:
         void paint (juce::Graphics&) override;
     };
 
+    /** 마우스를 올린 자리의 악기 이름: 작은 글 상자. 놓일 음표나 올려 둔 음표의 오른쪽 위에 뜬다. */
+    class HoverName final : public juce::Component
+    {
+    public:
+        HoverName();
+        void paint (juce::Graphics&) override;
+
+        juce::String text;
+    };
+
     /** 한 줄의 치수. 오선 줄 사이(space)가 모든 크기의 기준이다. */
     struct Metrics
     {
@@ -165,6 +186,8 @@ private:
     std::int64_t tickAt (juce::Point<float> point) const;      // 그 자리의 틱 (칸에 맞추지 않는다). 악보 밖이면 -1
     int noteAt (juce::Point<float> point, int& step) const;
     void showHoverAt (std::int64_t tick, int step);
+    void showNameAt (juce::Point<float> head, const std::string& pad);    // 그 머리의 오른쪽 위에 악기 이름을 적는다
+    void hideHover();
     void updateHover (juce::Point<float> point);
 
     void drawRow (juce::Graphics&, int row) const;
@@ -183,6 +206,7 @@ private:
     std::vector<hvd::ScoreHairpin> hairpins;    // 크레센도·디크레센도 (Score::hairpins 그대로)
     std::vector<std::pair<int, double>> tempoMarks;    // 템포가 바뀌는 마디와 그 템포 (bar 순). 템포가 하나뿐이면 비어 있다
     std::vector<hvd::LaidBar> bars;       // 악보 전체의 조판
+    std::vector<std::string> notePads;    // 음표마다의 패드 (Score::notes의 번호로)
 
     int barsPerRow = 4;
     int fixedRows = 0;
@@ -208,6 +232,7 @@ private:
     std::int64_t laneStart = 0, laneNow = 0;
     int pressedHairpin = -1;
     HoverMark hoverMark;
+    HoverName hoverName;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ScoreView)
 };

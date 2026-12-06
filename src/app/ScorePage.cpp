@@ -156,6 +156,7 @@ ScorePage::ScorePage (Session& sessionToUse)
     scoreView.setColoured (static_cast<bool> (session.getSetting ("scoreColours", true)));
     scoreView.setBarsPerRow (static_cast<int> (session.getSetting ("scoreBarsPerRow", 4)));
     scoreView.onBarClicked = [this] (int bar) { goToBar (bar); };
+    scoreView.onPadName = [this] (const std::string& pad) { return padLabel (pad); };
     scoreView.onSelectionChanged = [this] { updateButtons(); };
 
     // 빈 자리를 누르면 그 자리의 첫 소리로 넣고 들려준다.
