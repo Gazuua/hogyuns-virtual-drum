@@ -40,6 +40,12 @@ void NumberField::setRange (int newMinimum, int newMaximum)
     showValue();
 }
 
+void NumberField::setTypingAllowed (bool allowed)
+{
+    setEditable (false, allowed, false);
+    setTooltip (allowed ? ko ("끌어서 바꾸기, 두 번 눌러 적기") : ko ("끌어서 바꾸기"));
+}
+
 void NumberField::showValue()
 {
     setText (juce::String (value) + suffix, juce::dontSendNotification);

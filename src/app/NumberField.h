@@ -22,6 +22,10 @@ public:
     /** 범위를 바꾼다. 지금 값이 벗어나면 안으로 넣는다 (알리지 않는다). */
     void setRange (int newMinimum, int newMaximum);
 
+    /** 두 번 눌러 숫자를 적을 수 있는지 (기본은 된다). 연주 화면 가까이에 두는 칸은 끈다:
+        글자 칸에 커서가 있는 동안에는 연주가 멈추므로, 끌기로만 바꾼다. */
+    void setTypingAllowed (bool allowed);
+
     /** 끌거나 적어서 값을 바꿨을 때 불린다. */
     std::function<void (int)> onValueChange;
 
