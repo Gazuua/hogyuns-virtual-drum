@@ -12,7 +12,7 @@
 #include "core/TempoFit.h"
 
 /** 악기마다 박자가 어땠는지 한 줄씩 보여 준다: 가운데(0)가 박, 왼쪽이 빠름, 오른쪽이 늦음.
-    띠는 타격의 가운데 80%가 놓인 범위이고, 흰 눈금은 가운뎃값이다. 오른쪽에 치우침(가운뎃값)과 흩어짐을 숫자로 적는다. */
+    띠는 타격의 80%가 놓인 범위(가운데 80%)이고, 흰 눈금은 중앙값이다. 오른쪽에 치우침(중앙값)과 흩어짐을 숫자로 적는다. */
 class TimingRows final : public juce::Component
 {
 public:
@@ -30,7 +30,8 @@ private:
 };
 
 /** 곡이 흐르는 동안 박자가 어떻게 변했는지 보여 준다: 가로는 곡의 시간, 세로는 빠름(아래)과 늦음(위).
-    점은 타격 하나하나, 선은 구간(네 마디)마다의 가운뎃값, 띠는 그 구간의 가운데 80%다. */
+    점은 타격 하나하나, 선은 구간(네 마디)마다의 중앙값, 띠는 그 구간의 80% 범위다.
+    누르면 그 구간을 고르고(끌면 여러 구간), 두 번 누르면 그 구간을 연습한다. 고른 구간은 연습하거나 영상으로 만든다. */
 class FlowChart final : public juce::Component
 {
 public:
@@ -47,8 +48,9 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 
-    /** 끌어서 고른 구간 (이어진 칸들의 처음과 끝, 곡의 초). 고른 것이 없으면 false. 오른쪽 단추로 푼다. */
+    /** 고른 구간 (이어진 칸들의 처음과 끝, 곡의 초). 고른 것이 없으면 false. 오른쪽 단추, 빈 곳 누르기, Esc로 푼다. */
     bool getSelection (double& startSeconds, double& endSeconds) const;
     void clearSelection();
 
@@ -62,8 +64,8 @@ public:
     /** 마우스가 가리키는 구간이 바뀔 때 불린다. 가리키는 구간이 없으면 nullptr. */
     std::function<void (const hvd::PracticeSection*)> onHover;
 
-    /** 구간을 눌렀을 때 불린다 (끌지 않고 눌렀다 뗀 것). */
-    std::function<void (const hvd::PracticeSection&)> onSectionClicked;
+    /** 구간을 두 번 눌렀을 때 불린다 (바로 연습). */
+    std::function<void (const hvd::PracticeSection&)> onSectionDoubleClicked;
 
 private:
     juce::Rectangle<float> plotArea() const;
@@ -103,7 +105,14 @@ public:
     /** 보이는 연주의 흐름 그래프에서 구간을 고르고, 그것이 로그의 어느 시각인지 알려 준다 (검사용).
         영상으로 만들 때와 같은 계산이다. 못 고르면 false. */
     bool selectSections (int fromSection, int toSection, double& logStart, double& logEnd);
-    juce::String getVideoButtonText() const    { return videoButton.getButtonText(); }
+    juce::String getVideoButtonText()          { return videoButton.getMainButton().getButtonText(); }
+
+    /** 고른 구간이 있으면 보이는 [구간 연습]이 있는지 (검사용). */
+    bool canPracticeSelection() const          { return practiceButton.isVisible(); }
+
+    /** 영상 방향: [영상 만들기 | 가로 ▾]의 메뉴와 같은 일 (설정 "videoPortrait", 반주·녹음 화면과 함께 쓴다). */
+    void setVideoPortrait (bool portrait);
+    bool showsVideoPortrait() const            { return shownPortrait; }
 
 private:
     struct Row
@@ -151,9 +160,11 @@ private:
     void showTake (int index);
     void showHover (const hvd::PracticeSection* section);
 
-    /** 고른 연주의 곡을 반주로 열고 그 구간을 반복하게 해 둔 뒤 연주 화면으로 넘어간다. */
-    void practiceSection (const hvd::PracticeSection& section);
+    /** 고른 연주의 곡을 반주로 열고 그 구간(곡의 초)을 반복하게 해 둔 뒤 연주 화면으로 넘어간다. */
+    void practiceRange (double startSeconds, double endSeconds);
     juce::Rectangle<int> detailArea() const;
+    int listWidth() const;
+    juce::Rectangle<int> listPanel;
     DetailLayout layoutDetail() const;
 
     Session& session;
@@ -174,8 +185,9 @@ private:
     void makeScore();
 
     juce::Label countLabel, hoverLabel, videoLabel;
-    juce::TextButton videoButton, scoreButton;
-    juce::ToggleButton portraitToggle;
+    juce::TextButton scoreButton, practiceButton;
+    ui::SplitButton videoButton;    // [영상 만들기 | 가로 ▾]
+    bool shownPortrait = false;
     juce::ListBox list;
     ui::IconButton reloadButton { ui::IconButton::Icon::refresh, ko ("새로 고침") };
     ui::IconButton folderButton { ui::IconButton::Icon::folder, ko ("연주 로그 폴더 열기") };

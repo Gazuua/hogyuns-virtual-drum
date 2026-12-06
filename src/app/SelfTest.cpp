@@ -8,6 +8,7 @@
 #include "MusicFile.h"
 #include "PlayLog.h"
 #include "PracticePage.h"
+#include "TrackPage.h"
 #include "ScoreCheck.h"
 #include "ScoreDemo.h"
 #include "SelfTestChecks.h"
@@ -539,9 +540,10 @@ void DrumApplication::runSelfTest (const juce::String& reportPath, bool pretendN
         practice.tick();
         const auto pickedText = practice.getVideoButtonText();
         test->expect (headless->createComponentSnapshot (headless->getLocalBounds(), true, 1.0f).isValid(), "practice page draws the picked sections");
+        test->expect (practice.canPracticeSelection(), "picked sections offer [practice the sections] instead of leaving the page at once");
         test->expect (practice.escapePressed(), "escape clears the picked sections");
         practice.tick();
-        test->expect (pickedText != practice.getVideoButtonText(), "the video button tells a section clip from the whole take");
+        test->expect (pickedText != practice.getVideoButtonText() && ! practice.canPracticeSelection(), "the video button tells a section clip from the whole take");
 
         // 13. 영상 만들기: 로그의 첫 연주 3초를 영상으로 만들어 본다 (로그 읽기, 소리 다시 내기, 그림, MP4 쓰기).
         // 이 검사가 남긴 로그에서 첫 타격을 찾아 그 앞뒤를 쓴다.
@@ -605,48 +607,31 @@ void DrumApplication::checkTrainerLaps (SelfTest& test, Session& s)
 
 void DrumApplication::checkPortraitToggles (SelfTest& test)
 {
+    // 영상 방향(가로 · 세로)은 반주·녹음 화면 [녹화 | 가로 ▾]와 연습 기록 화면 [영상 만들기 | 가로 ▾]의 메뉴가 같은 설정 하나를 쓴다.
     auto& session = headless->getSession();
-    auto& trackPage = headless->getPage (MainComponent::pageIndexFromName ("track"));
-    auto& practicePage = headless->getPage (MainComponent::pageIndexFromName ("practice"));
+    auto* trackPage = dynamic_cast<TrackPage*> (&headless->getPage (MainComponent::pageIndexFromName ("track")));
+    auto* practicePage = dynamic_cast<PracticePage*> (&headless->getPage (MainComponent::pageIndexFromName ("practice")));
     test.report << "\n[portrait toggles]\n";
 
-    const auto toggleOf = [] (juce::Component& page) -> juce::ToggleButton*
+    if (trackPage == nullptr || practicePage == nullptr)
     {
-        for (auto* child : page.getChildren())
-            if (auto* toggle = dynamic_cast<juce::ToggleButton*> (child); toggle != nullptr && toggle->getButtonText() == ko ("세로"))
-                return toggle;
-
-        return nullptr;
-    };
-
-    auto* onTrack = toggleOf (trackPage);
-    auto* onPractice = toggleOf (practicePage);
-
-    if (onTrack == nullptr || onPractice == nullptr)
-    {
-        test.expect (false, "both pages have a portrait toggle");
+        test.expect (false, "both pages choose the video orientation");
         return;
     }
 
     const auto before = static_cast<bool> (session.getSetting ("videoPortrait", false));
 
-    // 사용자가 누른 것처럼: 체크를 바꾸고 누름 처리를 부른다.
-    const auto click = [] (juce::ToggleButton& toggle)
-    {
-        toggle.setToggleState (! toggle.getToggleState(), juce::dontSendNotification);
-        toggle.onClick();
-    };
-
+    // 사용자가 메뉴에서 고른 것처럼
     headless->showPage (MainComponent::pageIndexFromName ("track"));
-    click (*onTrack);
+    trackPage->setVideoPortrait (! before);
     headless->showPage (MainComponent::pageIndexFromName ("practice"));
-    practicePage.tick();
-    test.expect (onPractice->getToggleState() == ! before, "the practice page follows a portrait change made on the track page");
+    practicePage->tick();
+    test.expect (practicePage->showsVideoPortrait() == ! before, "the practice page follows a portrait change made on the track page");
 
-    click (*onPractice);
+    practicePage->setVideoPortrait (before);
     headless->showPage (MainComponent::pageIndexFromName ("track"));
-    trackPage.tick();
-    test.expect (onTrack->getToggleState() == before, "the track page follows a portrait change made on the practice page");
+    trackPage->tick();
+    test.expect (trackPage->showsVideoPortrait() == before, "the track page follows a portrait change made on the practice page");
 
     session.setSetting ("videoPortrait", before);    // 검사가 바꾼 설정을 되돌린다
 }

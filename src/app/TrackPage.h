@@ -20,7 +20,7 @@ private:
     int shownCount = -1;
 };
 
-/** 반주, 녹음, MIDI(친 것을 기록해 다시 듣기·내보내기), 박자 연습 화면. */
+/** 반주, 녹음 · 녹화, MIDI 기록(친 것을 기록해 다시 듣기 · 내보내기), 박자 연습 화면. */
 class TrackPage final : public ui::Page,
                         public juce::FileDragAndDropTarget,
                         private juce::ChangeListener
@@ -31,6 +31,10 @@ public:
 
     void tick() override;
     void toggleVideo();
+
+    /** 영상 방향: 녹화 버튼의 ▾ 메뉴와 같은 일 (설정 "videoPortrait", 연습 기록 화면과 함께 쓴다). */
+    void setVideoPortrait (bool portrait);
+    bool showsVideoPortrait() const;
     void resized() override;
     void paint (juce::Graphics&) override;
 
@@ -60,22 +64,25 @@ private:
 
     // 반주
     juce::Label trackTitle, trackName, timeLabel, gainCaption, speedCaption, loopLabel, trainLabel, dropLabel;
-    juce::TextButton openButton, playButton, rewindButton, unloadButton, loopStartButton, loopEndButton;
+    juce::TextButton openButton, playButton, rewindButton, loopStartButton, loopEndButton;
+    ui::IconButton unloadButton { ui::Icon::close, {} };    // 곡 빼기
     juce::ToggleButton loopToggle, trainToggle, drumlessToggle;    // 구간 반복, 속도 올리기, 드럼 빼기
     juce::Slider gainSlider, speedSlider;
     TrackBar bar;
 
-    // 속도 올리기 설정: 시작, 끝, 올림 폭, 기준 (퍼센트)
+    // 속도 올리기 설정: 시작, 목표, 단계(한 번에 올리는 폭), 통과(박에 맞음 기준) (퍼센트)
     std::array<juce::Label, 4> trainCaptions;
     ui::NumberField trainStart { 50, 150, "%", 3.0f, true }, trainTarget { 50, 150, "%", 3.0f, true },
                     trainStep { 1, 25, "%", 8.0f, true }, trainPass { 50, 100, "%", 4.0f, true };
 
-    // 녹음
+    // 녹음 · 녹화
     juce::Label recordTitle, recordLabel;
-    juce::TextButton recordButton, videoButton, recordFolderButton;
-    juce::ToggleButton recordTrackToggle, portraitToggle;
+    juce::TextButton recordButton, recordFolderButton;
+    ui::SplitButton videoButton;    // [● 녹화 | 가로 ▾]
+    juce::ToggleButton recordTrackToggle;
+    bool shownPortrait = false;
 
-    // MIDI
+    // MIDI 기록
     juce::Label takeTitle, takeLabel;
     juce::TextButton takeRecordButton, takePlayButton, takeExportButton, takeImportButton;
 

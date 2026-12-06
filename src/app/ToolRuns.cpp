@@ -4,6 +4,8 @@
 
 #include "CommandLine.h"
 #include "ComponentGallery.h"
+#include "MixerPage.h"
+#include "PracticePage.h"
 #include "ScoreDemo.h"
 #include "ScoreFile.h"
 #include "ScorePage.h"
@@ -280,6 +282,19 @@ void DrumApplication::makeScoreSheet (const juce::String& reportPath, const juce
     finishScoreVideo (failure.isEmpty() ? 0 : 1);
 }
 
+/** 그 화면이 Page 종류이면 일을 시키고 true. */
+template <typename PageType, typename Action>
+static bool pageAs (juce::Component& page, Action&& action)
+{
+    if (auto* typed = dynamic_cast<PageType*> (&page))
+    {
+        action (*typed);
+        return true;
+    }
+
+    return false;
+}
+
 void DrumApplication::applyScreenshotStates (int pageIndex)
 {
     auto& page = headless->getPage (pageIndex);
@@ -313,6 +328,15 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
             done = previewLamp (state);    // 윗줄 가운데 상태 등 (보기): 받아 적는 중 + 하나 더, 한 마디 세는 중, 영상 만드는 중
         else if (state == "hover")
             done = hoverOnScore (page);    // 악보를 고치는 중에 마우스를 빈 칸에 올린 모습 (놓일 음표와 악기 이름)
+        else if (state == "effects")
+            done = pageAs<MixerPage> (page, [] (MixerPage& mixer) { mixer.setEffectsShown (true); });    // 믹서의 이펙트 칸을 펼친다
+        else if (state == "pick")
+            done = pageAs<PracticePage> (page, [] (PracticePage& practice)    // 연습 기록의 흐름 그래프에서 구간 둘을 고른 모습
+            {
+                double from = 0.0, to = 0.0;
+                practice.selectSections (1, 2, from, to);
+                practice.tick();
+            });
         else if (auto& track = headless->getSession().getTrack(); state == "loop" && track.getLength() > 0.0)
             done = (track.setLoop (track.getLength() * 0.25, track.getLength() * 0.45, true), true);    // 찍는 자리(3분의 1)를 걸친 구간을 반복한다
 

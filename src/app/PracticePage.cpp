@@ -4,16 +4,15 @@
 #include <cmath>
 
 #include "ScoreImport.h"
+#include "VideoOrientation.h"
 #include "core/PadKinds.h"
 
 namespace
 {
 
-constexpr int listWidth = 280;
+constexpr int maxListWidth = 280;
 constexpr int listRowHeight = 44;
-constexpr int videoButtonWidth = 104;    // 제목 줄의 [영상 만들기]
-constexpr int portraitToggleWidth = 64;   // 그 왼쪽의 [세로]
-constexpr int scoreButtonWidth = 92;      // 그 왼쪽의 [악보 만들기]
+constexpr int whenWidth = 120;           // 제목 줄 오른쪽 끝의 친 때
 constexpr float axisMs = 80.0f;     // 악기별 줄의 가로 범위: ±80ms
 constexpr float chartMs = 70.0f;    // 흐름의 세로 범위: ±70ms
 constexpr int minSectionHits = 3;   // 타격이 이보다 적은 구간은 그리지 않는다
@@ -252,13 +251,13 @@ void FlowChart::paint (juce::Graphics& g)
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xOf (section.startSeconds), plot.getY(), xOf (section.endSeconds), plot.getBottom()));
     }
 
-    // 끌어서 고른 구간 (영상으로 만들 곳)
+    // 고른 구간 (연습하거나 영상으로 만들 곳): 옅은 흰 면과 양 끝의 흰 선 (고름은 중성 흰색)
     if (double from = 0.0, to = 0.0; getSelection (from, to))
     {
         const auto area = juce::Rectangle<float>::leftTopRightBottom (xOf (from), plot.getY(), xOf (to), plot.getBottom());
-        g.setColour (ui::theme().accent.withAlpha (0.16f));
+        g.setColour (ui::theme().on.withAlpha (0.10f));
         g.fillRect (area);
-        g.setColour (ui::theme().accent.withAlpha (0.8f));
+        g.setColour (ui::theme().on.withAlpha (0.85f));
         g.fillRect (area.withWidth (1.5f));
         g.fillRect (area.withLeft (area.getRight() - 1.5f));
     }
@@ -301,7 +300,7 @@ void FlowChart::mouseMove (const juce::MouseEvent& event)
     if (found != hovered)
     {
         hovered = found;
-        setMouseCursor (found >= 0 && onSectionClicked != nullptr ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        setMouseCursor (found >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
 
         if (onHover != nullptr)
@@ -417,12 +416,25 @@ void FlowChart::mouseDrag (const juce::MouseEvent& event)
 
 void FlowChart::mouseUp (const juce::MouseEvent& event)
 {
-    // 끌지 않고 눌렀다 뗐으면 그 구간을 누른 것이다.
-    if (! dragging && pressed >= 0 && sectionAt (event.position.x, false) == pressed && onSectionClicked != nullptr)
-        onSectionClicked (sections[static_cast<std::size_t> (pressed)]);
+    // 끌지 않고 눌렀다 뗐으면 그 구간 하나를 고른다 (곡을 열거나 화면을 넘기지 않는다). 빈 곳을 누르면 푼다.
+    if (! dragging && ! event.mods.isPopupMenu() && plotArea().contains (event.position))
+    {
+        if (pressed >= 0 && sectionAt (event.position.x, false) == pressed)
+            setSelection (pressed, pressed);
+        else if (pressed < 0)
+            clearSelection();
+    }
 
     pressed = -1;
     dragging = false;
+}
+
+void FlowChart::mouseDoubleClick (const juce::MouseEvent& event)
+{
+    // 두 번 누르면 그 구간을 바로 연습한다.
+    if (const auto section = sectionAt (event.position.x, false);
+        plotArea().contains (event.position) && section >= 0 && onSectionDoubleClicked != nullptr)
+        onSectionDoubleClicked (sections[static_cast<std::size_t> (section)]);
 }
 
 void FlowChart::mouseExit (const juce::MouseEvent&)
@@ -446,6 +458,7 @@ PracticePage::PracticePage (Session& sessionToUse)
     list.setModel (this);
     list.setRowHeight (listRowHeight);
     list.setOutlineThickness (0);
+    list.setColour (juce::ListBox::backgroundColourId, juce::Colour());    // 칸 바탕이 비치게
     ui::noFocus (list);
     addAndMakeVisible (list);
 
@@ -462,31 +475,50 @@ PracticePage::PracticePage (Session& sessionToUse)
     addAndMakeVisible (timingRows);
     addAndMakeVisible (flowChart);
     flowChart.onHover = [this] (const hvd::PracticeSection* section) { showHover (section); };
-    flowChart.onSectionClicked = [this] (const hvd::PracticeSection& section) { practiceSection (section); };
+    flowChart.onSectionDoubleClicked = [this] (const hvd::PracticeSection& section) { practiceRange (section.startSeconds, section.endSeconds); };
     flowChart.onSelectionChanged = [this]
     {
         updateVideo();
         showHover (nullptr);
+        resized();    // [구간 연습]이 나타나거나 사라진다
     };
 
     ui::setupLabel (*this, hoverLabel, {}, ui::Text::caption);
+
+    // 고른 구간 연습: 곡을 열고 그 구간을 반복하게 한 뒤 연주 화면으로 (그래프를 누르기만 해서는 넘어가지 않는다)
+    ui::setupButton (*this, practiceButton, ko ("구간 연습"), [this]
+    {
+        if (double from = 0.0, to = 0.0; flowChart.getSelection (from, to))
+            practiceRange (from, to);
+    });
+    ui::setButtonIcon (practiceButton, ui::Icon::loop);
+    practiceButton.setTooltip (ko ("고른 구간을 반복으로 걸고 연주 화면으로 · 그래프를 두 번 눌러도 됨"));
+    practiceButton.setVisible (false);
     showHover (nullptr);
 
-    ui::setupButton (*this, videoButton, ko ("영상 만들기"), [this] { toggleVideo(); });
-    videoButton.setTooltip (ko ("이 연주를 드럼 그림과 소리로 다시 만들어 녹음 폴더에 MP4로 저장. 흐름 그래프를 끌어 구간을 고르면 그 구간만"));
-    ui::setupToggle (*this, portraitToggle, ko ("세로"), [this] { session.setSetting ("videoPortrait", portraitToggle.getToggleState()); },
-                     static_cast<bool> (session.getSetting ("videoPortrait", false)));
-    portraitToggle.setTooltip (ko ("세로로 긴 영상(1080 x 1920)으로 만든다"));
+    videoButton.onClick = [this] { toggleVideo(); };
+    videoButton.onMenu = [this] { videoorientation::showMenu (session, *videoButton.getMenuTarget(), [this] { updateVideo(); }); };
+    videoButton.setIcon (ui::Icon::video);
+    videoButton.setTooltips (ko ("이 연주를 MP4로 · 그래프에서 구간을 고르면 그 구간만"), ko ("영상 방향"));
+    shownPortrait = videoorientation::isPortrait (session);
+    videoButton.setMenuText ({}, videoorientation::label (shownPortrait));
+    addChildComponent (videoButton);
     ui::setupButton (*this, scoreButton, ko ("악보 만들기"), [this] { makeScore(); });
-    scoreButton.setTooltip (ko ("이 연주를 박자에 맞춰 악보로 만듭니다"));
+    ui::setButtonIcon (scoreButton, ui::Icon::note);
+    scoreButton.setTooltip (ko ("이 연주를 박자에 맞춰 악보로"));
     ui::setupLabel (*this, videoLabel, {}, ui::Text::caption);
     videoLabel.setJustificationType (juce::Justification::centredRight);
     updateVideo();
 }
 
+int PracticePage::listWidth() const
+{
+    return juce::jlimit (220, maxListWidth, getWidth() / 4);
+}
+
 juce::Rectangle<int> PracticePage::detailArea() const
 {
-    return getLocalBounds().withTrimmedLeft (listWidth + ui::space::medium);
+    return getLocalBounds().withTrimmedLeft (listWidth() + ui::space::medium);
 }
 
 PracticePage::DetailLayout PracticePage::layoutDetail() const
@@ -505,7 +537,7 @@ PracticePage::DetailLayout PracticePage::layoutDetail() const
     layout.flowCaption = area.removeFromTop (20);
     layout.trend = area.removeFromBottom (20);
     area.removeFromBottom (2);
-    layout.hover = area.removeFromBottom (18);
+    layout.hover = area.removeFromBottom (28);
     area.removeFromBottom (2);
     layout.chart = area;
     return layout;
@@ -513,29 +545,27 @@ PracticePage::DetailLayout PracticePage::layoutDetail() const
 
 void PracticePage::resized()
 {
-    // 왼쪽: 머리 줄(연주 수, 새로 고침, 폴더)과 목록
-    auto left = getLocalBounds().removeFromLeft (listWidth);
+    // 왼쪽 칸: 머리 줄(연주 수, 새로 고침, 폴더)과 목록
+    listPanel = getLocalBounds().removeFromLeft (listWidth());
+    auto left = listPanel.reduced (ui::space::small, ui::space::medium);
     auto header = left.removeFromTop (ui::space::control);
     folderButton.setBounds (header.removeFromRight (ui::space::control));
     reloadButton.setBounds (header.removeFromRight (ui::space::control));
-    countLabel.setBounds (header);
+    countLabel.setBounds (header.withTrimmedLeft (ui::space::small));
     left.removeFromTop (ui::space::tight);
     list.setBounds (left);
 
     const auto layout = layoutDetail();
     const auto showDetail = juce::isPositiveAndBelow (shown, getNumTakes()) && rows[static_cast<std::size_t> (shown)].hasTiming;
 
-    // 제목 줄 오른쪽: [영상 만들기] 그리고 친 때. 그 아랫줄 오른쪽에 만드는 중인지와 결과.
+    // 제목 줄 오른쪽: [악보 만들기] [영상 만들기 | 가로 ▾] 그리고 친 때. 그 아랫줄 오른쪽에 만드는 중인지와 결과.
     const auto hasTake = juce::isPositiveAndBelow (shown, getNumTakes());
-    auto titleRow = layout.title;
-    titleRow.removeFromRight (150 + ui::space::small);
-    videoButton.setBounds (titleRow.removeFromRight (videoButtonWidth));
+    auto titleRow = layout.title.withSizeKeepingCentre (layout.title.getWidth(), ui::space::control);
+    titleRow.removeFromRight (whenWidth + ui::space::small);
+    videoButton.setBounds (titleRow.removeFromRight (videoButton.getIdealWidth()));
     videoButton.setVisible (hasTake);
     titleRow.removeFromRight (ui::space::small);
-    portraitToggle.setBounds (titleRow.removeFromRight (portraitToggleWidth));
-    portraitToggle.setVisible (hasTake);
-    titleRow.removeFromRight (ui::space::small);
-    scoreButton.setBounds (titleRow.removeFromRight (scoreButtonWidth));
+    scoreButton.setBounds (titleRow.removeFromRight (ui::idealButtonWidth (scoreButton)));
     scoreButton.setVisible (hasTake);
     videoLabel.setBounds (layout.subtitle.withTrimmedLeft (layout.subtitle.getWidth() / 2));
     videoLabel.setVisible (hasTake);
@@ -545,12 +575,27 @@ void PracticePage::resized()
     hoverLabel.setVisible (showDetail);
     timingRows.setBounds (layout.rows);
     flowChart.setBounds (layout.chart);
-    hoverLabel.setBounds (layout.hover.withTrimmedLeft (40));
+
+    // 그래프 아래 줄: 마우스를 올린 구간의 수치, 또는 고른 구간과 [구간 연습]
+    double from = 0.0, to = 0.0;
+    const auto picked = showDetail && flowChart.getSelection (from, to);
+    auto hoverRow = layout.hover.withTrimmedLeft (40);
+    practiceButton.setVisible (picked);
+
+    if (picked)
+    {
+        const auto width = ui::idealButtonWidth (practiceButton);
+        practiceButton.setBounds (hoverRow.removeFromRight (width).withSizeKeepingCentre (width, 26));
+        hoverRow.removeFromRight (ui::space::small);
+    }
+
+    hoverLabel.setBounds (hoverRow);
 }
 
 void PracticePage::paint (juce::Graphics& g)
 {
-    // 오른쪽: 고른 연주
+    // 왼쪽 목록 칸과 오른쪽 고른 연주
+    ui::fillPanel (g, listPanel);
     const auto panel = detailArea();
     ui::fillPanel (g, panel);
 
@@ -569,8 +614,8 @@ void PracticePage::paint (juce::Graphics& g)
     g.setColour (ui::theme().textMuted);
     g.setFont (ui::font (ui::type::caption));
     auto title = layout.title;
-    g.drawText (whenLine, title.removeFromRight (150), juce::Justification::centredRight);
-    title.removeFromRight (videoButtonWidth + portraitToggleWidth + scoreButtonWidth + ui::space::small * 4);
+    g.drawText (whenLine, title.removeFromRight (whenWidth), juce::Justification::centredRight);
+    title.setRight (scoreButton.getX() - ui::space::small);
 
     g.setColour (ui::theme().text);
     g.setFont (ui::font (ui::type::section, true));
@@ -631,7 +676,7 @@ void PracticePage::paint (juce::Graphics& g)
 
 void PracticePage::paintLegend (juce::Graphics& g, juce::Rectangle<int> area) const
 {
-    // 오른쪽 위의 범례 하나: 띠 = 가운데 80%, 눈금 = 가운뎃값, 점 = 타격, 옅은 칸 = 박에 맞음
+    // 오른쪽 위의 범례 하나: 띠 = 80% 범위, 눈금 = 중앙값, 점 = 타격, 옅은 칸 = 박에 맞음
     const auto& t = ui::theme();
     const auto font = ui::font (ui::type::caption);
     g.setFont (font);
@@ -642,7 +687,7 @@ void PracticePage::paintLegend (juce::Graphics& g, juce::Rectangle<int> area) co
         juce::String text;
     };
 
-    const Entry entries[] = { { 0, ko ("가운데 80%") }, { 1, ko ("가운뎃값") }, { 2, ko ("타격") },
+    const Entry entries[] = { { 0, ko ("80% 범위") }, { 1, ko ("중앙값") }, { 2, ko ("타격") },
                               { 3, ko ("박에 맞음 ") + ui::plusMinus() + ui::formatMs (ui::timing::onBeatMs) } };
 
     for (int i = static_cast<int> (std::size (entries)) - 1; i >= 0; --i)
@@ -810,10 +855,14 @@ void PracticePage::paintListBoxItem (int rowNumber, juce::Graphics& g, int width
 
     const auto& row = rows[static_cast<std::size_t> (rowNumber)];
 
+    // 고른 줄: 회색 바탕과 왼쪽 흰 막대 (킷 화면의 패드 목록과 같다)
     if (rowIsSelected)
     {
-        g.setColour (ui::theme().selection);
-        g.fillRoundedRectangle (juce::Rectangle<int> (0, 0, width, height).reduced (2, 1).toFloat(), juce::jmax (3.0f, ui::theme().controlRadius - 2.0f));
+        const auto rowArea = juce::Rectangle<int> (0, 0, width, height).reduced (2, 1).toFloat();
+        g.setColour (ui::theme().select);
+        g.fillRoundedRectangle (rowArea, ui::theme().radius.control);
+        g.setColour (ui::theme().on);
+        g.fillRoundedRectangle (rowArea.withWidth (3.0f).reduced (0.0f, 8.0f), 1.5f);
     }
 
     // 두 줄: 위에 곡 이름, 아래에 언제 · 타격 수. 오른쪽에 박에 맞은 비율.
@@ -863,7 +912,7 @@ void PracticePage::showTake (int index)
     whenLine = ui::formatWhen (take.time, now);
 
     const auto dot = ui::separator();
-    subtitleText = ko ("곡의 ") + ui::formatMinutes (take.firstSeconds) + " ~ " + ui::formatMinutes (take.lastSeconds);
+    subtitleText = ui::formatMinutes (take.firstSeconds) + " ~ " + ui::formatMinutes (take.lastSeconds);
 
     if (take.numByKey > 0)    subtitleText << dot << ko ("키보드 ") << ui::withCommas (take.numByKey) << ko ("타");
     if (take.numByMouse > 0)  subtitleText << dot << ko ("마우스 ") << ui::withCommas (take.numByMouse) << ko ("타");
@@ -879,7 +928,7 @@ void PracticePage::showTake (int index)
         subtitleText << dot << ko ("리듬 게임");
 
     if (take.numRolled > 0)
-        subtitleText << dot << ko ("이어 친 ") << take.numRolled << ko ("타는 뺌");
+        subtitleText << dot << ko ("누른 채 이어진 ") << take.numRolled << ko ("타 뺌");
 
     if (row.hasTiming)
     {
@@ -888,8 +937,8 @@ void PracticePage::showTake (int index)
 
         tiles[0] = { ko ("타격"), ui::withCommas (take.numPlayed), ko ("초당 ") + juce::String (take.numPlayed / span, 1) + ko ("타") };
         tiles[1] = { ko ("박에 맞음"), ui::formatPercent (all.withinPercent), ui::plusMinus() + ui::formatMs (ui::timing::onBeatMs) + ko (" 안") };
-        tiles[2] = { ko ("치우침"), ui::formatLean (all.medianMs), ko ("가운뎃값"), isCentred (all.medianMs) };
-        tiles[3] = { ko ("흩어짐"), ui::plusMinus() + ui::formatMs (all.spreadMs()), ko ("가운데 80%") };
+        tiles[2] = { ko ("치우침"), ui::formatLean (all.medianMs), ko ("중앙값"), isCentred (all.medianMs) };
+        tiles[3] = { ko ("흩어짐"), ui::plusMinus() + ui::formatMs (all.spreadMs()), ko ("80%가 이 안") };
 
         timingRows.setStats (row.report.groups);
 
@@ -940,8 +989,9 @@ void PracticePage::showHover (const hvd::PracticeSection* section)
         juce::String text;
 
         if (double from = 0.0, to = 0.0; flowChart.getSelection (from, to))
-            text << ui::formatMinutes (from) << " ~ " << ui::formatMinutes (to) << ko (" 고름") << ui::separator()
-                 << ko ("[구간 영상]으로 저장") << ui::separator() << ko ("오른쪽 단추로 풀기");
+            text << ui::formatMinutes (from) << " ~ " << ui::formatMinutes (to) << ko (" 고름") << ui::separator() << ko ("풀기 Esc");
+        else if (flowChart.getNumSections() > 0)
+            text << ko ("구간을 누르면 고르기 · 끌면 여러 구간 · 두 번 누르면 연습");
 
         hoverLabel.setText (text, juce::dontSendNotification);
         return;
@@ -956,7 +1006,7 @@ void PracticePage::showHover (const hvd::PracticeSection* section)
         text << dot << ko ("치우침 ") << ui::formatLean (stats.medianMs) << dot << ko ("흩어짐 ") << ui::plusMinus() << ui::formatMs (stats.spreadMs())
              << dot << ko ("박에 맞음 ") << ui::formatPercent (stats.withinPercent);
 
-    text << dot << ko ("누르면 이 구간 연습") << dot << ko ("끌면 영상으로 만들 구간");
+    text << dot << ko ("누르면 고르기") << dot << ko ("두 번 누르면 연습");
     hoverLabel.setText (text, juce::dontSendNotification);
 }
 
@@ -992,10 +1042,23 @@ void PracticePage::updateVideo()
     const auto text = making ? ko ("영상 만드는 중 ") + ui::formatPercent (session.getVideoProgress() * 100.0) : session.getVideoMessage();
 
     double from = 0.0, to = 0.0;
-    videoButton.setButtonText (making ? ko ("취소") : flowChart.getSelection (from, to) ? ko ("구간 영상") : ko ("영상 만들기"));
+    const auto buttonText = making ? ko ("취소") : flowChart.getSelection (from, to) ? ko ("구간 영상") : ko ("영상 만들기");
 
-    // [세로]는 반주·녹음 화면에도 있다. 거기서 바꾼 것을 따라간다.
-    portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
+    if (videoButton.getMainButton().getButtonText() != buttonText)
+    {
+        videoButton.setText (buttonText);
+        videoButton.setIcon (making ? std::optional<ui::Icon>() : std::optional<ui::Icon> (ui::Icon::video));
+
+        if (isShowing() || getWidth() > 0)
+            resized();
+    }
+
+    // 영상 방향은 반주·녹음 · 악보 화면에도 있다. 거기서 바꾼 것을 따라간다.
+    if (const auto portrait = videoorientation::isPortrait (session); portrait != shownPortrait)
+    {
+        shownPortrait = portrait;
+        videoButton.setMenuText ({}, videoorientation::label (portrait));
+    }
 
     if (text != videoLabel.getText())
     {
@@ -1059,7 +1122,13 @@ void PracticePage::toggleVideo()
         ui::showMessage (ko ("영상을 만들지 못했습니다"), error, ui::NoticeKind::warning);
 }
 
-void PracticePage::practiceSection (const hvd::PracticeSection& section)
+void PracticePage::setVideoPortrait (bool portrait)
+{
+    videoorientation::setPortrait (session, portrait);
+    updateVideo();
+}
+
+void PracticePage::practiceRange (double startSeconds, double endSeconds)
 {
     if (! juce::isPositiveAndBelow (shown, static_cast<int> (rows.size())))
         return;
@@ -1081,8 +1150,8 @@ void PracticePage::practiceSection (const hvd::PracticeSection& section)
     // 곡을 연 직후에는 재생기가 곡을 아직 받지 않았을 수 있으나, 구간과 위치는 재생기가 받는 즉시 쓴다.
     auto& track = session.getTrack();
     track.setPlaying (false);
-    track.setLoop (section.startSeconds, section.endSeconds, true);
-    track.seek (section.startSeconds);
+    track.setLoop (startSeconds, endSeconds, true);
+    track.seek (startSeconds);
 
     if (showPageNamed != nullptr)
         showPageNamed ("play");

@@ -1,5 +1,7 @@
 #include "TrackPage.h"
 
+#include "VideoOrientation.h"
+
 namespace
 {
 
@@ -71,10 +73,14 @@ TrackPage::TrackPage (Session& sessionToUse)
     dropLabel.setJustificationType (juce::Justification::centred);
 
     ui::setupButton (*this, openButton, ko ("열기"), [this] { transport::chooseAndLoad (session, chooser, [this] { refresh(); }); });
+    ui::setButtonIcon (openButton, ui::Icon::folder);
     openButton.setTooltip (ko ("반주로 쓸 음악 파일 열기"));
     ui::setupButton (*this, playButton, {}, [this] { transport::togglePlay (session); refresh(); });
     ui::setupButton (*this, rewindButton, ko ("처음으로"), [this] { transport::rewind (session); });
-    ui::setupButton (*this, unloadButton, ko ("닫기"), [this] { session.unloadTrack(); });
+    ui::setButtonIcon (rewindButton, ui::Icon::toStart);
+    unloadButton.setTooltip (ko ("곡 빼기"));
+    unloadButton.onClick = [this] { session.unloadTrack(); };
+    addAndMakeVisible (unloadButton);
 
     // 드럼 빼기: 원곡 대신 드럼 뺀 반주로 튼다. 곡을 통째로 다시 읽으므로 잠깐 걸린다.
     ui::setupToggle (*this, drumlessToggle, ko ("드럼 빼기"), [this]
@@ -82,7 +88,7 @@ TrackPage::TrackPage (Session& sessionToUse)
         const ui::WaitCursor wait;
         session.setDrumless (drumlessToggle.getToggleState());
     });
-    drumlessToggle.setTooltip (ko ("원곡의 드럼을 뺀 반주로 튼다. 처음 트는 곡은 반주를 만드는 동안 원곡이 나온다"));
+    drumlessToggle.setTooltip (ko ("드럼 뺀 반주로 재생 · 처음 트는 곡은 반주를 만드는 동안 원곡"));
 
     bar.onSeek = [this] (double seconds) { session.getTrack().seek (seconds); };
     addAndMakeVisible (bar);
@@ -90,6 +96,9 @@ TrackPage::TrackPage (Session& sessionToUse)
     // 반주 음량: 소리에는 바로, 설정 파일에는 마우스를 놓은 뒤에 적는다.
     ui::setupLabel (*this, gainCaption, ko ("반주 음량"), ui::Text::caption);
     ui::setupSlider (*this, gainSlider, 0.0, 1.5, 0.01, 0.7);
+    gainSlider.textFromValueFunction = [] (double value) { return ko ("×") + juce::String (value, 2); };    // 배율은 ×0.70 꼴
+    gainSlider.valueFromTextFunction = [] (const juce::String& text) { return text.retainCharacters ("0123456789.").getDoubleValue(); };
+    gainSlider.updateText();
     gainSlider.onValueChange = [this] { session.setTrackGain (static_cast<float> (gainSlider.getValue())); };
 
     ui::setupLabel (*this, speedCaption, ko ("속도"), ui::Text::caption);
@@ -112,8 +121,8 @@ TrackPage::TrackPage (Session& sessionToUse)
         setLoop (end > track.getLoopStart() ? track.getLoopStart() : 0.0, end, true);
     });
 
-    loopStartButton.setTooltip (ko ("지금 위치를 반복 구간의 시작으로"));
-    loopEndButton.setTooltip (ko ("지금 위치를 반복 구간의 끝으로"));
+    loopStartButton.setTooltip (ko ("지금 자리를 구간 시작으로"));
+    loopEndButton.setTooltip (ko ("지금 자리를 구간 끝으로"));
     ui::setupToggle (*this, loopToggle, ko ("구간 반복"), [this]
     {
         const auto& track = session.getTrack();
@@ -133,12 +142,13 @@ TrackPage::TrackPage (Session& sessionToUse)
 
         updateLoop();
     });
-    trainToggle.setTooltip (ko ("구간을 한 바퀴 돌 때마다 박자를 재어 속도를 올린다"));
+    trainToggle.setTooltip (ko ("구간을 한 바퀴 돌 때마다 박자를 재어 속도 올리기"));
     ui::setupLabel (*this, trainLabel, {}, ui::Text::caption);
 
     // 속도 올리기 설정. 끌어서 바꾸고 두 번 눌러 적는다. 켜 둔 동안 바꿔도 되고, 시작은 다음에 켤 때부터.
-    const char* const captions[] = { "시작", "끝", "올림", "기준" };
-    const char* const tips[] = { "켤 때의 속도", "여기까지 올린다", "한 번에 올리는 폭", "한 바퀴의 박에 맞음이 이 이상이면 올린다" };
+    // 넷 다 퍼센트라 이름으로 가른다: 시작 70% → 목표 100%, 단계 5%, 통과 80% (박에 맞음).
+    const char* const captions[] = { "시작", "목표", "단계", "통과" };
+    const char* const tips[] = { "켤 때 속도", "마지막 속도", "한 번에 올리는 폭", "한 바퀴의 박에 맞음이 이 이상이면 올림" };
     ui::NumberField* const fields[] = { &trainStart, &trainTarget, &trainStep, &trainPass };
     const auto settings = session.getLoopTrainer().getSettings();
     const int values[] = { settings.startPercent, settings.targetPercent, settings.stepPercent, settings.passPercent };
@@ -149,30 +159,34 @@ TrackPage::TrackPage (Session& sessionToUse)
         trainCaptions[i].setTooltip (ko (tips[i]));
         ui::setTextStyle (*fields[i], ui::Text::body);
         fields[i]->setValue (values[i]);
-        fields[i]->setTooltip (ko (tips[i]) + ko (" (끌거나 두 번 눌러 적기)"));
+        fields[i]->setTooltip (ko (tips[i]) + ko (" · 끌기, 두 번 눌러 적기"));
         fields[i]->onValueChange = [this, field = fields[i]] (int) { trainerSettingChanged (*field); };
         addAndMakeVisible (*fields[i]);
     }
 
-    // 녹음
-    ui::setupLabel (*this, recordTitle, ko ("녹음"), ui::Text::section);
+    // 녹음 · 녹화: 녹음은 소리(WAV), 녹화는 드럼 그림과 소리(MP4)
+    ui::setupLabel (*this, recordTitle, ko ("녹음 · 녹화"), ui::Text::section);
     ui::setupButton (*this, recordButton, {}, [this] { toggleRecording(); });
-    recordButton.setTooltip (ko ("드럼 소리를 WAV로 저장. 메트로놈은 빠진다"));
-    ui::setupButton (*this, videoButton, {}, [this] { toggleVideo(); });
-    videoButton.setTooltip (ko ("지금부터 친 것을 드럼 그림과 함께 영상(MP4)으로 저장. 이미 친 연주는 연습 기록에서 만든다"));
+    recordButton.setTooltip (ko ("드럼 소리를 WAV로 저장 · 메트로놈은 빠짐"));
+    videoButton.onClick = [this] { toggleVideo(); };
+    videoButton.onMenu = [this] { videoorientation::showMenu (session, *videoButton.getMenuTarget(), [this] { refresh(); }); };
+    videoButton.setTooltips (ko ("지금부터 친 것을 MP4로 · 이미 친 연주는 연습 기록에서"), ko ("영상 방향"));
+    addAndMakeVisible (videoButton);
     ui::setupButton (*this, recordFolderButton, ko ("폴더 열기"), [this]
     {
         session.getRecordingsFolder().createDirectory();
         session.getRecordingsFolder().revealToUser();
     });
+    ui::setButtonIcon (recordFolderButton, ui::Icon::folder);
+    recordFolderButton.setTooltip (ko ("저장 폴더 열기"));
 
     ui::setupToggle (*this, recordTrackToggle, ko ("반주 포함"), [this] { session.setSetting ("recordTrack", recordTrackToggle.getToggleState()); },
                      static_cast<bool> (session.getSetting ("recordTrack", true)));
     ui::setupLabel (*this, recordLabel, {}, ui::Text::caption);
 
-    // MIDI: 친 것을 기록해 다시 듣거나 MIDI 파일로 내보낸다.
-    ui::setupLabel (*this, takeTitle, "MIDI", ui::Text::section);
-    takeTitle.setTooltip (ko ("친 것을 기록해 다시 듣거나 MIDI 파일로 내보낸다"));
+    // MIDI 기록: 친 것을 기록해 다시 듣거나 MIDI 파일로 내보낸다.
+    ui::setupLabel (*this, takeTitle, ko ("MIDI 기록"), ui::Text::section);
+    takeTitle.setTooltip (ko ("친 것을 기록해 다시 듣거나 MIDI 파일로 내보내기"));
     ui::setupButton (*this, takeRecordButton, {}, [this]
     {
         if (session.isTakeRecording())
@@ -190,26 +204,25 @@ TrackPage::TrackPage (Session& sessionToUse)
     });
 
     ui::setupButton (*this, takeExportButton, ko ("내보내기"), [this] { exportMidi(); });
-    ui::setupButton (*this, takeImportButton, ko ("불러오기"), [this] { importMidi(); });
-    takeExportButton.setTooltip (ko ("기록을 MIDI 파일로 내보내기"));
-    takeImportButton.setTooltip (ko ("MIDI 파일을 기록으로 불러오기"));
+    ui::setupButton (*this, takeImportButton, ko ("가져오기"), [this] { importMidi(); });
+    takeExportButton.setTooltip (ko ("기록을 MIDI 파일로"));
+    takeImportButton.setTooltip (ko ("MIDI 파일을 기록으로"));
     ui::setupLabel (*this, takeLabel, {}, ui::Text::caption);
 
     // 박자 연습
     ui::setupLabel (*this, timingTitle, ko ("박자 연습"), ui::Text::section);
     ui::setupLabel (*this, timingLabel, {}, ui::Text::caption);
-    timingLabel.setTooltip (ko ("메트로놈의 16분음표 자리에서 벗어난 정도. 박에 맞음: ") + ui::plusMinus()
+    timingLabel.setTooltip (ko ("메트로놈의 16분음표 자리에서 벗어난 정도 · 박에 맞음은 ") + ui::plusMinus()
                             + ui::formatMs (ui::timing::onBeatMs) + ko (" 안"));
-    ui::setupButton (*this, timingResetButton, ko ("초기화"), [this] { session.resetTiming(); });
+    ui::setupButton (*this, timingResetButton, ko ("다시 재기"), [this] { session.resetTiming(); });
+    ui::setButtonIcon (timingResetButton, ui::Icon::refresh);
+    timingResetButton.setTooltip (ko ("지금까지 잰 것 지우기"));
     addAndMakeVisible (timingView);
 
-    // 버튼 종류: 재생이 주요, 녹음 계열은 불씨 점(켜지면 녹음 중 모양), 폴더 열기·초기화는 조용한 버튼
+    // 버튼 종류: 재생이 주요, 녹음 계열은 불씨 점(켜지면 녹음 중 모양), 폴더 열기 · 다시 재기는 조용한 버튼
     ui::setButtonKind (playButton, ui::ButtonKind::primary);
     ui::setButtonKind (recordButton, ui::ButtonKind::record);
-    ui::setButtonKind (videoButton, ui::ButtonKind::record);
-    ui::setupToggle (*this, portraitToggle, ko ("세로"), [this] { session.setSetting ("videoPortrait", portraitToggle.getToggleState()); },
-                     static_cast<bool> (session.getSetting ("videoPortrait", false)));
-    portraitToggle.setTooltip (ko ("세로로 긴 영상(1080 x 1920)으로 만든다"));
+    videoButton.setKind (ui::ButtonKind::record);
     ui::setButtonKind (takeRecordButton, ui::ButtonKind::record);
     ui::setButtonKind (recordFolderButton, ui::ButtonKind::quiet);
     ui::setButtonKind (timingResetButton, ui::ButtonKind::quiet);
@@ -228,7 +241,7 @@ void TrackPage::paint (juce::Graphics& g)
     for (const auto& section : sections)
         ui::fillPanel (g, section);
 
-    // 곡이 없을 때의 끌어 놓는 자리 (끌고 들어오면 액센트로)
+    // 곡이 없을 때의 끌어 놓는 자리 (끌고 들어오면 밝은 테두리)
     if (! hasTrack && ! dropZone.isEmpty())
     {
         const auto& t = ui::theme();
@@ -242,11 +255,11 @@ void TrackPage::paint (juce::Graphics& g)
 
         if (dragOver)
         {
-            g.setColour (t.accent.withAlpha (0.10f));
+            g.setColour (t.hover);
             g.fillPath (outline);
         }
 
-        g.setColour (dragOver ? t.accent : t.textFaint.withMultipliedAlpha (0.7f));
+        g.setColour (dragOver ? t.on : t.lineStrong);
         g.fillPath (dashed);
     }
 }
@@ -262,7 +275,8 @@ void TrackPage::resized()
     auto track = sections[0].reduced (ui::space::large, ui::space::medium);
 
     auto row = track.removeFromTop (ui::space::control);
-    trackTitle.setBounds (row.removeFromLeft (56));
+    trackTitle.setBounds (row.removeFromLeft (ui::textWidth (trackTitle) + ui::space::small));
+    row.removeFromLeft (ui::space::small);
 
     if (! hasTrack)
     {
@@ -272,25 +286,30 @@ void TrackPage::resized()
         auto centre = dropZone.withSizeKeepingCentre (dropZone.getWidth(), 24 + ui::space::small + ui::space::control);
         dropLabel.setBounds (centre.removeFromTop (24));
         centre.removeFromTop (ui::space::small);
-        openButton.setBounds (centre.withSizeKeepingCentre (96, ui::space::control));
+        openButton.setBounds (centre.withSizeKeepingCentre (ui::idealButtonWidth (openButton), ui::space::control));
     }
     else
     {
+        // [열기]  곡 이름 [×]  [드럼 빼기]  ……  0:20 / 1:00
         dropZone = {};
-        openButton.setBounds (row.removeFromLeft (72));
-        row.removeFromLeft (ui::space::small);
-        unloadButton.setBounds (row.removeFromLeft (56));
+        openButton.setBounds (row.removeFromLeft (ui::idealButtonWidth (openButton)));
         row.removeFromLeft (ui::space::medium);
-        drumlessToggle.setBounds (row.removeFromLeft (104));
-        row.removeFromLeft (ui::space::small);
-        timeLabel.setBounds (row.removeFromRight (150));
-        trackName.setBounds (row);
+        timeLabel.setBounds (row.removeFromRight (120));
+        row.removeFromRight (ui::space::small);
+        drumlessToggle.setBounds (row.removeFromRight (ui::idealButtonWidth (drumlessToggle) + 4));
+        row.removeFromRight (ui::space::large);
+        const auto nameWidth = juce::jmin (row.getWidth() - ui::space::control - ui::space::tight, ui::textWidth (trackName));
+        trackName.setBounds (row.removeFromLeft (juce::jmax (0, nameWidth)));
+        row.removeFromLeft (ui::space::tight);
+        unloadButton.setBounds (row.removeFromLeft (ui::space::control));
 
         track.removeFromTop (ui::space::medium);
         row = track.removeFromTop (barHeight);
-        playButton.setBounds (row.removeFromLeft (92).withSizeKeepingCentre (92, 30));
+        const auto playWidth = juce::jmax (92, ui::idealButtonWidth (playButton));
+        playButton.setBounds (row.removeFromLeft (playWidth).withSizeKeepingCentre (playWidth, 30));
         row.removeFromLeft (ui::space::small);
-        rewindButton.setBounds (row.removeFromLeft (84).withSizeKeepingCentre (84, 30));
+        const auto rewindWidth = ui::idealButtonWidth (rewindButton);
+        rewindButton.setBounds (row.removeFromLeft (rewindWidth).withSizeKeepingCentre (rewindWidth, 30));
         row.removeFromLeft (ui::space::medium);
         bar.setBounds (row);
 
@@ -305,18 +324,19 @@ void TrackPage::resized()
 
         track.removeFromTop (ui::space::medium);
         row = track.removeFromTop (ui::space::control);
-        loopStartButton.setBounds (row.removeFromLeft (96));
+        loopStartButton.setBounds (row.removeFromLeft (ui::idealButtonWidth (loopStartButton)));
+        row.removeFromLeft (ui::space::tight);
+        loopEndButton.setBounds (row.removeFromLeft (ui::idealButtonWidth (loopEndButton)));
+        row.removeFromLeft (ui::space::large);
+        loopToggle.setBounds (row.removeFromLeft (ui::idealButtonWidth (loopToggle) + 4));
         row.removeFromLeft (ui::space::small);
-        loopEndButton.setBounds (row.removeFromLeft (96));
-        row.removeFromLeft (ui::space::medium);
-        loopToggle.setBounds (row.removeFromLeft (110));
         loopLabel.setBounds (row);
 
-        // 속도 올리기: [켜기] 시작 [70%] 끝 [100%] 올림 [5%] 기준 [80%]  지난 바퀴 결과
+        // 속도 올리기: [켜기] 시작 [70%] 목표 [100%] 단계 [5%] 통과 [80%]  지난 바퀴 결과
         track.removeFromTop (ui::space::medium);
         row = track.removeFromTop (ui::space::control);
-        trainToggle.setBounds (row.removeFromLeft (120));
-        row.removeFromLeft (ui::space::small);
+        trainToggle.setBounds (row.removeFromLeft (ui::idealButtonWidth (trainToggle) + 4));
+        row.removeFromLeft (ui::space::large);
 
         ui::NumberField* const fields[] = { &trainStart, &trainTarget, &trainStep, &trainPass };
 
@@ -331,49 +351,64 @@ void TrackPage::resized()
     }
 
     //==============================================================================
+    // 아래: 높이가 넉넉하면 [녹음 · 녹화] [MIDI 기록]을 한 줄에 두고 박자 연습을 그 아래 전체 폭으로,
+    // 아니면 왼쪽에 둘을 쌓고 오른쪽에 박자 연습. (빈 칸이 크게 남지 않게)
     area.removeFromTop (ui::space::medium);
-    auto left = area.removeFromLeft (area.getWidth() / 2 - ui::space::medium / 2);
-    area.removeFromLeft (ui::space::medium);
+    constexpr int cardHeight = 120;
+    const auto inRow = area.getHeight() - cardHeight - ui::space::medium >= 220;
+    auto left = inRow ? area.removeFromTop (cardHeight) : area.removeFromLeft (area.getWidth() / 2 - ui::space::medium / 2);
+    auto midiCard = inRow ? left.removeFromRight (left.getWidth() / 2 - ui::space::medium / 2) : juce::Rectangle<int>();
 
-    // 녹음 (왼쪽 위)
-    sections[1] = left.removeFromTop (120);
+    if (inRow)
+    {
+        left.removeFromRight (ui::space::medium);
+        area.removeFromTop (ui::space::medium);
+    }
+    else
+    {
+        area.removeFromLeft (ui::space::medium);
+    }
+
+    // 녹음 · 녹화
+    sections[1] = left.removeFromTop (cardHeight);
     auto record = sections[1].reduced (ui::space::large, ui::space::medium);
-    recordTitle.setBounds (record.removeFromTop (26));
+    row = record.removeFromTop (26);
+    recordFolderButton.setBounds (row.removeFromRight (ui::idealButtonWidth (recordFolderButton)).withSizeKeepingCentre (ui::idealButtonWidth (recordFolderButton), 26));
+    recordTitle.setBounds (row);
     record.removeFromTop (ui::space::small);
+
+    // [● 녹음] [반주 포함]   [● 녹화 | 가로 ▾]
     row = record.removeFromTop (ui::space::control);
-    recordButton.setBounds (row.removeFromLeft (96));
-    row.removeFromLeft (ui::space::medium);
-    recordTrackToggle.setBounds (row.removeFromLeft (120));
-    row.removeFromLeft (ui::space::medium);
-    videoButton.setBounds (row.removeFromLeft (96));
-    row.removeFromLeft (ui::space::medium);
-    portraitToggle.setBounds (row.removeFromLeft (72));
-    recordFolderButton.setBounds (row.removeFromRight (84));
+    recordButton.setBounds (row.removeFromLeft (juce::jmax (84, ui::idealButtonWidth (recordButton))));
+    row.removeFromLeft (ui::space::small);
+    recordTrackToggle.setBounds (row.removeFromLeft (ui::idealButtonWidth (recordTrackToggle) + 4));
+    row.removeFromLeft (ui::space::xlarge);
+    videoButton.setBounds (row.removeFromLeft (juce::jmin (row.getWidth(), videoButton.getIdealWidth())));
     record.removeFromTop (ui::space::small);
     recordLabel.setBounds (record.removeFromTop (22));
 
-    // MIDI (왼쪽 아래)
+    // MIDI 기록
     left.removeFromTop (ui::space::medium);
-    sections[2] = left;
+    sections[2] = inRow ? midiCard : left;
     auto take = sections[2].reduced (ui::space::large, ui::space::medium);
     takeTitle.setBounds (take.removeFromTop (26));
     take.removeFromTop (ui::space::small);
     row = take.removeFromTop (ui::space::control);
-    takeRecordButton.setBounds (row.removeFromLeft (96));
+    takeRecordButton.setBounds (row.removeFromLeft (juce::jmax (84, ui::idealButtonWidth (takeRecordButton))));
     row.removeFromLeft (ui::space::small);
-    takePlayButton.setBounds (row.removeFromLeft (96));
+    takePlayButton.setBounds (row.removeFromLeft (juce::jmax (96, ui::idealButtonWidth (takePlayButton))));
     row.removeFromLeft (ui::space::large);
-    takeExportButton.setBounds (row.removeFromLeft (96));
-    row.removeFromLeft (ui::space::small);
-    takeImportButton.setBounds (row.removeFromLeft (96));
+    takeExportButton.setBounds (row.removeFromLeft (ui::idealButtonWidth (takeExportButton)));
+    row.removeFromLeft (ui::space::tight);
+    takeImportButton.setBounds (row.removeFromLeft (ui::idealButtonWidth (takeImportButton)));
     take.removeFromTop (ui::space::small);
     takeLabel.setBounds (take.removeFromTop (22));
 
-    // 박자 연습 (오른쪽)
+    // 박자 연습
     sections[3] = area;
     auto timing = sections[3].reduced (ui::space::large, ui::space::medium);
     row = timing.removeFromTop (26);
-    timingResetButton.setBounds (row.removeFromRight (72));
+    timingResetButton.setBounds (row.removeFromRight (ui::idealButtonWidth (timingResetButton)));
     timingTitle.setBounds (row);
     timing.removeFromTop (ui::space::tight);
     timingLabel.setBounds (timing.removeFromTop (22));
@@ -408,6 +443,7 @@ void TrackPage::refresh()
     updateTrackName();
     drumlessToggle.setToggleState (session.wantsDrumless() || session.isTrackDrumless(), juce::dontSendNotification);
     playButton.setButtonText (transport::playText (session));
+    ui::setButtonIcon (playButton, track.isPlaying() ? ui::Icon::pause : ui::Icon::play);
     updateLoop();
 
     if (! gainSlider.isMouseButtonDown())
@@ -420,15 +456,14 @@ void TrackPage::refresh()
     recordButton.setToggleState (recording, juce::dontSendNotification);    // 녹음 중이면 빨간 바탕
     recordTrackToggle.setEnabled (! recording);
 
-    // 녹화: 누르는 동안 "정지", 영상을 만드는 동안 "취소"
+    // 녹화: 누르는 동안 "정지", 영상을 만드는 동안 "취소". [취소]는 녹음 모양(불씨 점)이 아니라 보조 버튼으로
     const auto marking = session.isVideoMarking();
     const auto cancelling = ! marking && session.isMakingVideo();
-    videoButton.setButtonText (marking ? ko ("정지") : cancelling ? ko ("취소") : ko ("녹화"));
-    videoButton.setToggleState (marking, juce::dontSendNotification);
-
-    // [취소]는 녹음 모양(불씨 점)이 아니라 보조 버튼으로
-    if (const auto kind = cancelling ? ui::ButtonKind::secondary : ui::ButtonKind::record; ui::getButtonKind (videoButton) != kind)
-        ui::setButtonKind (videoButton, kind);
+    videoButton.setText (marking ? ko ("정지") : cancelling ? ko ("취소") : ko ("녹화"));
+    videoButton.setKind (cancelling ? ui::ButtonKind::secondary : ui::ButtonKind::record);
+    videoButton.getMainButton().setToggleState (marking, juce::dontSendNotification);
+    shownPortrait = videoorientation::isPortrait (session);
+    videoButton.setMenuText ({}, videoorientation::label (shownPortrait));
 
     const auto takeRecording = session.isTakeRecording();
     const auto takePlaying = session.isTakePlaying();
@@ -458,7 +493,10 @@ void TrackPage::updateTrackName()
     }
 
     if (trackName.getText() != text)
+    {
         trackName.setText (text, juce::dontSendNotification);
+        resized();    // 이름 뒤의 [×]가 글 끝을 따라간다
+    }
 }
 
 void TrackPage::setLoop (double start, double end, bool enabled)
@@ -490,7 +528,7 @@ void TrackPage::updateLoop()
     const auto hasRange = track.getLoopEnd() > track.getLoopStart();
     loopToggle.setEnabled (hasRange);
     loopToggle.setToggleState (track.isLoopEnabled(), juce::dontSendNotification);
-    loopLabel.setText (hasRange ? ui::formatTime (track.getLoopStart()) + "  ~  " + ui::formatTime (track.getLoopEnd()) : ko ("구간 없음"),
+    loopLabel.setText (hasRange ? ui::formatTime (track.getLoopStart()) + " ~ " + ui::formatTime (track.getLoopEnd()) : ko ("구간 없음"),
                        juce::dontSendNotification);
 
     // 속도 올리기는 구간이 있어야 켠다. 구간을 끄거나 곡을 바꾸면 저절로 꺼진다.
@@ -527,6 +565,17 @@ void TrackPage::filesDropped (const juce::StringArray& files, int, int)
 
     if (isInterestedInFileDrag (files) && transport::load (session, juce::File (files[0])))
         refresh();
+}
+
+void TrackPage::setVideoPortrait (bool portrait)
+{
+    videoorientation::setPortrait (session, portrait);
+    refresh();
+}
+
+bool TrackPage::showsVideoPortrait() const
+{
+    return shownPortrait;
 }
 
 void TrackPage::toggleRecording()
@@ -572,14 +621,14 @@ void TrackPage::exportMidi()
 
 void TrackPage::importMidi()
 {
-    ui::chooseFile (chooser, ko ("불러올 MIDI 파일 고르기"), session.getRecordingsFolder(), "*.mid;*.midi",
+    ui::chooseFile (chooser, ko ("가져올 MIDI 파일 고르기"), session.getRecordingsFolder(), "*.mid;*.midi",
                     juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                     [this] (const juce::File& file)
                     {
                         auto imported = false;
 
                         if (const auto message = session.importTakeFromMidi (file, &imported); message.isNotEmpty())
-                            ui::showMessage (imported ? ko ("MIDI를 불러왔습니다") : ko ("MIDI를 불러오지 못했습니다"), message,
+                            ui::showMessage (imported ? ko ("MIDI를 가져왔습니다") : ko ("MIDI를 가져오지 못했습니다"), message,
                                              imported ? ui::NoticeKind::done : ui::NoticeKind::warning);
                     });
 }
@@ -593,19 +642,27 @@ void TrackPage::tick()
     auto& track = session.getTrack();
     bar.update (session);
 
-    // [세로]는 연습 기록 화면에도 있다. 거기서 바꾼 것을 화면에 들어오자마자 따라간다.
-    portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
+    // 영상 방향은 연습 기록 · 악보 화면에도 있다. 거기서 바꾼 것을 화면에 들어오자마자 따라간다.
+    if (videoorientation::isPortrait (session) != shownPortrait)
+    {
+        shownPortrait = ! shownPortrait;
+        videoButton.setMenuText ({}, videoorientation::label (shownPortrait));
+    }
 
     if (++tickCount % 6 != 0)
         return;
 
-    timeLabel.setText (track.getLength() > 0.0 ? ui::formatTime (track.getPosition()) + " / " + ui::formatTime (track.getLength())
+    // 곡 위치는 화면마다 같은 꼴 "0:20 / 1:00" (0.1초는 구간 글에만)
+    timeLabel.setText (track.getLength() > 0.0 ? ui::formatMinutes (track.getPosition()) + " / " + ui::formatMinutes (track.getLength())
                                                : juce::String(),
                        juce::dontSendNotification);
 
     // 곡이 끝나 저절로 멈췄을 때 버튼 글자를 맞춘다. 다른 화면이 구간을 바꿀 수도 있다.
     if (const auto playText = transport::playText (session); playButton.getButtonText() != playText)
+    {
         playButton.setButtonText (playText);
+        ui::setButtonIcon (playButton, track.isPlaying() ? ui::Icon::pause : ui::Icon::play);
+    }
 
     updateLoop();
     updateTrackName();    // 드럼 빼는 중이면 진행이 바뀐다
@@ -615,7 +672,7 @@ void TrackPage::tick()
 
     if (session.isVideoMarking())
     {
-        recordLabel.setText (ko ("녹화 중  ") + ui::formatTime (session.getVideoMarkSeconds()), juce::dontSendNotification);
+        recordLabel.setText (ko ("녹화 중 ") + ui::formatMinutes (session.getVideoMarkSeconds()), juce::dontSendNotification);
         recordLabel.setTooltip ({});
     }
     else if (session.isMakingVideo())
@@ -630,13 +687,13 @@ void TrackPage::tick()
     }
     else if (audio.isRecording())
     {
-        recordLabel.setText (ko ("녹음 중  ") + ui::formatTime (audio.getRecordedSeconds()) + ui::separator() + audio.getRecordingFile().getFileName(),
+        recordLabel.setText (ko ("녹음 중 ") + ui::formatMinutes (audio.getRecordedSeconds()) + ui::separator() + audio.getRecordingFile().getFileName(),
                              juce::dontSendNotification);
         recordLabel.setTooltip (audio.getRecordingFile().getFullPathName());
     }
     else if (audio.getRecordingFile() != juce::File())
     {
-        recordLabel.setText (ko ("저장함: ") + audio.getRecordingFile().getFileName(), juce::dontSendNotification);
+        recordLabel.setText (ko ("저장: ") + audio.getRecordingFile().getFileName(), juce::dontSendNotification);
         recordLabel.setTooltip (audio.getRecordingFile().getFullPathName());
     }
     else
@@ -647,11 +704,11 @@ void TrackPage::tick()
     juce::String takeText;
 
     if (session.isTakeRecording())
-        takeText << ko ("기록 중  ·  타격 ") << session.getTakeHitCount() << ko ("개");
+        takeText << ko ("기록 중") << ui::separator() << session.getTakeHitCount() << ko ("타");
     else if (session.isTakePlaying())
-        takeText << ko ("다시 듣는 중  ") << ui::formatTime (session.getTakePlaybackSeconds()) << " / " << ui::formatTime (session.getTakeLength());
+        takeText << ko ("다시 듣는 중 ") << ui::formatMinutes (session.getTakePlaybackSeconds()) << " / " << ui::formatMinutes (session.getTakeLength());
     else if (session.hasTake())
-        takeText << ko ("타격 ") << session.getTakeHitCount() << ko ("개") << ui::separator() << ui::formatTime (session.getTakeLength());
+        takeText << session.getTakeHitCount() << ko ("타") << ui::separator() << ui::formatMinutes (session.getTakeLength());
 
     takeLabel.setText (takeText, juce::dontSendNotification);
 
