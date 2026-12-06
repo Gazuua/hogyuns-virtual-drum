@@ -1,5 +1,6 @@
 #include "ScoreView.h"
 
+#include "Text.h"
 #include "Theme.h"
 #include "core/ScoreEdit.h"
 
@@ -8,8 +9,11 @@ namespace
 
 // 치수는 모두 오선의 줄 사이(space)의 배수다.
 // 한 줄의 세로 띠 (가운데 줄에서 위로): 오선 ±2, 꼬리 5.6, 악센트·열림 표시 6.4, 마디 번호와 구간 이름표 6.9 ~ 8.4.
-// 아래로는 하이햇 페달이 3까지 내려간다.
-constexpr float rowSpaces = 12.6f;       // 한 줄의 높이
+// 아래로는 하이햇 페달이 3까지 내려가고, 그 아래 3.2 ~ 4.7이 세기 띠다 (크레센도·디크레센도의 쐐기).
+constexpr float rowSpaces = 13.4f;       // 한 줄의 높이
+constexpr float laneSpaces = 3.2f;       // 가운데 줄에서 아래로 이만큼부터 줄의 끝까지가 세기 띠
+constexpr float hairpinSpaces = 3.95f;   // 쐐기의 가운데
+constexpr float hairpinOpening = 0.9f;   // 쐐기가 벌어진 쪽의 폭
 constexpr float midSpaces = 8.7f;        // 줄의 위에서 오선 가운데 줄까지
 constexpr float beamSpaces = 5.6f;       // 가운데 줄에서 기둥 끝(꼬리)까지
 constexpr float leadSpaces = 2.8f;       // 음자리표 자리
@@ -88,6 +92,7 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
     hasScore = scoreToShow != nullptr;
     bars.clear();
     marks.clear();
+    hairpins.clear();
     tempoMarks.clear();
 
     if (hasScore)
@@ -95,6 +100,7 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
         beatsPerBar = scoreToShow->beatsPerBar();
         ticksPerBar = static_cast<double> (scoreToShow->ticksPerBar());
         marks = scoreToShow->marks;
+        hairpins = scoreToShow->hairpins;
 
         // 템포가 바뀌는 악보: 기준점이 든 마디마다 그 템포를 적는다 (첫 마디에도).
         if (const auto& anchors = scoreToShow->tempo.getAnchors(); anchors.size() > 1)
@@ -112,6 +118,14 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
         selectionLast = juce::jmin (selectionLast, static_cast<int> (bars.size()) - 1);
 
     hoverMark.setVisible (false);
+
+    // 음표나 쐐기를 끄는 중에 악보가 바뀌었으면 그 손짓은 버린다 (번호가 달라졌을 수 있다). 마디 고르기는 이어 간다.
+    if (press == Press::note || press == Press::lane)
+    {
+        press = Press::none;
+        dragging = false;
+    }
+
     updatePlayhead();
     repaint();
 }
@@ -335,6 +349,45 @@ bool ScoreView::isInNumberBand (juce::Point<float> point) const
     return inRow < numberBandSpaces * metrics.space;
 }
 
+bool ScoreView::isInLane (juce::Point<float> point) const
+{
+    const auto inRow = point.y - std::floor (point.y / metrics.rowHeight) * metrics.rowHeight;
+    return inRow > (midSpaces + laneSpaces) * metrics.space;
+}
+
+std::int64_t ScoreView::tickAt (juce::Point<float> point) const
+{
+    const auto bar = barAt (point);
+
+    if (bar < 0)
+        return -1;
+
+    const auto inner = metrics.barWidth - metrics.padLeft - metrics.padRight;
+    const auto fraction = juce::jlimit (0.0f, 0.9999f, (point.x - barLeft (bar % barsPerRow) - metrics.padLeft) / inner);
+    return static_cast<std::int64_t> (bar) * static_cast<std::int64_t> (ticksPerBar)
+         + static_cast<std::int64_t> (static_cast<double> (fraction) * ticksPerBar);
+}
+
+int ScoreView::hairpinAt (juce::Point<float> point) const
+{
+    if (! isInLane (point))
+        return -1;
+
+    const auto tick = tickAt (point);
+
+    for (std::size_t i = 0; i < hairpins.size(); ++i)
+        if (tick >= hairpins[i].from && tick < hairpins[i].to)
+            return static_cast<int> (i);
+
+    return -1;
+}
+
+juce::Point<float> ScoreView::lanePoint (std::int64_t tick) const
+{
+    const auto at = pointOf (tick, 0);
+    return { at.x, at.y + hairpinSpaces * metrics.space };
+}
+
 bool ScoreView::spotAt (juce::Point<float> point, std::int64_t& tick, int& step) const
 {
     const auto bar = barAt (point);
@@ -443,8 +496,8 @@ void ScoreView::updateHover (juce::Point<float> point)
     std::int64_t tick = 0;
     auto step = 0;
 
-    // 음표 위나 마디 번호 띠에서는 보이지 않는다 (거기는 누르면 다른 일을 한다).
-    if (! editing || isInNumberBand (point) || noteAt (point) >= 0 || ! spotAt (point, tick, step))
+    // 음표 위나 마디 번호 띠, 세기 띠에서는 보이지 않는다 (거기는 누르면 다른 일을 한다).
+    if (! editing || isInNumberBand (point) || isInLane (point) || noteAt (point) >= 0 || ! spotAt (point, tick, step))
     {
         hoverMark.setVisible (false);
         return;
@@ -475,9 +528,26 @@ void ScoreView::mouseDown (const juce::MouseEvent& event)
     hoverMark.setVisible (false);
 
     // 마디 번호 띠: 마디를 고른다 (편집 중이 아니어도). Shift를 누르고 있으면 고른 데서 잇는다.
-    if (isInNumberBand (point) && ! event.mods.isPopupMenu())
+    // 편집 중에 오른쪽 단추로 누르면 그 마디를 고르고(고른 마디 안이면 그대로) 마디 메뉴를 청한다.
+    if (isInNumberBand (point))
     {
-        if (const auto bar = barAt (point); bar >= 0)
+        const auto bar = barAt (point);
+
+        if (bar >= 0 && event.mods.isPopupMenu())
+        {
+            if (editing)
+            {
+                if (bar < selectionFirst || bar > selectionLast)
+                {
+                    selectionAnchor = bar;
+                    selectBars (bar, bar);
+                }
+
+                if (onBarsRightClicked != nullptr)
+                    onBarsRightClicked (bar);
+            }
+        }
+        else if (bar >= 0)
         {
             press = Press::bars;
 
@@ -498,8 +568,29 @@ void ScoreView::mouseDown (const juce::MouseEvent& event)
         return;
     }
 
-    pressedNote = noteAt (point, pressedStep);
     pressedAt = point;
+
+    // 세기 띠: 옆으로 끌면 쐐기를 놓고, 놓여 있는 쐐기를 누르면 지운다 (오른쪽 단추는 뒤집는다).
+    if (isInLane (point))
+    {
+        auto step = 0;
+        pressedHairpin = hairpinAt (point);
+
+        if (event.mods.isPopupMenu())
+        {
+            if (pressedHairpin >= 0 && onHairpinRightClicked != nullptr)
+                onHairpinRightClicked (pressedHairpin);
+        }
+        else if (spotAt (point, laneStart, step))
+        {
+            laneNow = laneStart;
+            press = Press::lane;
+        }
+
+        return;
+    }
+
+    pressedNote = noteAt (point, pressedStep);
 
     if (event.mods.isPopupMenu())
     {
@@ -541,12 +632,48 @@ void ScoreView::mouseDrag (const juce::MouseEvent& event)
         if (dragging && spotAt ({ event.position.x, pressedAt.y }, tick, step))
             showHoverAt (tick, pressedStep);
     }
+    else if (press == Press::lane)
+    {
+        // 놓일 쐐기를 미리 그린다. 다른 줄로 끌고 가면 그 줄까지 잇는다.
+        std::int64_t tick = 0;
+        auto step = 0;
+        const auto was = laneNow;
+        const auto wasDragging = dragging;
+
+        if (spotAt (event.position, tick, step))
+            laneNow = tick;
+
+        dragging = dragging || laneNow != laneStart || std::abs (event.position.x - pressedAt.x) > 0.6f * metrics.space;
+
+        if (laneNow != was || dragging != wasDragging)
+            repaint();
+    }
 }
 
 void ScoreView::mouseUp (const juce::MouseEvent& event)
 {
     const auto was = std::exchange (press, Press::none);
     hoverMark.setVisible (false);
+
+    if (was == Press::lane)
+    {
+        if (std::exchange (dragging, false))
+        {
+            repaint();    // 미리 그린 쐐기를 지운다
+
+            // 누른 칸부터 놓은 칸까지 (그 칸도 든다). 오른쪽(뒤)으로 끌었으면 크레센도, 왼쪽(앞)으로 끌었으면 디크레센도.
+            const auto cell = static_cast<std::int64_t> (hvd::ticksPerBeat / grid);
+
+            if (onHairpinDrawn != nullptr)
+                onHairpinDrawn (juce::jmin (laneStart, laneNow), juce::jmax (laneStart, laneNow) + cell, laneNow >= laneStart);
+        }
+        else if (pressedHairpin >= 0 && onHairpinClicked != nullptr)
+        {
+            onHairpinClicked (pressedHairpin);
+        }
+
+        return;
+    }
 
     if (was != Press::note)
         return;
@@ -586,6 +713,33 @@ void ScoreView::mouseWheelMove (const juce::MouseEvent& event, const juce::Mouse
 
     hoverMark.setVisible (false);
     setFirstRow (firstRow + (wheel.deltaY < 0.0f ? 1 : -1));
+}
+
+juce::String ScoreView::getTooltip()
+{
+    // 마우스를 올린 자리에서 할 수 있는 일. 연주 화면의 악보 줄(누를 수 없다)에서는 알리지 않는다.
+    if (! hasScore || bars.empty() || fixedRows > 0)
+        return {};
+
+    const auto point = getMouseXYRelative().toFloat();
+
+    if (barAt (point) < 0)
+        return {};
+
+    if (isInNumberBand (point))
+        return editing ? ko ("끌어서 마디 고르기 · 오른쪽 단추: 마디 메뉴") : ko ("끌어서 마디 고르기");
+
+    if (! editing)
+        return {};
+
+    if (isInLane (point))
+        return hairpinAt (point) >= 0 ? ko ("눌러서 지우기 · 오른쪽 단추: 뒤집기")
+                                      : ko ("오른쪽으로 끌면 크레센도 · 왼쪽으로 끌면 디크레센도");
+
+    if (noteAt (point) >= 0)
+        return ko ("눌러서 지우기 · 휠: 다른 소리 · 오른쪽 단추: 악센트, 플램, 롤 · 끌기: 옆 칸으로");
+
+    return ko ("눌러서 음표 넣기");
 }
 
 //==============================================================================
@@ -805,19 +959,34 @@ void ScoreView::drawBeat (juce::Graphics& g, const hvd::LaidBeat& beat, float be
             g.strokePath (slash, juce::PathStrokeType (0.2f * s));
         }
 
-        // 플램: 왼쪽에 작은 꾸밈음
-        if (chord.flam)
+        // 플램: 왼쪽에 작은 꾸밈음 하나 (기둥에 빗금). 드래그: 꾸밈음 둘을 꼬리로 이은 것.
+        if (chord.flam || chord.drag)
         {
-            const auto graceX = x - 1.25f * s, graceY = lowestY;
-            juce::Path oval;
-            oval.addEllipse (-0.36f * s, -0.26f * s, 0.72f * s, 0.52f * s);
-            g.fillPath (oval, juce::AffineTransform::rotation (-0.38f).translated (graceX, graceY));
-            g.fillRect (juce::Rectangle<float> (graceX + 0.3f * s, graceY - 1.9f * s, 0.09f * s, 1.9f * s));
+            const auto graceY = lowestY;
+            const auto count = chord.drag ? 2 : 1;
+            const auto firstX = x - (chord.drag ? 2.05f : 1.25f) * s;
 
-            juce::Path slash;
-            slash.startNewSubPath (graceX - 0.1f * s, graceY - 0.9f * s);
-            slash.lineTo (graceX + 0.75f * s, graceY - 1.5f * s);
-            g.strokePath (slash, juce::PathStrokeType (0.1f * s));
+            for (int i = 0; i < count; ++i)
+            {
+                const auto graceX = firstX + 0.85f * s * static_cast<float> (i);
+                juce::Path oval;
+                oval.addEllipse (-0.36f * s, -0.26f * s, 0.72f * s, 0.52f * s);
+                g.fillPath (oval, juce::AffineTransform::rotation (-0.38f).translated (graceX, graceY));
+                g.fillRect (juce::Rectangle<float> (graceX + 0.3f * s, graceY - 1.9f * s, 0.09f * s, 1.9f * s));
+            }
+
+            if (chord.drag)
+            {
+                for (int level = 0; level < 2; ++level)
+                    g.fillRect (juce::Rectangle<float> (firstX + 0.3f * s, graceY - (1.9f - 0.3f * static_cast<float> (level)) * s, 0.94f * s, 0.16f * s));
+            }
+            else
+            {
+                juce::Path slash;
+                slash.startNewSubPath (firstX - 0.1f * s, graceY - 0.9f * s);
+                slash.lineTo (firstX + 0.75f * s, graceY - 1.5f * s);
+                g.strokePath (slash, juce::PathStrokeType (0.1f * s));
+            }
         }
 
         // 기둥 끝 위의 표시: 악센트, 열림(○)
@@ -909,6 +1078,53 @@ void ScoreView::drawBeat (juce::Graphics& g, const hvd::LaidBeat& beat, float be
         g.drawText (juce::String (beat.division), juce::Rectangle<float> (centre - 1.5f * s, beamY - 1.75f * s, 3.0f * s, 1.5f * s),
                     juce::Justification::centred, false);
     }
+}
+
+void ScoreView::drawHairpin (juce::Graphics& g, int row, std::int64_t from, std::int64_t to, bool louder, juce::Colour colour) const
+{
+    const auto perBar = static_cast<std::int64_t> (ticksPerBar);
+    const auto numBars = juce::jmin (barsPerRow, static_cast<int> (bars.size()) - row * barsPerRow);
+    const auto rowFrom = static_cast<std::int64_t> (row) * barsPerRow * perBar;
+    const auto rowTo = rowFrom + static_cast<std::int64_t> (numBars) * perBar;
+    const auto begin = juce::jmax (from, rowFrom), end = juce::jmin (to, rowTo);
+
+    if (numBars <= 0 || end <= begin || to <= from)
+        return;
+
+    // 이 줄에 걸친 만큼만 그린다. 앞줄에서 이어진 쐐기는 벌어진 채로 시작한다.
+    const auto xAt = [this, rowFrom, perBar] (std::int64_t tick, bool isEnd)
+    {
+        auto bar = static_cast<int> ((tick - rowFrom) / perBar);
+        auto inBar = static_cast<double> ((tick - rowFrom) - static_cast<std::int64_t> (bar) * perBar);
+
+        if (isEnd && inBar == 0.0 && bar > 0)
+        {
+            --bar;    // 마디의 끝에서 끝나는 쐐기는 그 마디의 끝까지 그린다 (다음 마디의 첫 칸까지 가지 않는다)
+            inBar = ticksPerBar;
+        }
+
+        return xOfTick (bar, inBar);
+    };
+
+    const auto s = metrics.space;
+    const auto y = midOf (row) + hairpinSpaces * s;
+    const auto length = static_cast<float> (to - from);
+    const auto openAt = [&] (std::int64_t tick)
+    {
+        const auto progress = static_cast<float> (tick - from) / length;
+        return 0.5f * hairpinOpening * s * (louder ? progress : 1.0f - progress);
+    };
+
+    const auto x1 = xAt (begin, false) - 0.6f * s, x2 = juce::jmax (x1 + 0.8f * s, xAt (end, true) - 0.8f * s);
+    const auto open1 = openAt (begin), open2 = openAt (end);
+
+    juce::Path wedge;
+    wedge.startNewSubPath (x1, y - open1);
+    wedge.lineTo (x2, y - open2);
+    wedge.startNewSubPath (x1, y + open1);
+    wedge.lineTo (x2, y + open2);
+    g.setColour (colour);
+    g.strokePath (wedge, juce::PathStrokeType (juce::jmax (1.2f, 0.15f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void ScoreView::drawRow (juce::Graphics& g, int row) const
@@ -1030,6 +1246,14 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
             g.fillRect (juce::Rectangle<float> (end - 0.6f, top, 1.2f, height));
         }
     }
+
+    // 크레센도·디크레센도. 세기 띠를 끄는 중이면 놓일 쐐기를 강조색으로 미리 그린다.
+    for (const auto& hairpin : hairpins)
+        drawHairpin (g, row, hairpin.from, hairpin.to, hairpin.louder, t.text.withAlpha (0.85f));
+
+    if (press == Press::lane && dragging)
+        drawHairpin (g, row, juce::jmin (laneStart, laneNow), juce::jmax (laneStart, laneNow) + static_cast<std::int64_t> (hvd::ticksPerBeat / grid),
+                     laneNow >= laneStart, t.accent);
 }
 
 void ScoreView::paint (juce::Graphics& g)

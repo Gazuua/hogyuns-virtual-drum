@@ -15,8 +15,8 @@ constexpr int maxMenuTakes = 15;       // [연주 가져오기] 메뉴에 올릴
 constexpr double slowestBpm = 40.0;    // 템포를 절반·두 배로 볼 수 있는 범위
 constexpr double fastestBpm = 320.0;
 
-// 찍는 칸: 편집 막대의 버튼 순서대로 (8분, 16분, 셋잇단, 32분)
-constexpr int grids[] = { 2, 4, 3, 8 };
+// 찍는 칸: 편집 막대의 버튼 순서대로 (8분, 16분, 셋잇단, 32분, 여섯잇단)
+constexpr int grids[] = { 2, 4, 3, 8, 6 };
 
 juce::String formatBpm (double bpm)
 {
@@ -42,6 +42,15 @@ ScorePage::ScorePage (Session& sessionToUse)
         for (int beats = 2; beats <= 7; ++beats)
             menu.addItem (juce::String (beats) + "/4", score != nullptr, score != nullptr && score->beatsPerBar() == beats,
                           [this, beats] { setBeatsPerBar (beats); });
+
+        return menu;
+    });
+    documents->addSubmenu (ko ("한 줄 마디 수"), [this]
+    {
+        juce::PopupMenu menu;
+
+        for (const auto bars : { 2, 3, 4, 6, 8 })
+            menu.addItem (juce::String (bars), true, scoreView.getBarsPerRow() == bars, [this, bars] { setBarsPerRow (bars); });
 
         return menu;
     });
@@ -92,8 +101,8 @@ ScorePage::ScorePage (Session& sessionToUse)
 
     // 편집 막대
     ui::setupLabel (*this, gridCaption, ko ("칸"), ui::Text::caption);
-    ui::setupSegmented (*this, gridButtons, juce::StringArray (ko ("8분"), ko ("16분"), ko ("셋잇단"), ko ("32분")), 2,
-                        [this] (int index) { scoreView.setGrid (grids[juce::jlimit (0, 3, index)]); });
+    ui::setupSegmented (*this, gridButtons, juce::StringArray (ko ("8분"), ko ("16분"), ko ("셋잇단"), ko ("32분"), ko ("6잇단")), 2,
+                        [this] (int index) { scoreView.setGrid (grids[juce::jlimit (0, 4, index)]); });
     gridButtons[1].setToggleState (true, juce::dontSendNotification);
 
     ui::setupButton (*this, undoButton, ko ("되돌리기"), [this] { undo(); });
@@ -102,8 +111,7 @@ ScorePage::ScorePage (Session& sessionToUse)
     ui::setupButton (*this, pasteButton, ko ("붙이기"), [this] { pasteBars(); });
     ui::setupButton (*this, repeatButton, ko ("되풀이"), [this] { repeatBars(); });
     ui::setupButton (*this, clearButton, ko ("비우기"), [this] { clearBars(); });
-    ui::setupButton (*this, markButton, ko ("이름표"), [this] { promptMark(); });
-    ui::setupButton (*this, tempoButton, ko ("템포"), [this] { promptTempo(); });
+    ui::setupButton (*this, barsButton, ko ("마디"), [this] { showBarMenu (false); });
     ui::setupButton (*this, doneButton, ko ("완료"), [this] { setEditing (false); });
     ui::setButtonKind (undoButton, ui::ButtonKind::quiet);
     ui::setButtonKind (redoButton, ui::ButtonKind::quiet);
@@ -113,8 +121,7 @@ ScorePage::ScorePage (Session& sessionToUse)
     pasteButton.setTooltip (ko ("복사한 마디를 고른 마디부터 넣습니다 (Ctrl+V)"));
     repeatButton.setTooltip (ko ("고른 마디를 바로 뒤에 한 번 더 넣습니다"));
     clearButton.setTooltip (ko ("고른 마디의 음표를 지웁니다 (Delete)"));
-    markButton.setTooltip (ko ("고른 마디에 구간 이름표를 답니다 (인트로, A, 사비)"));
-    tempoButton.setTooltip (ko ("고른 마디부터의 템포를 정합니다 (템포가 중간에 바뀌는 곡)"));
+    barsButton.setTooltip (ko ("고른 마디에 할 일: 마디 넣기와 빼기, 구간 이름표, 템포 바꾸기. 번호 띠를 오른쪽 단추로 눌러도 열립니다"));
 
     ui::setupLabel (*this, infoLabel, {}, ui::Text::caption);
     infoLabel.setJustificationType (juce::Justification::centredRight);
@@ -124,6 +131,7 @@ ScorePage::ScorePage (Session& sessionToUse)
 
     addAndMakeVisible (scoreView);
     scoreView.setColoured (static_cast<bool> (session.getSetting ("scoreColours", true)));
+    scoreView.setBarsPerRow (static_cast<int> (session.getSetting ("scoreBarsPerRow", 4)));
     scoreView.onBarClicked = [this] (int bar) { goToBar (bar); };
     scoreView.onSelectionChanged = [this] { updateButtons(); };
 
@@ -165,25 +173,14 @@ ScorePage::ScorePage (Session& sessionToUse)
             audition (pad, velocity);
     };
 
-    // 오른쪽 단추: 세기 표시 (보통 → 악센트 → 고스트). 바뀐 세기로 들려준다.
-    scoreView.onNoteRightClicked = [this] (int note)
-    {
-        std::string pad;
-        auto velocity = hvd::placedVelocity;
+    // 오른쪽 단추: 음표 메뉴 (소리, 세기 표시, 꾸밈음, 나눠 치기, 삭제)
+    scoreView.onNoteRightClicked = [this] (int note) { showNoteMenu (note); };
 
-        edit ([note, &pad, &velocity] (hvd::Score& score)
-        {
-            if (! juce::isPositiveAndBelow (note, static_cast<int> (score.notes.size())))
-                return;
-
-            hvd::cycleNoteDynamics (score, note);
-            pad = score.notes[static_cast<std::size_t> (note)].pad;
-            velocity = score.notes[static_cast<std::size_t> (note)].velocity;
-        });
-
-        if (! pad.empty())
-            audition (pad, velocity);
-    };
+    // 세기 띠: 끌어서 크레센도·디크레센도를 놓고, 눌러서 지우고, 오른쪽 단추로 뒤집는다
+    scoreView.onHairpinDrawn = [this] (std::int64_t from, std::int64_t to, bool louder) { addHairpin (from, to, louder); };
+    scoreView.onHairpinClicked = [this] (int hairpin) { removeHairpin (hairpin); };
+    scoreView.onHairpinRightClicked = [this] (int hairpin) { flipHairpin (hairpin); };
+    scoreView.onBarsRightClicked = [this] (int) { showBarMenu (true); };
 
     scoreView.onNoteDragged = [this] (int note, std::int64_t toTick)
     {
@@ -373,8 +370,8 @@ void ScorePage::updateButtons()
         component->setVisible (! editing);
 
     for (auto* component : std::initializer_list<juce::Component*> { &gridCaption, &gridButtons[0], &gridButtons[1], &gridButtons[2], &gridButtons[3],
-                                                                      &undoButton, &redoButton, &copyButton, &pasteButton, &repeatButton, &clearButton,
-                                                                      &markButton, &tempoButton, &doneButton })
+                                                                      &gridButtons[4], &undoButton, &redoButton, &copyButton, &pasteButton, &repeatButton,
+                                                                      &clearButton, &barsButton, &doneButton })
         component->setVisible (editing);
 
     undoButton.setEnabled (scores.canUndo());
@@ -383,8 +380,6 @@ void ScorePage::updateButtons()
     pasteButton.setEnabled (selected && ! clip.isEmpty());
     repeatButton.setEnabled (selected);
     clearButton.setEnabled (selected);
-    markButton.setEnabled (selected);
-    tempoButton.setEnabled (selected);
 }
 
 void ScorePage::tick()
@@ -684,6 +679,198 @@ void ScorePage::clearBars()
         edit ([first, last] (hvd::Score& score) { hvd::clearBars (score, first, last - first + 1); });
 }
 
+void ScorePage::insertBars()
+{
+    if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
+    {
+        session.stopScore();    // 뒤의 마디들이 옮겨 간다
+        const auto count = last - first + 1;
+        edit ([first, count] (hvd::Score& score) { hvd::insertBars (score, first, count); });
+
+        // 고른 자리는 그대로 둔다: 방금 넣은 빈 마디들이다.
+        refresh();
+        scoreView.selectBars (first, last);
+    }
+}
+
+void ScorePage::removeBars()
+{
+    if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
+    {
+        session.stopScore();
+        const auto count = last - first + 1;
+        scoreView.selectBars (-1, -1);
+        edit ([first, count] (hvd::Score& score) { hvd::removeBars (score, first, count); });
+    }
+}
+
+//==============================================================================
+void ScorePage::editNote (const std::function<int (hvd::Score&)>& change)
+{
+    auto changed = -1;
+    edit ([&change, &changed] (hvd::Score& score) { changed = change (score); });
+
+    if (changed >= 0)
+        session.auditionScoreNote (changed);
+}
+
+void ScorePage::setNotePad (int note, const std::string& pad)
+{
+    editNote ([note, &pad] (hvd::Score& score) { return hvd::setNotePad (score, note, pad); });
+}
+
+void ScorePage::setNoteDynamics (int note, hvd::NoteDynamics dynamics)
+{
+    editNote ([note, dynamics] (hvd::Score& score)
+    {
+        hvd::setNoteDynamics (score, note, dynamics);
+        return juce::isPositiveAndBelow (note, static_cast<int> (score.notes.size())) ? note : -1;
+    });
+}
+
+void ScorePage::setNoteGrace (int note, hvd::NoteGrace grace)
+{
+    editNote ([note, grace] (hvd::Score& score)
+    {
+        hvd::setNoteGrace (score, note, grace);
+        return juce::isPositiveAndBelow (note, static_cast<int> (score.notes.size())) ? note : -1;
+    });
+}
+
+void ScorePage::setNoteRoll (int note, hvd::NoteRoll roll)
+{
+    editNote ([note, roll] (hvd::Score& score)
+    {
+        hvd::setNoteRoll (score, note, roll);
+        return juce::isPositiveAndBelow (note, static_cast<int> (score.notes.size())) ? note : -1;
+    });
+}
+
+void ScorePage::removeNote (int note)
+{
+    edit ([note] (hvd::Score& score)
+    {
+        if (juce::isPositiveAndBelow (note, static_cast<int> (score.notes.size())))
+            score.notes.erase (score.notes.begin() + note);
+    });
+}
+
+void ScorePage::addHairpin (std::int64_t fromTick, std::int64_t toTick, bool louder)
+{
+    edit ([fromTick, toTick, louder] (hvd::Score& score)
+    {
+        // 악보의 끝을 넘지 않게 한다.
+        const auto end = static_cast<std::int64_t> (score.barCount()) * score.ticksPerBar();
+        hvd::addHairpin (score, fromTick, std::min (toTick, end), louder);
+    });
+}
+
+void ScorePage::removeHairpin (int hairpin)
+{
+    edit ([hairpin] (hvd::Score& score) { hvd::removeHairpin (score, hairpin); });
+}
+
+void ScorePage::flipHairpin (int hairpin)
+{
+    edit ([hairpin] (hvd::Score& score)
+    {
+        if (juce::isPositiveAndBelow (hairpin, static_cast<int> (score.hairpins.size())))
+            score.hairpins[static_cast<std::size_t> (hairpin)].louder = ! score.hairpins[static_cast<std::size_t> (hairpin)].louder;
+    });
+}
+
+juce::String ScorePage::padLabel (const std::string& pad) const
+{
+    if (const auto* kit = session.getKit())
+        if (const auto index = kit->findPad (pad); index >= 0 && ! kit->pads[static_cast<std::size_t> (index)].name.empty())
+            return fromUtf8 (kit->pads[static_cast<std::size_t> (index)].name);
+
+    return fromUtf8 (pad);
+}
+
+void ScorePage::showNoteMenu (int note)
+{
+    const auto* score = session.getScores().getCurrent();
+
+    if (score == nullptr || ! juce::isPositiveAndBelow (note, static_cast<int> (score->notes.size())))
+        return;
+
+    const auto& target = score->notes[static_cast<std::size_t> (note)];
+
+    // 메뉴가 떠 있는 사이에 악보가 바뀌어도 같은 음표를 고치도록, 고를 때 자리(틱과 패드)로 다시 찾는다.
+    const auto find = [this, tick = target.tick, pad = target.pad]
+    {
+        const auto* now = session.getScores().getCurrent();
+        return now != nullptr ? hvd::findNote (*now, tick, pad) : -1;
+    };
+
+    juce::PopupMenu menu;
+
+    // 같은 자리의 다른 소리 (휠로도 바꾼다). 그 칸에 이미 있는 소리는 고를 수 없다.
+    if (const auto pads = hvd::padsAtStaffStep (hvd::staffPlaceOf (target.pad).step); pads.size() > 1)
+    {
+        for (const auto* other : pads)
+        {
+            const auto name = std::string (other);
+            const auto isThis = target.pad == name;
+            menu.addItem (padLabel (name), isThis || hvd::findNote (*score, target.tick, name) < 0, isThis,
+                          [this, find, name] { setNotePad (find(), name); });
+        }
+
+        menu.addSeparator();
+    }
+
+    const auto dynamics = hvd::dynamicsOf (target);
+
+    for (const auto& [text, value] : { std::pair { ko ("보통"), hvd::NoteDynamics::normal }, std::pair { ko ("악센트"), hvd::NoteDynamics::accent },
+                                       std::pair { ko ("고스트"), hvd::NoteDynamics::ghost } })
+        menu.addItem (text, true, dynamics == value, [this, find, value = value] { setNoteDynamics (find(), value); });
+
+    menu.addSeparator();
+
+    // 꾸밈음과 나눠 치기는 켜고 끈다 (켜져 있는 것을 다시 고르면 꺼진다).
+    const auto grace = hvd::graceOf (target);
+
+    for (const auto& [text, value] : { std::pair { ko ("플램"), hvd::NoteGrace::flam }, std::pair { ko ("드래그"), hvd::NoteGrace::drag } })
+        menu.addItem (text, true, grace == value,
+                      [this, find, value = value, on = grace == value] { setNoteGrace (find(), on ? hvd::NoteGrace::none : value); });
+
+    menu.addSeparator();
+    const auto roll = hvd::rollOf (target);
+
+    if (roll == hvd::NoteRoll::played)
+        menu.addItem (ko ("받아 적은 롤"), true, true, [this, find] { setNoteRoll (find(), hvd::NoteRoll::none); });
+
+    for (const auto& [text, value] : { std::pair { ko ("더블"), hvd::NoteRoll::diddle }, std::pair { ko ("롤"), hvd::NoteRoll::roll } })
+        menu.addItem (text, true, roll == value,
+                      [this, find, value = value, on = roll == value] { setNoteRoll (find(), on ? hvd::NoteRoll::none : value); });
+
+    menu.addSeparator();
+    menu.addItem (ko ("삭제"), [this, find] { removeNote (find()); });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+}
+
+void ScorePage::showBarMenu (bool atMouse)
+{
+    auto first = -1, last = -1;
+    const auto selected = scoreView.getSelectedBars (first, last);
+
+    juce::PopupMenu menu;
+    menu.addItem (ko ("복사"), selected, false, [this] { copyBars(); });
+    menu.addItem (ko ("붙이기"), selected && ! clip.isEmpty(), false, [this] { pasteBars(); });
+    menu.addItem (ko ("되풀이"), selected, false, [this] { repeatBars(); });
+    menu.addItem (ko ("비우기"), selected, false, [this] { clearBars(); });
+    menu.addSeparator();
+    menu.addItem (ko ("앞에 마디 넣기"), selected, false, [this] { insertBars(); });
+    menu.addItem (ko ("마디 빼기"), selected, false, [this] { removeBars(); });
+    menu.addSeparator();
+    menu.addItem (ko ("이름표"), selected, false, [this] { promptMark(); });
+    menu.addItem (ko ("템포"), selected, false, [this] { promptTempo(); });
+
+    menu.showMenuAsync (atMouse ? juce::PopupMenu::Options().withMousePosition() : juce::PopupMenu::Options().withTargetComponent (&barsButton));
+}
+
 void ScorePage::setTempoFromSelection (double bpm)
 {
     if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
@@ -697,6 +884,12 @@ void ScorePage::setMarkOfSelection (const juce::String& text)
 {
     if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
         edit ([first, &text] (hvd::Score& score) { hvd::setMark (score, first, text.trim().toStdString()); });
+}
+
+void ScorePage::setBarsPerRow (int bars)
+{
+    scoreView.setBarsPerRow (bars);
+    session.setSetting ("scoreBarsPerRow", scoreView.getBarsPerRow());
 }
 
 void ScorePage::setBeatsPerBar (int beats)
@@ -946,7 +1139,7 @@ void ScorePage::resized()
     gridCaption.setBounds (editBar.removeFromLeft (ui::textWidth (gridCaption) + ui::space::medium));
 
     for (std::size_t i = 0; i < gridButtons.size(); ++i)
-        gridButtons[i].setBounds (editBar.removeFromLeft (i == 2 ? 64 : 52));
+        gridButtons[i].setBounds (editBar.removeFromLeft (i == 2 ? 64 : i == 4 ? 60 : 52));
 
     editBar.removeFromLeft (ui::space::large);
     undoButton.setBounds (editBar.removeFromLeft (76));
@@ -960,9 +1153,7 @@ void ScorePage::resized()
     }
 
     editBar.removeFromLeft (ui::space::large - ui::space::tight);
-    markButton.setBounds (editBar.removeFromLeft (64));
-    editBar.removeFromLeft (ui::space::tight);
-    tempoButton.setBounds (editBar.removeFromLeft (56));
+    barsButton.setBounds (editBar.removeFromLeft (56));
 
     // 아래 줄: 반주 (연주 화면과 같은 자리)
     trackStrip.setBounds (area.removeFromBottom (48).removeFromTop (ui::space::control));

@@ -56,8 +56,9 @@ struct LaidChord
     int beams = 0;              // 꼬리 수: 0(4분음표), 1(8분), 2(16분), 3(32분)
     bool dotted = false;        // 점음표
     bool accent = false;        // 머리 가운데 하나라도 악센트면
-    bool flam = false;
-    int slashes = 0;            // 기둥의 사선: 1 = 뒤따르는 타격 하나(더블), 3 = 둘 이상(롤)
+    bool flam = false;          // 꾸밈음 하나
+    bool drag = false;          // 꾸밈음 둘 (flam보다 먼저 본다)
+    int slashes = 0;            // 기둥의 사선: 1 = 더블(표시이거나 뒤따르는 타격 하나), 3 = 롤(표시이거나 뒤따르는 타격 둘 이상)
     std::vector<LaidHead> heads;    // 아래에서 위로 (step 순)
 };
 
@@ -102,7 +103,8 @@ struct LaidBar
          8칸 박: 같은 식으로 8분(4칸), 16분(2칸), 32분(1칸) 쉼표
          3칸·6칸 박: 빈 칸마다 그 칸 길이의 쉼표 (셋잇단 8분쉼표, 여섯잇단 16분쉼표)
        박에 음표가 없으면 4분쉼표 하나 (slot 0).
-    5. accent·flam은 그 칸의 음표 가운데 하나라도 표시가 있으면 켠다. slashes는 extras가 가장 많은 음표로 정한다.
+    5. accent·flam·drag는 그 칸의 음표 가운데 하나라도 표시가 있으면 켠다. slashes는 그 칸의 음표 가운데 가장 큰 값이다
+       (롤 표시나 extras 둘 이상이면 3, 더블 표시나 extras 하나면 1).
 */
 std::vector<LaidBar> layoutBars (const Score& score, int firstBar, int numBars);
 

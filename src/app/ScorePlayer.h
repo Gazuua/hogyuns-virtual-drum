@@ -89,9 +89,10 @@ public:
         Kind kind = Kind::note;
     };
 
-    /** 악보를 그 킷으로 칠 때의 타격들 (시각 순). 음표마다 하나, 뒤따르는 타격(롤·스웰)은 친 간격 그대로,
-        플램 표시가 붙은 음표는 30ms 앞에 여린 꾸밈음 하나. 킷에 없는 패드는 그 악기 묶음을 대표하는 패드로 치고,
-        그것도 없으면 뺀다. voices에 없는 악기는 뺀다. 자동연주와 악보 영상이 함께 쓴다. */
+    /** 악보를 그 킷으로 칠 때의 타격들 (시각 순). 음표가 내는 타격은 hvd::strokesOf가 정한다: 음표마다 하나에
+        꾸밈음(플램·드래그), 더블·롤, 받아 적은 뒤따르는 타격이 더해지고, 악센트와 크레센도가 세기에 곱해진다.
+        킷에 없는 패드는 그 악기 묶음을 대표하는 패드로 치고, 그것도 없으면 뺀다. voices에 없는 악기는 뺀다.
+        자동연주와 악보 영상이 함께 쓴다. */
     static std::vector<Event> eventsOf (const hvd::Score& score, const hvd::Kit& kit, hvd::ScoreVoices voices = hvd::allVoices);
 
 private:

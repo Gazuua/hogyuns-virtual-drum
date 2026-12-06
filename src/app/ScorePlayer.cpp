@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "core/ScorePerform.h"
 #include "core/StandardPads.h"
 
 namespace
@@ -10,9 +11,7 @@ namespace
 
 constexpr double lookAheadSeconds = 0.3;    // 실제 시간으로 이만큼 앞의 타격까지 넘겨 둔다
 constexpr double jumpSeconds = 0.25;        // 넘겨 둔 자리와 지금 자리가 이보다 더 어긋나면 곡을 옮긴 것으로 본다
-constexpr double freeLeadInSeconds = 0.1;   // 곡 없이 칠 때 첫 음표 앞에 두는 틈. 첫 음표도 제때(샘플 자리에) 울리게 미리 넘긴다
-constexpr double flamGraceSeconds = 0.03;   // 플램 표시가 붙은 음표의 꾸밈음: 이만큼 앞에
-constexpr float flamGraceScale = 0.4f;      // 이 세기로
+constexpr double freeLeadInSeconds = 0.1;   // 곡 없이 칠 때 첫 음표 앞에 두는 틈. 첫 음표와 그 꾸밈음도 제때(샘플 자리에) 울리게 미리 넘긴다
 
 } // namespace
 
@@ -46,32 +45,28 @@ std::vector<ScorePlayer::Event> ScorePlayer::eventsOf (const hvd::Score& score, 
         return -1;
     };
 
-    for (const auto& note : score.notes)
+    // 음표마다 칠 패드: voices에 없는 악기는 빼고, 킷에 그 패드가 없으면 같은 악기 묶음을 대표하는 패드로. 그것도 없으면 뺀다.
+    std::vector<int> padOfNote (score.notes.size(), -1);
+
+    for (std::size_t i = 0; i < score.notes.size(); ++i)
     {
-        hvd::DrumPart part;
-        const auto hasPart = hvd::drumPartOfPad (note.pad, part);
+        const auto& note = score.notes[i];
 
         if (hvd::ScoreVoice voice; hvd::scoreVoiceOfPad (note.pad, voice) && (voices & hvd::voiceBit (voice)) == 0)
             continue;
 
-        // 킷에 그 패드가 없으면 같은 악기 묶음을 대표하는 패드로 친다. 그것도 없으면 건너뛴다.
         auto pad = padNamed (note.pad);
 
-        if (pad < 0 && hasPart)
+        if (hvd::DrumPart part; pad < 0 && hvd::drumPartOfPad (note.pad, part))
             pad = padNamed (hvd::preferredPadOf (part));
 
-        if (pad < 0)
-            continue;
-
-        const auto seconds = score.secondsOfTick (static_cast<double> (note.tick));
-        events.push_back ({ seconds, static_cast<std::uint16_t> (pad), note.velocity });
-
-        if ((note.flags & hvd::ScoreNote::flam) != 0)
-            events.push_back ({ seconds - flamGraceSeconds, static_cast<std::uint16_t> (pad), note.velocity * flamGraceScale });
-
-        for (const auto& extra : note.extras)
-            events.push_back ({ seconds + static_cast<double> (extra.afterMs) / 1000.0, static_cast<std::uint16_t> (pad), extra.velocity });
+        padOfNote[i] = pad;
     }
+
+    // 타격은 hvd::strokesOf가 정한다 (꾸밈음, 더블·롤, 악센트, 크레센도). 시각 순으로 온다.
+    for (const auto& stroke : hvd::strokesOf (score))
+        if (const auto pad = padOfNote[static_cast<std::size_t> (stroke.note)]; pad >= 0)
+            events.push_back ({ stroke.seconds, static_cast<std::uint16_t> (pad), stroke.velocity });
 
     std::stable_sort (events.begin(), events.end(), [] (const Event& a, const Event& b) { return a.seconds < b.seconds; });
     return events;

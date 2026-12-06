@@ -15,6 +15,8 @@
 #include "ScoreMidi.h"
 #include "StartupTrace.h"
 #include "Text.h"
+#include "core/ScorePerform.h"
+#include "core/StandardPads.h"
 
 namespace
 {
@@ -769,6 +771,47 @@ void Session::previewPad (int pad, float velocity, hvd::HitSource source, bool f
         command.pad = performer.swappedForScreen (command.pad);
 
     engine.postFromControl (command);
+}
+
+void Session::auditionScoreNote (int note)
+{
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr || shownKit == nullptr || ! juce::isPositiveAndBelow (note, static_cast<int> (score->notes.size())))
+        return;
+
+    const auto& padId = score->notes[static_cast<std::size_t> (note)].pad;
+    auto pad = shownKit->findPad (padId);
+
+    if (hvd::DrumPart part; pad < 0 && hvd::drumPartOfPad (padId, part))
+        pad = shownKit->findPad (hvd::preferredPadOf (part));
+
+    if (pad < 0)
+        return;
+
+    // 그 음표의 타격들 (시각 순). 가장 이른 것(꾸밈음)을 조금 뒤에 울리고 나머지는 제 간격으로 예약한다.
+    const auto clock = engine.getClock();
+    const auto sampleRate = engine.getSampleRate();
+    auto first = 0.0;
+    auto any = false;
+
+    for (const auto& stroke : hvd::strokesOf (*score))
+    {
+        if (stroke.note != note)
+            continue;
+
+        if (! std::exchange (any, true))
+            first = stroke.seconds;
+
+        hvd::EngineCommand command;
+        command.type = hvd::EngineCommand::Type::hitAt;
+        command.pad = static_cast<std::uint16_t> (pad);
+        command.velocity = stroke.velocity;
+        command.time = clock + static_cast<std::uint64_t> (std::llround ((0.02 + stroke.seconds - first) * sampleRate));
+        command.origin.source = hvd::HitSource::screen;
+        command.kitSerial = shownKit->serial;
+        engine.postFromControl (command);
+    }
 }
 
 void Session::chokePads (const std::vector<std::uint16_t>& pads)

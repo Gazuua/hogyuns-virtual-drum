@@ -158,7 +158,13 @@ LaidBeat layoutBeat (const Score& score, const std::vector<int>& notes, std::int
         chord.heads.push_back ({ staffPlaceOf (note.pad), (note.flags & ScoreNote::ghost) != 0, (note.flags & ScoreNote::uncertain) != 0, item.note });
         chord.accent = chord.accent || (note.flags & ScoreNote::accent) != 0;
         chord.flam = chord.flam || (note.flags & ScoreNote::flam) != 0;
-        chord.slashes = std::max (chord.slashes, note.extras.empty() ? 0 : note.extras.size() == 1 ? 1 : 3);
+        chord.drag = chord.drag || (note.flags & ScoreNote::drag) != 0;
+
+        // 사선: 받아 적은 뒤따르는 타격이 있으면 그 수로, 없으면 표시로.
+        const auto slashes = ! note.extras.empty() ? (note.extras.size() == 1 ? 1 : 3)
+                           : (note.flags & ScoreNote::roll) != 0 ? 3
+                           : (note.flags & ScoreNote::diddle) != 0 ? 1 : 0;
+        chord.slashes = std::max (chord.slashes, slashes);
     }
 
     // 3. 머리는 아래에서 위로. 길이는 다음 기둥이나 박의 끝까지에서 음표 하나로 적을 수 있는 가장 긴 값.

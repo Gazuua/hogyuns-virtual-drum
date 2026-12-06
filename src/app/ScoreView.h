@@ -18,9 +18,12 @@
 
     고치기(setEditing): 빈 자리를 누르면 그 칸·그 자리를 알리고(onSpotClicked), 음표를 누르면 그 음표를 알린다(onNoteClicked).
     음표 위에서 휠을 돌리거나 오른쪽 단추를 누른 것, 음표를 옆 칸으로 끌어 놓은 것도 알린다. 줄 위쪽의 마디 번호 띠를
-    누르거나 끌면 마디를 고른다. 악보를 바꾸는 일은 받는 쪽(악보 화면)이 한다: 여기서는 어디를 눌렀는지만 안다.
+    누르거나 끌면 마디를 고른다. 오선 아래의 세기 띠를 옆으로 끌면 크레센도(오른쪽으로)나 디크레센도(왼쪽으로)를 놓는다.
+    악보를 바꾸는 일은 받는 쪽(악보 화면)이 한다: 여기서는 어디를 눌렀는지만 안다.
+    마우스를 올린 자리에서 무엇을 할 수 있는지는 툴팁으로 알린다.
 */
-class ScoreView final : public juce::Component
+class ScoreView final : public juce::Component,
+                        public juce::TooltipClient
 {
 public:
     ScoreView();
@@ -82,6 +85,18 @@ public:
     std::function<void (int note)> onNoteRightClicked;                    // 음표를 오른쪽 단추로 눌렀다
     std::function<void (int note, std::int64_t toTick)> onNoteDragged;    // 음표를 옆 칸으로 끌어 놓았다
     std::function<void()> onSelectionChanged;                             // 고른 마디가 바뀌었다
+    std::function<void (int bar)> onBarsRightClicked;                     // 마디 번호 띠를 오른쪽 단추로 눌렀다 (그 마디가 골라져 있다)
+
+    // 세기 띠(오선 아래): 끌어 놓은 구간과, 놓여 있는 쐐기를 누른 것. hairpin은 Score::hairpins의 번호
+    std::function<void (std::int64_t fromTick, std::int64_t toTick, bool louder)> onHairpinDrawn;
+    std::function<void (int hairpin)> onHairpinClicked;
+    std::function<void (int hairpin)> onHairpinRightClicked;
+
+    /** 그 틱(from)에서 시작하는 세기 띠의 자리 (이 부품 안의 좌표: 쐐기가 그려지는 높이). */
+    juce::Point<float> lanePoint (std::int64_t tick) const;
+
+    /** 그 자리에 그려진 크레센도·디크레센도의 번호. 세기 띠가 아니거나 없으면 -1. */
+    int hairpinAt (juce::Point<float> point) const;
 
     /** 그 자리(이 부품 안의 좌표)에 그려진 음표의 번호. 없으면 -1. */
     int noteAt (juce::Point<float> point) const;
@@ -106,6 +121,7 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    juce::String getTooltip() override;
 
 private:
     /** 재생선: 세로줄 하나와 위의 세모. 악보 위에 얹어 자리만 옮긴다. */
@@ -145,11 +161,14 @@ private:
     void updatePlayhead();
     int barAt (juce::Point<float> point) const;                // 그 자리의 마디. 악보 밖이면 -1
     bool isInNumberBand (juce::Point<float> point) const;      // 줄 위쪽의 마디 번호 띠인지
+    bool isInLane (juce::Point<float> point) const;            // 오선 아래의 세기 띠인지
+    std::int64_t tickAt (juce::Point<float> point) const;      // 그 자리의 틱 (칸에 맞추지 않는다). 악보 밖이면 -1
     int noteAt (juce::Point<float> point, int& step) const;
     void showHoverAt (std::int64_t tick, int step);
     void updateHover (juce::Point<float> point);
 
     void drawRow (juce::Graphics&, int row) const;
+    void drawHairpin (juce::Graphics&, int row, std::int64_t from, std::int64_t to, bool louder, juce::Colour) const;
     void drawBeat (juce::Graphics&, const hvd::LaidBeat&, float beatLeft, float beatWidth, float mid) const;
     void drawHead (juce::Graphics&, const hvd::LaidHead&, float x, float y) const;
     void drawRest (juce::Graphics&, const hvd::LaidRest&, float x, float mid) const;
@@ -161,6 +180,7 @@ private:
     int beatsPerBar = 4;
     double ticksPerBar = 3840.0;
     std::vector<hvd::ScoreMark> marks;    // 구간 이름표 (bar 순)
+    std::vector<hvd::ScoreHairpin> hairpins;    // 크레센도·디크레센도 (Score::hairpins 그대로)
     std::vector<std::pair<int, double>> tempoMarks;    // 템포가 바뀌는 마디와 그 템포 (bar 순). 템포가 하나뿐이면 비어 있다
     std::vector<hvd::LaidBar> bars;       // 악보 전체의 조판
 
@@ -174,7 +194,7 @@ private:
     Playhead playhead;
 
     // 고치기
-    enum class Press { none, bars, note };
+    enum class Press { none, bars, note, lane };
 
     bool editing = false;
     int grid = 4;
@@ -183,6 +203,10 @@ private:
     int pressedNote = -1, pressedStep = 0;
     juce::Point<float> pressedAt;
     bool dragging = false;
+
+    // 세기 띠를 끄는 중: 누른 칸과 지금 칸, 눌렀을 때 그 자리에 있던 쐐기
+    std::int64_t laneStart = 0, laneNow = 0;
+    int pressedHairpin = -1;
     HoverMark hoverMark;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ScoreView)

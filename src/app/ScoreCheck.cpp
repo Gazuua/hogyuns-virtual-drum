@@ -18,6 +18,7 @@
 #include "ScorePage.h"
 #include "Session.h"
 #include "core/ScoreEdit.h"
+#include "core/ScorePerform.h"
 #include "core/ScoreLayout.h"
 
 namespace
@@ -57,8 +58,12 @@ bool sameScore (const hvd::Score& a, const hvd::Score& b)
 
     if (a.name != b.name || a.songFile != b.songFile || a.songSize != b.songSize || std::abs (a.songSeconds - b.songSeconds) > 1.0e-3
         || a.beatsPerBar() != b.beatsPerBar() || a.barCount() != b.barCount() || anchorsA.size() != anchorsB.size()
-        || a.marks.size() != b.marks.size() || a.notes.size() != b.notes.size())
+        || a.marks.size() != b.marks.size() || a.notes.size() != b.notes.size() || a.hairpins.size() != b.hairpins.size())
         return false;
+
+    for (std::size_t i = 0; i < a.hairpins.size(); ++i)
+        if (a.hairpins[i].from != b.hairpins[i].from || a.hairpins[i].to != b.hairpins[i].to || a.hairpins[i].louder != b.hairpins[i].louder)
+            return false;
 
     for (std::size_t i = 0; i < anchorsA.size(); ++i)
         if (std::abs (anchorsA[i].seconds - anchorsB[i].seconds) > 1.0e-6 || std::abs (anchorsA[i].beat - anchorsB[i].beat) > 1.0e-6
@@ -203,10 +208,12 @@ hvd::Score makeDemoScore (const juce::File& song)
         {
             add (b, 2 * beat, "kick", 1.0f);
             add (b, 2 * beat + eighth, "kick", 0.9f);
-            add (b, 3 * beat, section == 3 ? "sidestick" : (section == 4 ? "snare_rim" : "snare"), 1.0f, section == 4 ? Note::accent : std::uint8_t { 0 });
+            add (b, 3 * beat, section == 3 ? "sidestick" : (section == 4 ? "snare_rim" : "snare"), 1.0f,
+                 section == 4 ? Note::accent : b == 12 ? Note::diddle : std::uint8_t { 0 });
         }
 
-        add (b, beat, section == 3 ? "sidestick" : "snare", 1.0f);
+        // 열셋째 마디의 스네어에는 드래그와 더블, 열넷째 마디의 스네어에는 롤
+        add (b, beat, section == 3 ? "sidestick" : "snare", 1.0f, b == 12 ? Note::drag : b == 13 ? Note::roll : std::uint8_t { 0 });
 
         if (section == 0 || section == 4)
             add (b, beat + 3 * sixteenth, "snare", 0.3f, Note::ghost);
@@ -263,6 +270,10 @@ hvd::Score makeDemoScore (const juce::File& song)
     for (int i = 0; i < 6; ++i)
         score.marks.push_back ({ i * 8, names[i] });
 
+    // 열넷째 마디는 디크레센도, 열다섯째 마디부터 필인의 앞 절반까지는 크레센도
+    hvd::addHairpin (score, 13 * bar, 14 * bar, false);
+    hvd::addHairpin (score, 14 * bar, 15 * bar + 2 * beat, true);
+
     score.numBars = 48;
     score.sortNotes();
     return score;
@@ -302,7 +313,7 @@ bool checkScores (const juce::File& temp, juce::String& report)
     expect (written, "a small kit and two songs are written");
 
     //==============================================================================
-    // 1. 파일: 적고 읽으면 그대로다. 한글 이름과 경로, 표시, 뒤따르는 타격, 구간 이름표까지.
+    // 1. 파일: 적고 읽으면 그대로다. 한글 이름과 경로, 표시, 뒤따르는 타격, 구간 이름표, 크레센도까지.
     hvd::Score first;
     first.name = "검사 악보";
     first.songFile = song.getFullPathName().toStdString();
@@ -315,8 +326,12 @@ bool checkScores (const juce::File& temp, juce::String& report)
     first.notes.push_back ({ 240, "hihat_closed", 0.4f, hvd::ScoreNote::ghost, {} });
     first.notes.push_back ({ 320, "snare", 0.9f, static_cast<std::uint8_t> (hvd::ScoreNote::flam | hvd::ScoreNote::uncertain), { { 35.5f, 0.6f }, { 70.0f, 0.5f } } });
     first.notes.push_back ({ 3840 * 3 + 960, "crash1", 0.85f, 0, {} });
+    first.notes.push_back ({ 3840 * 2, "snare", 0.9f, static_cast<std::uint8_t> (hvd::ScoreNote::roll | hvd::ScoreNote::drag), {} });
+    first.notes.push_back ({ 3840 * 2 + 960, "snare", 0.9f, hvd::ScoreNote::diddle, {} });
     first.marks.push_back ({ 0, "A" });
     first.marks.push_back ({ 4, "사비" });
+    hvd::addHairpin (first, 3840, 3840 * 2, true);
+    hvd::addHairpin (first, 3840 * 2, 3840 * 2 + 1920, false);
     first.sortNotes();
 
     {
@@ -324,6 +339,14 @@ bool checkScores (const juce::File& temp, juce::String& report)
         hvd::Score read;
         expect (writeScoreFile (file, first) && readScoreFile (file, read) && sameScore (first, read), "a score written to a file reads back the same");
         expect (file.loadFileAsString().contains (juce::String::fromUTF8 ("검사 악보")), "names are written as they are (UTF-8)");
+        expect (read.hairpins.size() == 2 && read.hairpins[0].louder && ! read.hairpins[1].louder && read.hairpins[1].to == 3840 * 2 + 1920,
+                "crescendos and decrescendos are written and read back");
+
+        // 쐐기가 없는 악보의 파일에는 그 항목이 없다 (전에 만든 파일과 같은 꼴이다).
+        auto plain = first;
+        plain.hairpins.clear();
+        expect (! scoreToJson (plain).contains ("hairpins") && scoreToJson (first).contains ("\"hairpins\": [[3840, 7680, 1], [7680, 9600, -1]]"),
+                "a score with no hairpins is written as before");
 
         hvd::Score untouched = first;
         const auto refusedText = ! scoreFromJson ("not json", untouched);
@@ -498,7 +521,7 @@ bool checkScores (const juce::File& temp, juce::String& report)
     }
 
     {
-        // MIDI로 내보내고 그 파일을 들여오면 곡 없는 새 악보가 골라진다 (플램의 꾸밈음과 뒤따르는 타격은 음표가 된다).
+        // MIDI로 내보내고 그 파일을 들여오면 곡 없는 새 악보가 골라진다 (꾸밈음, 더블·롤, 뒤따르는 타격은 저마다 음표가 된다).
         const auto midiFile = root.getChildFile ("from session.mid");
         const auto namesBefore = scores.getNames().size();
         const auto exported = session.exportScoreAsMidi (midiFile).isEmpty() && midiFile.existsAsFile();
@@ -506,7 +529,7 @@ bool checkScores (const juce::File& temp, juce::String& report)
         const auto* made = scores.getCurrent();
 
         expect (imported && scores.getNames().size() == namesBefore + 1 && scores.getCurrentName() == "from session" && made != nullptr
-                    && ! made->hasSong() && made->notes.size() == first.notes.size() + 3 && hvd::findNote (*made, 0, "kick") >= 0
+                    && ! made->hasSong() && made->notes.size() == hvd::strokesOf (first).size() && hvd::findNote (*made, 0, "kick") >= 0
                     && hvd::findNote (*made, 3840 * 3 + 960, "crash1") >= 0 && std::abs (made->tempo.bpmAt (0.0) - 123.5) < 0.001,
                 "the chosen score goes out as a MIDI file, and a MIDI file comes in as a new score");
         session.removeScore();
@@ -804,10 +827,81 @@ bool checkScores (const juce::File& temp, juce::String& report)
             view.onNoteWheeled (hvd::findNote (*scores.getCurrent(), 480, "hihat_closed"), 1);
             expect (has (480, "hihat_half") && ! has (480, "hihat_closed"), "the wheel over a note changes it to the next sound of its place");
 
+            // 음표 메뉴가 하는 일: 세기 표시, 꾸밈음, 나눠 치기, 같은 자리의 다른 소리 (메뉴는 띄우지 않고 그 일을 부른다)
             const auto snare = hvd::findNote (*scores.getCurrent(), 960, "snare");
-            view.onNoteRightClicked (snare);
-            expect (snare >= 0 && (scores.getCurrent()->notes[static_cast<std::size_t> (snare)].flags & hvd::ScoreNote::accent) != 0,
-                    "the right button marks a note as an accent");
+            const auto flagsOf = [&scores] (int note) { return static_cast<int> (scores.getCurrent()->notes[static_cast<std::size_t> (note)].flags); };
+            constexpr auto marks = hvd::ScoreNote::accent | hvd::ScoreNote::flam | hvd::ScoreNote::roll;
+            page.setNoteDynamics (snare, hvd::NoteDynamics::accent);
+            expect (snare >= 0 && (flagsOf (snare) & hvd::ScoreNote::accent) != 0, "the note menu marks a note as an accent");
+            page.setNoteGrace (snare, hvd::NoteGrace::flam);
+            page.setNoteRoll (snare, hvd::NoteRoll::roll);
+            expect ((flagsOf (snare) & marks) == marks, "the note menu puts a flam and a roll on a note");
+
+            {
+                // 그 음표가 내는 타격: 꾸밈음 하나, 다음 음표까지를 잘게 나눈 롤. 악센트라 1보다 세다.
+                auto numStrokes = 0, numGrace = 0;
+                auto loudest = 0.0f;
+
+                for (const auto& stroke : hvd::strokesOf (*scores.getCurrent()))
+                {
+                    if (stroke.note == snare)
+                    {
+                        ++numStrokes;
+                        numGrace += stroke.grace ? 1 : 0;
+                        loudest = std::max (loudest, stroke.velocity);
+                    }
+                }
+
+                report << "a marked note: " << numStrokes << " strokes, " << numGrace << " grace, loudest " << juce::String (loudest, 3) << "\n";
+                expect (numStrokes >= 3 && numGrace == 1 && loudest > 1.0f, "a note with an accent, a flam and a roll plays a grace note and the roll, louder");
+            }
+
+            page.setNoteRoll (snare, hvd::NoteRoll::none);
+            page.setNoteGrace (snare, hvd::NoteGrace::none);
+            page.setNoteDynamics (snare, hvd::NoteDynamics::normal);
+            expect ((flagsOf (snare) & marks) == 0, "the note menu takes the marks off again");
+
+            page.setNotePad (hvd::findNote (*scores.getCurrent(), 480, "hihat_half"), "hihat_open");
+            expect (has (480, "hihat_open") && ! has (480, "hihat_half"), "the note menu picks another sound of the same place");
+            page.removeNote (hvd::findNote (*scores.getCurrent(), 480, "hihat_open"));
+            expect (! has (480, "hihat_open"), "the note menu deletes a note");
+            page.undo();
+
+            // 크레센도: 오선 아래의 세기 띠를 끌면 놓이고, 오른쪽 단추는 뒤집고, 누르면 지운다.
+            {
+                const auto hairpins = [&scores] { return scores.getCurrent()->hairpins; };
+                const auto before = hairpins().size();    // 보기 악보에 이미 놓인 것들 (뒤쪽 마디에 있다)
+                expect (view.hairpinAt (view.lanePoint (3840 + 480)) == -1 && view.noteAt (view.lanePoint (3840 + 480)) == -1,
+                        "the lane under the staff is not a place for notes");
+
+                view.onHairpinDrawn (3840, 3840 + 1920, true);
+                page.tick();
+                expect (hairpins().size() == before + 1 && hairpins()[0].from == 3840 && hairpins()[0].to == 5760 && hairpins()[0].louder
+                            && view.hairpinAt (view.lanePoint (3840 + 480)) == 0 && view.hairpinAt (view.lanePoint (5760 + 480)) == -1
+                            && view.hairpinAt (view.pointOf (3840 + 480, 1)) == -1,
+                        "dragging along the lane puts a crescendo there, and the view finds it under the mouse");
+
+                // 그 구간의 타격은 여리게 시작한다
+                auto softest = 2.0f;
+
+                for (const auto& stroke : hvd::strokesOf (*scores.getCurrent()))
+                    if (const auto at = scores.getCurrent()->notes[static_cast<std::size_t> (stroke.note)].tick; at >= 3840 && at < 5760)
+                        softest = std::min (softest, stroke.velocity / std::max (0.01f, scores.getCurrent()->notes[static_cast<std::size_t> (stroke.note)].velocity));
+
+                expect (softest < 0.5f, "notes under a crescendo start softer");
+
+                view.onHairpinRightClicked (0);
+                expect (hairpins().size() == before + 1 && ! hairpins()[0].louder, "the right button turns it into a decrescendo");
+                page.tick();
+                expect (page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid(), "the score page draws a hairpin");
+                view.onHairpinClicked (0);
+                expect (hairpins().size() == before, "clicking a hairpin takes it away");
+            }
+
+            // 여섯잇단 칸
+            view.setGrid (6);
+            expect (view.spotAt (view.pointOf (160, 1), tick, step) && tick == 160 && step == 1, "with the sextuplet grid the cells are sixths of a beat");
+            view.setGrid (4);
 
             view.onNoteDragged (hvd::findNote (*scores.getCurrent(), 960, "snare"), 1200);
             expect (has (1200, "snare") && ! has (960, "snare"), "dragging a note sideways moves it to that cell");
@@ -837,6 +931,33 @@ bool checkScores (const juce::File& temp, juce::String& report)
             expect (hvd::copyBars (*scores.getCurrent(), 6, 2).notes.empty() && scores.getCurrent()->barCount() == 48, "clear empties the chosen bars");
             page.shortcutPressed (juce::KeyPress ('z', juce::ModifierKeys::ctrlModifier, 0));
             expect (sameBars (4, 6, 2), "Ctrl+Z brings them back");
+
+            // 마디 넣기: 고른 마디 앞에 그만큼의 빈 마디가 생기고 뒤의 것들이 밀린다. 고른 자리(새 빈 마디)는 그대로다.
+            {
+                const auto barsBefore = scores.getCurrent()->barCount();
+                const auto moved = hvd::copyBars (*scores.getCurrent(), 2, 2);
+                const auto sameAs = [&scores, &moved] (int bar)
+                {
+                    const auto now = hvd::copyBars (*scores.getCurrent(), bar, 2);
+                    auto same = now.notes.size() == moved.notes.size() && ! now.notes.empty();
+
+                    for (std::size_t i = 0; i < now.notes.size() && same; ++i)
+                        same = now.notes[i].tick == moved.notes[i].tick && now.notes[i].pad == moved.notes[i].pad;
+
+                    return same;
+                };
+
+                view.selectBars (2, 3);
+                page.insertBars();
+                expect (scores.getCurrent()->barCount() == barsBefore + 2 && hvd::copyBars (*scores.getCurrent(), 2, 2).notes.empty() && sameAs (4)
+                            && view.getSelectedBars (firstBar, lastBar) && firstBar == 2 && lastBar == 3,
+                        "insert puts empty bars before the chosen bars and keeps them chosen");
+
+                page.removeBars();
+                expect (scores.getCurrent()->barCount() == barsBefore && sameAs (2) && ! view.getSelectedBars (firstBar, lastBar),
+                        "remove takes the chosen bars out and the later bars move up");
+                view.selectBars (6, 7);
+            }
 
             // 아무것도 바꾸지 않는 고치기는 저장하지 않는다
             const auto serial = scores.getSerial();
@@ -890,6 +1011,15 @@ bool checkScores (const juce::File& temp, juce::String& report)
                 page.tick();
                 expect (regrouped && scores.getCurrent()->beatsPerBar() == 4 && scores.getCurrent()->barCount() == 48,
                         "the time signature regroups the bars, the notes stay where they sound");
+
+                // 한 줄의 마디 수: 줄이면 한 줄에 그만큼만 놓인다 (설정에 남는다). 한 줄 밖의 마디는 그 줄에서 찾아지지 않는다.
+                page.setBarsPerRow (2);
+                const auto twoBars = view.getBarsPerRow() == 2 && static_cast<int> (session.getSetting ("scoreBarsPerRow", 4)) == 2
+                                  && view.pointOf (2 * 3840, 1).y > view.pointOf (3840, 1).y + 20.0f
+                                  && page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid();
+                page.setBarsPerRow (4);
+                expect (twoBars && view.getBarsPerRow() == 4 && std::abs (view.pointOf (2 * 3840, 1).y - view.pointOf (3840, 1).y) < 0.5f,
+                        "the number of bars in a row can be changed");
             }
 
             // 새 악보: 곡 없는 빈 악보, 프로그램 템포, 여덟 마디

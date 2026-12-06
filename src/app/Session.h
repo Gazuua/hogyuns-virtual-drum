@@ -363,6 +363,10 @@ public:
     hvd::ScoreVoices getAutoplayVoices() const noexcept      { return scorePlayer.getVoices(); }
     void setAutoplayVoices (hvd::ScoreVoices voices);
 
+    /** 고른 악보의 음표 하나(Score::notes의 번호)를 들려준다: 그 음표가 내는 타격 그대로 (꾸밈음, 더블·롤, 악센트, 크레센도).
+        악보를 찍거나 표시를 바꿨을 때 쓴다. 킷에 그 패드가 없으면 그 악기를 대신 치는 패드로 친다. */
+    void auditionScoreNote (int note);
+
     /** 받아 적기: 친 것이 악보가 된다. 무엇을 하게 되는지는 그때의 곡과 악보로 정해진다 (getScoreRecordingTarget).
 
         - overdub: 고른 악보에 더한다. 악보의 곡이 열려 있을 때(곡과 함께), 곡 없는 악보에 음표가 있을 때(드럼만).

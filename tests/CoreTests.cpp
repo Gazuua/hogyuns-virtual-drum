@@ -31,6 +31,7 @@
 #include "core/Score.h"
 #include "core/ScoreEdit.h"
 #include "core/ScoreLayout.h"
+#include "core/ScorePerform.h"
 #include "core/ScoreQuantize.h"
 #include "core/SpeedTrainer.h"
 #include "core/SpscQueue.h"
@@ -6040,6 +6041,284 @@ void testScoreNoteEdit()
     }
 }
 
+void testScoreMarks()
+{
+    using hvd::NoteDynamics;
+    using hvd::NoteGrace;
+    using hvd::NoteRoll;
+    using hvd::ScoreNote;
+
+    // 소리를 바로 고르고, 세기 표시·꾸밈·나눠 치기를 바로 정한다
+    {
+        hvd::Score score;
+        score.notes.push_back ({ 0, "snare", 0.9f, 0, {} });
+        score.notes.push_back ({ 0, "sidestick", 0.9f, 0, {} });
+        score.notes.push_back ({ 480, "snare", 1.0f, 0, { { 60.0f, 0.5f }, { 120.0f, 0.5f } } });
+        score.sortNotes();
+
+        // 그 칸에 이미 있는 소리로는 못 바꾼다
+        CHECK (hvd::setNotePad (score, hvd::findNote (score, 0, "snare"), "sidestick") == -1);
+        const auto rim = hvd::setNotePad (score, hvd::findNote (score, 0, "snare"), "snare_rim");
+        CHECK (rim >= 0 && score.notes[static_cast<std::size_t> (rim)].pad == "snare_rim" && hvd::findNote (score, 0, "snare") == -1);
+        CHECK (hvd::setNotePad (score, rim, "snare_rim") == -1 && hvd::setNotePad (score, 99, "snare") == -1 && hvd::setNotePad (score, rim, "") == -1);
+
+        const auto index = hvd::findNote (score, 480, "snare");
+        const auto& note = score.notes[static_cast<std::size_t> (index)];
+
+        hvd::setNoteDynamics (score, index, NoteDynamics::ghost);
+        CHECK (hvd::dynamicsOf (note) == NoteDynamics::ghost && isNear (note.velocity, 0.35f) && note.flags == ScoreNote::ghost);
+        hvd::setNoteDynamics (score, index, NoteDynamics::accent);
+        CHECK (hvd::dynamicsOf (note) == NoteDynamics::accent && isNear (note.velocity, 1.0f) && note.flags == ScoreNote::accent);
+        hvd::setNoteDynamics (score, index, NoteDynamics::normal);
+        CHECK (hvd::dynamicsOf (note) == NoteDynamics::normal && isNear (note.velocity, 0.9f) && note.flags == 0);
+
+        // 꾸밈: 플램과 드래그는 하나만
+        hvd::setNoteGrace (score, index, NoteGrace::flam);
+        CHECK (note.flags == ScoreNote::flam && hvd::graceOf (note) == NoteGrace::flam);
+        hvd::setNoteGrace (score, index, NoteGrace::drag);
+        CHECK (note.flags == ScoreNote::drag && hvd::graceOf (note) == NoteGrace::drag);
+        hvd::setNoteGrace (score, index, NoteGrace::none);
+        CHECK (note.flags == 0 && hvd::graceOf (note) == NoteGrace::none);
+
+        // 나눠 치기: 받아 적은 뒤따르는 타격이 있으면 "친 그대로"다. 표시를 고르면 그 타격은 지워진다.
+        CHECK (hvd::rollOf (note) == NoteRoll::played);
+        hvd::setNoteRoll (score, index, NoteRoll::played);
+        CHECK (note.extras.size() == 2);
+        hvd::setNoteRoll (score, index, NoteRoll::roll);
+        CHECK (note.extras.empty() && note.flags == ScoreNote::roll && hvd::rollOf (note) == NoteRoll::roll);
+        hvd::setNoteRoll (score, index, NoteRoll::diddle);
+        CHECK (note.flags == ScoreNote::diddle && hvd::rollOf (note) == NoteRoll::diddle);
+        hvd::setNoteRoll (score, index, NoteRoll::none);
+        CHECK (note.flags == 0 && hvd::rollOf (note) == NoteRoll::none);
+
+        // 표시끼리는 서로 건드리지 않는다
+        hvd::setNoteDynamics (score, index, NoteDynamics::accent);
+        hvd::setNoteGrace (score, index, NoteGrace::flam);
+        hvd::setNoteRoll (score, index, NoteRoll::roll);
+        CHECK (note.flags == (ScoreNote::accent | ScoreNote::flam | ScoreNote::roll));
+
+        hvd::setNoteDynamics (score, 99, NoteDynamics::accent);    // 없는 번호는 아무 일도 없다
+        hvd::setNoteGrace (score, -1, NoteGrace::flam);
+        hvd::setNoteRoll (score, 99, NoteRoll::roll);
+        CHECK (score.notes.size() == 3);
+    }
+
+    // 음표가 내는 타격: 플램, 드래그, 더블, 롤, 악센트
+    {
+        hvd::Score score;
+        score.tempo = hvd::TempoMap (120.0, 2.0);    // 박 0.5초. 곡의 2초가 첫 박
+        score.notes.push_back ({ 0, "snare", 0.8f, ScoreNote::flam, {} });
+        score.notes.push_back ({ 960, "snare", 0.8f, ScoreNote::drag, {} });
+        score.notes.push_back ({ 1920, "snare", 0.8f, ScoreNote::diddle, {} });
+        score.notes.push_back ({ 2880, "snare", 0.8f, static_cast<std::uint8_t> (ScoreNote::roll | ScoreNote::accent), {} });
+
+        const auto strokes = hvd::strokesOf (score);
+        CHECK (strokes.size() == 15);
+
+        // 플램: 30ms 앞에 0.4배의 꾸밈음
+        CHECK (std::abs (strokes[0].seconds - 1.97) < 1.0e-9 && isNear (strokes[0].velocity, 0.32f) && strokes[0].grace && strokes[0].note == 0);
+        CHECK (std::abs (strokes[1].seconds - 2.0) < 1.0e-9 && isNear (strokes[1].velocity, 0.8f) && ! strokes[1].grace);
+
+        // 드래그: 70ms와 35ms 앞에 0.35배의 꾸밈음 둘
+        CHECK (std::abs (strokes[2].seconds - 2.43) < 1.0e-9 && std::abs (strokes[3].seconds - 2.465) < 1.0e-9 && isNear (strokes[2].velocity, 0.28f)
+                   && strokes[2].grace && strokes[3].grace && std::abs (strokes[4].seconds - 2.5) < 1.0e-9 && strokes[4].note == 1);
+
+        // 더블: 4분음표면 반 박 뒤에 한 번 더 (0.9배)
+        CHECK (std::abs (strokes[5].seconds - 3.0) < 1.0e-9 && std::abs (strokes[6].seconds - 3.25) < 1.0e-9 && isNear (strokes[6].velocity, 0.72f));
+
+        // 롤: 4분음표(0.5초)를 여덟 번으로 (62.5ms). 악센트는 1.3배라 1을 넘는다.
+        auto even = true;
+
+        for (std::size_t i = 7; i < 15; ++i)
+            even = even && std::abs (strokes[i].seconds - (3.5 + 0.0625 * static_cast<double> (i - 7))) < 1.0e-9 && strokes[i].note == 3;
+
+        CHECK (even && isNear (strokes[7].velocity, 1.04f) && isNear (strokes[8].velocity, 0.8f * 0.85f * 1.3f) && isNear (strokes[14].velocity, 0.884f));
+
+        // 롤의 길이는 다음 음표까지다: 반 박 뒤에 하이햇이 있으면 반 박(0.25초)을 넷으로
+        score.notes.push_back ({ 3360, "hihat_closed", 0.9f, 0, {} });
+        score.sortNotes();
+        const auto shorter = hvd::strokesOf (score);
+        CHECK (shorter.size() == 12 && std::abs (shorter[10].seconds - 3.6875) < 1.0e-9 && shorter[11].note == hvd::findNote (score, 3360, "hihat_closed"));
+
+        // 받아 적은 뒤따르는 타격이 있으면 표시 대신 그것을 친 그대로 낸다
+        hvd::Score played;
+        played.notes.push_back ({ 0, "snare", 1.0f, ScoreNote::roll, { { 40.0f, 0.5f } } });
+        const auto kept = hvd::strokesOf (played);
+        CHECK (kept.size() == 2 && std::abs (kept[1].seconds - 0.04) < 1.0e-9 && isNear (kept[1].velocity, 0.5f));
+
+        // 빠른 곡의 짧은 음표에 단 롤도 적어도 두 번 친다. 길이는 박의 끝을 넘지 않는다.
+        hvd::Score fast;
+        fast.tempo = hvd::TempoMap (170.0, 0.0);
+        fast.notes.push_back ({ 720, "snare", 1.0f, ScoreNote::roll, {} });
+        fast.notes.push_back ({ 1920, "kick", 1.0f, 0, {} });
+        const auto two = hvd::strokesOf (fast);
+        const auto cell = 60.0 / 170.0 / 4.0;
+        CHECK (two.size() == 3 && std::abs (two[1].seconds - two[0].seconds - cell / 2.0) < 1.0e-9);
+        CHECK (hvd::rollStrokesFor (0.5) == 8 && hvd::rollStrokesFor (0.01) == 2 && hvd::rollStrokesFor (100.0) == 48);
+        CHECK (hvd::drawnLengthOf (720, { 720, 1920 }) == 240 && hvd::drawnLengthOf (0, { 0, 480, 480 }) == 480 && hvd::drawnLengthOf (-240, { -240 }) == 240);
+    }
+
+    // 크레센도와 디크레센도: 세기에 곱하는 배율
+    {
+        hvd::Score score;
+        CHECK (isNear (hvd::hairpinGainAt (score, 0.0), 1.0f));
+        CHECK (hvd::addHairpin (score, 0, 3840, true) && hvd::addHairpin (score, 3840, 7680, false) && score.hairpins.size() == 2);
+
+        // 크레센도는 0.35배에서 시작해 끝에서 제 세기가 된다 (dB로 곧게: 가운데가 √0.35)
+        CHECK (isNear (hvd::hairpinGainAt (score, 0.0), 0.35f) && isNear (hvd::hairpinGainAt (score, 1920.0), std::sqrt (0.35f), 1.0e-4f)
+                   && isNear (hvd::hairpinGainAt (score, -1.0), 1.0f));
+
+        // 디크레센도는 제 세기에서 시작해 0.35배로 간다. 끝난 뒤는 다시 제 세기다.
+        CHECK (isNear (hvd::hairpinGainAt (score, 3840.0), 1.0f) && isNear (hvd::hairpinGainAt (score, 5760.0), std::sqrt (0.35f), 1.0e-4f)
+                   && hvd::hairpinGainAt (score, 7679.0) < 0.36f && isNear (hvd::hairpinGainAt (score, 7680.0), 1.0f));
+
+        // 타격마다 그 자리의 배율이 곱해진다. 롤은 한 타씩 커진다.
+        score.notes.push_back ({ 1920, "snare", 1.0f, 0, {} });
+        score.notes.push_back ({ 2880, "snare", 1.0f, ScoreNote::roll, {} });
+        const auto strokes = hvd::strokesOf (score);
+        auto rising = strokes.size() == 9 && isNear (strokes[0].velocity, std::sqrt (0.35f), 1.0e-4f);
+
+        for (std::size_t i = 3; i < strokes.size(); ++i)
+            rising = rising && strokes[i].velocity > strokes[i - 1].velocity;
+
+        CHECK (rising);
+    }
+
+    // 쐐기 놓기: 겹치면 걸친 쪽이 잘리고, 너무 짧은 것은 두지 않는다
+    {
+        hvd::Score score;
+        hvd::addHairpin (score, 0, 3840, true);
+        hvd::addHairpin (score, 1920, 5760, false);
+        CHECK (score.hairpins.size() == 2 && score.hairpins[0].from == 0 && score.hairpins[0].to == 1920 && score.hairpins[0].louder
+                   && score.hairpins[1].from == 1920 && score.hairpins[1].to == 5760 && ! score.hairpins[1].louder);
+
+        // 가운데에 놓으면 양쪽 조각이 남는다
+        hvd::addHairpin (score, 960, 1200, false);
+        CHECK (score.hairpins.size() == 4 && score.hairpins[0].to == 960 && score.hairpins[1].from == 960 && score.hairpins[1].to == 1200
+                   && score.hairpins[2].from == 1200 && score.hairpins[2].to == 1920 && score.hairpins[2].louder);
+
+        CHECK (! hvd::addHairpin (score, 0, 120, true) && ! hvd::addHairpin (score, -960, 960, true) && ! hvd::addHairpin (score, 960, 960, true)
+                   && score.hairpins.size() == 4);
+        CHECK (hvd::findHairpinAt (score, 1000) == 1 && hvd::findHairpinAt (score, 1200) == 2 && hvd::findHairpinAt (score, 5760) == -1
+                   && hvd::findHairpinAt (score, -5) == -1);
+
+        hvd::removeHairpin (score, 1);
+        hvd::removeHairpin (score, 9);
+        CHECK (score.hairpins.size() == 3 && hvd::findHairpinAt (score, 1000) == -1);
+
+        // 잘라 내고 남은 조각이 16분음표 하나보다 짧으면 없앤다
+        hvd::Score other;
+        hvd::addHairpin (other, 0, 1000, true);
+        hvd::cutHairpins (other, 120, 1000);
+        CHECK (other.hairpins.empty());
+    }
+
+    // 마디를 복사하고 비우면 쐐기도 따라간다. 박 격자를 고쳐도 음표와 같은 자리에 남는다.
+    {
+        hvd::Score score;
+        score.numBars = 4;
+        score.notes.push_back ({ 3840, "snare", 0.9f, 0, {} });
+        hvd::addHairpin (score, 1920, 5760, true);    // 첫 마디의 뒤 절반부터 둘째 마디의 앞 절반까지
+
+        const auto clip = hvd::copyBars (score, 1, 1);
+        CHECK (clip.hairpins.size() == 1 && clip.hairpins[0].from == 0 && clip.hairpins[0].to == 1920 && clip.hairpins[0].louder);
+
+        auto pasted = score;
+        hvd::pasteBars (pasted, 2, clip);
+        CHECK (pasted.hairpins.size() == 2 && pasted.hairpins[1].from == 7680 && pasted.hairpins[1].to == 9600);
+
+        auto cleared = score;
+        hvd::clearBars (cleared, 0, 1);
+        CHECK (cleared.hairpins.size() == 1 && cleared.hairpins[0].from == 3840 && cleared.hairpins[0].to == 5760 && cleared.notes.size() == 1);
+
+        auto doubled = score;
+        hvd::scaleTempo (doubled, 2.0);
+        CHECK (doubled.hairpins[0].from == 3840 && doubled.hairpins[0].to == 11520);
+
+        auto shifted = score;
+        hvd::shiftBarLines (shifted, 1);    // 지금의 둘째 박이 첫 박이 된다: 모두 한 박 앞으로
+        CHECK (shifted.hairpins[0].from == 960 && shifted.hairpins[0].to == 4800 && shifted.notes[0].tick == 2880);
+    }
+
+    // 마디 넣기와 빼기: 뒤의 음표·쐐기·이름표·템포 바뀜이 함께 옮겨 간다
+    {
+        hvd::Score score;
+        score.tempo = hvd::TempoMap (120.0, 1.0);
+        score.numBars = 4;
+        score.notes.push_back ({ 0, "kick", 1.0f, 0, {} });
+        score.notes.push_back ({ 3840, "snare", 1.0f, 0, {} });
+        score.notes.push_back ({ 7680, "crash1", 1.0f, 0, {} });
+        score.marks = { { 1, "A" }, { 2, "B" } };
+        hvd::setTempoFromBar (score, 2, 60.0);    // 셋째 마디부터 60 BPM (박 8, 5초)
+        hvd::addHairpin (score, 3840, 7680, true);
+        const auto original = score;
+
+        hvd::insertBars (score, 1, 2);
+        CHECK (score.barCount() == 6 && score.numBars == 6 && hvd::findNote (score, 0, "kick") >= 0 && hvd::findNote (score, 11520, "snare") >= 0
+                   && hvd::findNote (score, 15360, "crash1") >= 0);
+        CHECK (score.marks.size() == 2 && score.marks[0].bar == 3 && score.marks[1].bar == 4);
+        CHECK (score.hairpins.size() == 1 && score.hairpins[0].from == 11520 && score.hairpins[0].to == 15360);
+
+        // 템포 바뀜은 그 마디를 따라간다: 다섯째 마디(박 16)가 9초에서 60 BPM으로
+        const auto& anchors = score.tempo.getAnchors();
+        CHECK (anchors.size() == 2 && std::abs (anchors[1].beat - 16.0) < 1.0e-9 && std::abs (anchors[1].seconds - 9.0) < 1.0e-9
+                   && std::abs (anchors[1].bpm - 60.0) < 1.0e-9 && std::abs (score.secondsOfTick (15360.0) - 9.0) < 1.0e-9);
+
+        // 넣은 마디를 다시 빼면 처음과 같다
+        hvd::removeBars (score, 1, 2);
+        const auto& back = score.tempo.getAnchors();
+        CHECK (score.numBars == 4 && score.notes.size() == 3 && hvd::findNote (score, 3840, "snare") >= 0 && hvd::findNote (score, 7680, "crash1") >= 0
+                   && score.marks[0].bar == 1 && score.marks[1].bar == 2 && score.hairpins[0].from == 3840 && score.hairpins[0].to == 7680);
+        CHECK (back.size() == 2 && std::abs (back[1].beat - 8.0) < 1.0e-9 && std::abs (back[1].seconds - original.tempo.getAnchors()[1].seconds) < 1.0e-9);
+
+        // 빼는 마디 안의 것은 없어지고, 그 안에서 바뀐 템포는 그 자리부터 이어진다
+        hvd::removeBars (score, 1, 2);
+        const auto& joined = score.tempo.getAnchors();
+        CHECK (score.numBars == 2 && score.notes.size() == 1 && score.marks.empty() && score.hairpins.empty());
+        CHECK (joined.size() == 2 && std::abs (joined[1].beat - 4.0) < 1.0e-9 && std::abs (joined[1].seconds - 3.0) < 1.0e-9
+                   && std::abs (joined[1].bpm - 60.0) < 1.0e-9);
+
+        // 넣는 자리를 걸친 쐐기는 그만큼 길어진다
+        auto across = original;
+        across.hairpins.clear();
+        hvd::addHairpin (across, 1920, 5760, false);
+        hvd::insertBars (across, 1, 1);
+        CHECK (across.hairpins[0].from == 1920 && across.hairpins[0].to == 9600 && ! across.hairpins[0].louder);
+
+        // 맨 앞에 넣어도 악보의 처음(첫 기준점)은 제자리다: 음표가 한 마디 뒤에서 울린다
+        auto front = original;
+        hvd::insertBars (front, 0, 1);
+        CHECK (hvd::findNote (front, 3840, "kick") >= 0 && std::abs (front.secondsOfTick (0.0) - 1.0) < 1.0e-9
+                   && std::abs (front.secondsOfTick (3840.0) - 3.0) < 1.0e-9 && front.numBars == 5);
+
+        // 마디가 하나는 남는다. 없는 마디나 0개는 아무 일도 없다.
+        auto none = original;
+        hvd::removeBars (none, 9, 1);
+        hvd::removeBars (none, 0, 0);
+        hvd::insertBars (none, -1, 1);
+        hvd::insertBars (none, 0, 0);
+        CHECK (none.numBars == 4 && none.notes.size() == 3);
+        hvd::removeBars (none, 0, 99);
+        CHECK (none.barCount() == 1 && none.notes.empty() && none.tempo.getAnchors().size() == 1
+                   && std::abs (none.tempo.getAnchors()[0].bpm - 60.0) < 1.0e-9);
+    }
+
+    // 조판: 드래그는 꾸밈음 둘, 사선은 더블이 하나·롤이 셋. 받아 적은 뒤따르는 타격이 있으면 그 수로 정한다.
+    {
+        hvd::Score score;
+        score.notes.push_back ({ 0, "snare", 0.9f, ScoreNote::drag, {} });
+        score.notes.push_back ({ 960, "snare", 0.9f, ScoreNote::roll, {} });
+        score.notes.push_back ({ 1920, "snare", 0.9f, ScoreNote::diddle, {} });
+        score.notes.push_back ({ 2880, "snare", 0.9f, static_cast<std::uint8_t> (ScoreNote::flam | ScoreNote::roll), { { 40.0f, 0.5f } } });
+
+        const auto bars = hvd::layoutBars (score, 0, 1);
+        const auto& beats = bars[0].beats;
+        CHECK (beats[0].chords[0].drag && ! beats[0].chords[0].flam && beats[0].chords[0].slashes == 0);
+        CHECK (beats[1].chords[0].slashes == 3 && beats[2].chords[0].slashes == 1 && ! beats[1].chords[0].drag);
+        CHECK (beats[3].chords[0].flam && beats[3].chords[0].slashes == 1);
+    }
+}
+
 } // namespace
 
 int hvd::runCoreTests (std::string& log)
@@ -6138,6 +6417,7 @@ int hvd::runCoreTests (std::string& log)
         testLayoutBars,
         testScoreEdit,
         testScoreNoteEdit,
+        testScoreMarks,
         testScoreTempoAndBars,
         testSpeedTrainer,
         testLoudness,

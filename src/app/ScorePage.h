@@ -22,9 +22,10 @@
     (Session::getScoreRecordingTarget). 연주 화면에도 같은 버튼이 있다 (ScoreControls).
 
     [편집]을 켜면 도구 줄이 편집 막대로 바뀌고 악보를 눌러 고친다: 빈 자리를 누르면 음표가 들어가고(소리가 난다),
-    음표를 누르면 빠진다. 음표 위에서 휠을 돌리면 같은 자리의 다른 소리로, 오른쪽 단추는 세기 표시(보통·악센트·고스트)를
-    바꾼다. 음표를 옆으로 끌면 옆 칸으로 옮겨진다. 줄 위쪽의 마디 번호 띠를 누르거나 끌어 마디를 고르고
-    복사·붙이기·되풀이·비우기를 한다. Ctrl+Z / Ctrl+Y로 되돌리고 다시 한다.
+    음표를 누르면 빠진다. 음표 위에서 휠을 돌리면 같은 자리의 다른 소리로, 오른쪽 단추는 음표 메뉴를 연다
+    (소리, 보통·악센트·고스트, 플램·드래그, 더블·롤, 삭제). 음표를 옆으로 끌면 옆 칸으로 옮겨진다.
+    오선 아래의 세기 띠를 옆으로 끌면 크레센도·디크레센도가 놓인다. 줄 위쪽의 마디 번호 띠를 누르거나 끌어 마디를 고르고
+    복사·붙이기·되풀이·비우기, 마디 넣기·빼기를 한다 (오른쪽 단추나 [마디]의 메뉴). Ctrl+Z / Ctrl+Y로 되돌리고 다시 한다.
 */
 class ScorePage final : public ui::Page,
                         private juce::ChangeListener
@@ -77,6 +78,23 @@ public:
     void repeatBars();
     void clearBars();
 
+    /** 고른 마디 앞에 그만큼의 빈 마디를 넣는다 / 고른 마디를 들어낸다 (뒤의 마디들이 옮겨 온다). */
+    void insertBars();
+    void removeBars();
+
+    /** 음표(Score::notes의 번호) 하나를 고친다: 같은 자리의 다른 소리, 세기 표시, 꾸밈음, 나눠 치기, 지우기.
+        음표 메뉴가 하는 일이다. 고친 음표를 들려준다. */
+    void setNotePad (int note, const std::string& pad);
+    void setNoteDynamics (int note, hvd::NoteDynamics dynamics);
+    void setNoteGrace (int note, hvd::NoteGrace grace);
+    void setNoteRoll (int note, hvd::NoteRoll roll);
+    void removeNote (int note);
+
+    /** 크레센도·디크레센도를 놓고, 지우고, 뒤집는다 (세기 띠가 하는 일). hairpin은 Score::hairpins의 번호. */
+    void addHairpin (std::int64_t fromTick, std::int64_t toTick, bool louder);
+    void removeHairpin (int hairpin);
+    void flipHairpin (int hairpin);
+
     /** 고른 첫 마디부터의 템포를 정한다 (템포가 중간에 바뀌는 곡). 0 이하이면 그 마디의 템포 바뀜을 지운다. */
     void setTempoFromSelection (double bpm);
 
@@ -85,6 +103,9 @@ public:
 
     /** 박자표: 한 마디의 박 수 (4분음표 박). */
     void setBeatsPerBar (int beats);
+
+    /** 한 줄에 놓을 마디 수 (2 ~ 8, 설정의 "scoreBarsPerRow"). 촘촘한 악보는 줄이고, 성긴 악보는 늘려 본다. */
+    void setBarsPerRow (int bars);
     void undo();
     void redo();
 
@@ -101,6 +122,14 @@ private:
     void toggleLoop();
     void promptTempo();
     void promptMark();
+    void showNoteMenu (int note);
+    void showBarMenu (bool atMouse);
+
+    /** 패드가 메뉴에 보일 이름: 지금 킷의 이름, 킷에 없으면 id. */
+    juce::String padLabel (const std::string& pad) const;
+
+    /** 음표 하나를 고치고 그 음표를 들려준다. change가 고친 음표의 번호를 돌려준다 (못 고쳤으면 -1). */
+    void editNote (const std::function<int (hvd::Score&)>& change);
     void exportMidi();
     void importMidi();
     void confirmRemove();
@@ -120,10 +149,10 @@ private:
     juce::ToggleButton portraitToggle;
     juce::Label tempoCaption, barCaption, infoLabel, emptyLabel, videoLabel;
 
-    // 편집 막대: [자동연주]  칸 [8분 | 16분 | 셋잇단 | 32분]  [되돌리기] [다시]  [복사] [붙이기] [되풀이] [비우기] ... [완료]
+    // 편집 막대: [자동연주]  칸 [8분 | 16분 | 셋잇단 | 32분 | 6잇단]  [되돌리기] [다시]  [복사] [붙이기] [되풀이] [비우기] [마디] ... [완료]
     juce::Label gridCaption;
-    std::array<juce::TextButton, 4> gridButtons;
-    juce::TextButton undoButton, redoButton, copyButton, pasteButton, repeatButton, clearButton, markButton, tempoButton, doneButton;
+    std::array<juce::TextButton, 5> gridButtons;
+    juce::TextButton undoButton, redoButton, copyButton, pasteButton, repeatButton, clearButton, barsButton, doneButton;
 
     ScoreView scoreView;
     TrackStrip trackStrip { session };

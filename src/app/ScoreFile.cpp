@@ -1,6 +1,7 @@
 #include "ScoreFile.h"
 
 #include "Json.h"
+#include "core/ScoreEdit.h"
 
 namespace
 {
@@ -58,8 +59,21 @@ juce::String scoreToJson (const hvd::Score& score)
     for (std::size_t i = 0; i < score.marks.size(); ++i)
         text << (i > 0 ? ", " : "") << "[" << score.marks[i].bar << ", " << quoted (score.marks[i].text) << "]";
 
-    text << "],\n"
-         << "  \"notes\": [\n";
+    text << "],\n";
+
+    // 크레센도·디크레센도: [처음 틱, 끝 틱, 1(크레센도) 또는 -1(디크레센도)]. 없으면 적지 않는다.
+    if (! score.hairpins.empty())
+    {
+        text << "  \"hairpins\": [";
+
+        for (std::size_t i = 0; i < score.hairpins.size(); ++i)
+            text << (i > 0 ? ", " : "") << "[" << juce::String (score.hairpins[i].from) << ", " << juce::String (score.hairpins[i].to) << ", "
+                 << (score.hairpins[i].louder ? 1 : -1) << "]";
+
+        text << "],\n";
+    }
+
+    text << "  \"notes\": [\n";
 
     for (std::size_t i = 0; i < score.notes.size(); ++i)
     {
@@ -126,6 +140,15 @@ bool scoreFromJson (const juce::String& text, hvd::Score& score)
                 read.marks.push_back ({ static_cast<int> (fields->getReference (0)), fields->getReference (1).toString().toStdString() });
 
         std::stable_sort (read.marks.begin(), read.marks.end(), [] (const hvd::ScoreMark& a, const hvd::ScoreMark& b) { return a.bar < b.bar; });
+    }
+
+    if (const auto* hairpins = parsed["hairpins"].getArray())
+    {
+        // 겹치거나 너무 짧은 것은 addHairpin이 걸러 준다.
+        for (const auto& item : *hairpins)
+            if (const auto* fields = item.getArray(); fields != nullptr && fields->size() >= 3)
+                hvd::addHairpin (read, static_cast<juce::int64> (fields->getReference (0)), static_cast<juce::int64> (fields->getReference (1)),
+                                 static_cast<int> (fields->getReference (2)) > 0);
     }
 
     if (const auto* notes = parsed["notes"].getArray())

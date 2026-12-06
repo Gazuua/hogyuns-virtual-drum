@@ -28,14 +28,25 @@ struct ScoreNote
 {
     static constexpr std::uint8_t flam = 1;         // 꾸밈음이 앞에 붙는다
     static constexpr std::uint8_t uncertain = 2;    // 보정할 때 칸의 경계 가까이에서 친 것 (옆 칸일 수 있다)
-    static constexpr std::uint8_t accent = 4;       // 악센트 표시
+    static constexpr std::uint8_t accent = 4;       // 악센트 표시. 자동연주가 그 음표를 더 세게 친다
     static constexpr std::uint8_t ghost = 8;        // 고스트 노트 (괄호)
+    static constexpr std::uint8_t roll = 16;        // 롤: 그려진 길이만큼 잘게 이어 친다 (기둥의 사선 셋)
+    static constexpr std::uint8_t diddle = 32;      // 더블: 그려진 길이를 둘로 나눠 두 번 친다 (기둥의 사선 하나)
+    static constexpr std::uint8_t drag = 64;        // 드래그: 꾸밈음 둘이 앞에 붙는다
 
     std::int64_t tick = 0;     // 악보의 처음(첫 마디의 첫 박)부터
     std::string pad;           // 패드 id ("snare", "hihat_closed" …)
     float velocity = 1.0f;     // 0 ~ 1
     std::uint8_t flags = 0;
     std::vector<ScoreExtraHit> extras;
+};
+
+/** 크레센도·디크레센도 (오선 아래의 쐐기). from부터 to 앞까지의 음표가 점점 세지거나 여려진다.
+    크레센도는 여리게 시작해 끝에서 제 세기가 되고, 디크레센도는 제 세기에서 시작해 여려진다 (ScorePerform.h의 hairpinGainAt). */
+struct ScoreHairpin
+{
+    std::int64_t from = 0, to = 0;    // 틱. to는 구간에 들지 않는다
+    bool louder = true;               // true면 크레센도, false면 디크레센도
 };
 
 /** 구간 이름표 ("인트로", "A", "사비"). 그 마디 위에 적는다. */
@@ -62,6 +73,7 @@ struct Score
     int numBars = 0;               // 마디 수. 음표가 놓인 마지막 마디보다 작으면 그 마디까지로 본다
     std::vector<ScoreNote> notes;  // tick 순, 같은 틱에서는 pad 순 (sortNotes)
     std::vector<ScoreMark> marks;  // bar 순
+    std::vector<ScoreHairpin> hairpins;    // from 순. 서로 겹치지 않는다 (ScoreEdit.h의 addHairpin이 지킨다)
 
     bool hasSong() const noexcept                 { return ! songFile.empty(); }
     int beatsPerBar() const noexcept              { return std::max (1, tempo.beatsPerBar); }

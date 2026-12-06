@@ -8,6 +8,7 @@
 
 #include "Text.h"
 #include "core/ScoreEdit.h"
+#include "core/ScorePerform.h"
 #include "core/StandardPads.h"
 
 namespace
@@ -15,8 +16,6 @@ namespace
 
 constexpr int drumChannel = 10;             // 드럼은 10번 채널에 적는 것이 관례다
 constexpr double noteTicks = 60.0;          // 드럼 음표의 길이 (끝은 뜻이 없다)
-constexpr double flamGraceSeconds = 0.03;   // 자동연주와 같은 값: 플램의 꾸밈음은 30ms 앞에, 0.4배 세기로
-constexpr float flamGraceScale = 0.4f;
 
 /** 패드의 MIDI 번호: 킷의 번호가 먼저, 다음은 표준 패드 표. 모르면 -1. */
 int noteOfPad (const std::string& pad, const hvd::Kit* kit)
@@ -75,13 +74,6 @@ juce::String writeScoreMidi (const hvd::Score& score, const hvd::Kit* kit, const
         sequence.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60000000.0 / anchor.bpm)),
                            std::max (0.0, anchor.beat) * ticksPerBeat);
 
-    // 그 틱에서 ms가 몇 틱인지 (꾸밈음과 뒤따르는 타격의 자리).
-    const auto ticksOf = [&score, ticksPerBeat] (std::int64_t tick, double seconds)
-    {
-        const auto at = score.secondsOfTick (static_cast<double> (tick));
-        return seconds * score.tempo.bpmAt (at) / 60.0 * ticksPerBeat;
-    };
-
     auto numSkipped = 0;
 
     const auto add = [&sequence] (int note, float velocity, double tick)
@@ -91,24 +83,25 @@ juce::String writeScoreMidi (const hvd::Score& score, const hvd::Kit* kit, const
         sequence.addEvent (juce::MidiMessage::noteOff (drumChannel, note), std::max (0.0, tick) + noteTicks);
     };
 
-    for (const auto& note : score.notes)
+    // 음표마다의 MIDI 번호. 번호를 모르는 패드와 첫 마디 앞의 음표는 뺀다.
+    std::vector<int> numberOfNote (score.notes.size(), -1);
+
+    for (std::size_t i = 0; i < score.notes.size(); ++i)
     {
-        const auto number = noteOfPad (note.pad, kit);
+        const auto& note = score.notes[i];
+        numberOfNote[i] = note.tick < 0 ? -1 : noteOfPad (note.pad, kit);
+        numSkipped += numberOfNote[i] < 0 ? 1 : 0;
+    }
 
-        if (number < 0 || note.tick < 0)
-        {
-            ++numSkipped;
-            continue;
-        }
+    // 자동연주와 같은 타격을 적는다 (hvd::strokesOf): 꾸밈음은 조금 앞에, 더블·롤과 뒤따르는 타격은 제 간격대로,
+    // 악센트와 크레센도는 세기에 (127을 넘는 만큼은 잘린다).
+    for (const auto& stroke : hvd::strokesOf (score))
+    {
+        const auto index = static_cast<std::size_t> (stroke.note);
 
-        const auto tick = static_cast<double> (note.tick);
-        add (number, note.velocity, tick);
-
-        if ((note.flags & hvd::ScoreNote::flam) != 0)
-            add (number, note.velocity * flamGraceScale, tick - ticksOf (note.tick, flamGraceSeconds));
-
-        for (const auto& extra : note.extras)
-            add (number, extra.velocity, tick + ticksOf (note.tick, static_cast<double> (extra.afterMs) / 1000.0));
+        if (numberOfNote[index] >= 0)
+            add (numberOfNote[index], stroke.velocity,
+                 stroke.first ? static_cast<double> (score.notes[index].tick) : score.tickOfSeconds (stroke.seconds));
     }
 
     sequence.sort();
