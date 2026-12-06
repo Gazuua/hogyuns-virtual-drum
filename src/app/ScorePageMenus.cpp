@@ -383,7 +383,7 @@ void ScorePage::confirmRemove()
     if (session.getScores().getCurrent() == nullptr)
         return;
 
-    ui::confirm (this, ko ("악보 삭제"), ko ("지금 악보를 지웁니다. 되돌리기용 백업은 남습니다."), ko ("삭제"),
+    ui::confirm (this, ko ("악보 삭제"), ko ("지금 악보를 지웁니다. 백업 폴더에는 남습니다."), ko ("삭제"),
                  [this]
                  {
                      if (const auto error = session.removeScore(); error.isNotEmpty())

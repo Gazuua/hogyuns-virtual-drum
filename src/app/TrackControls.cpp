@@ -1,5 +1,7 @@
 #include "TrackControls.h"
 
+#include "Shortcuts.h"
+
 namespace transport
 {
 
@@ -39,7 +41,7 @@ bool load (Session& session, const juce::File& file)
 
     if (error.isNotEmpty())
     {
-        ui::showMessage (ko ("음악을 열지 못했습니다"), error, ui::NoticeKind::warning);
+        ui::showMessage (ko ("곡을 열지 못했습니다"), error, ui::NoticeKind::warning);
         return false;
     }
 
@@ -609,8 +611,10 @@ void TrackStrip::update()
         playButton.repaint();
     }
 
-    playButton.setTooltip (playing ? ko ("멈춤") : ko ("재생"));
-    rewindButton.setTooltip (track.isLoopEnabled() ? ko ("구간 처음으로") : ko ("처음으로"));
+    // 툴팁에 단축키 (F3 · Home 등. 드럼 키로 쓰는 키는 빠진다)
+    const auto mapping = session.getMapping();
+    playButton.setTooltip (shortcuts::tooltip (playing ? ko ("멈춤") : ko ("재생"), shortcuts::Action::playPause, mapping.get()));
+    rewindButton.setTooltip (shortcuts::tooltip (track.isLoopEnabled() ? ko ("구간 처음으로") : ko ("처음으로"), shortcuts::Action::toStart, mapping.get()));
 
     if (relayout)
     {

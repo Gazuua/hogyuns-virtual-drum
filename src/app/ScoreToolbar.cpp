@@ -30,7 +30,7 @@ ScoreToolbar::ScoreToolbar (Session& sessionToUse)
 
     ui::setupButton (*this, importButton, ko ("연주 가져오기"), call (onImport));
     ui::setButtonIcon (importButton, ui::Icon::importIn);
-    importButton.setTooltip (ko ("곡을 틀고 친 연주를 박자에 맞춰 악보로 만듭니다"));
+    importButton.setTooltip (ko ("곡을 틀고 친 연주를 악보로 · 박자에 맞춤"));
 
     addAndMakeVisible (target);
 
@@ -38,12 +38,12 @@ ScoreToolbar::ScoreToolbar (Session& sessionToUse)
     tempoButton.setButtonText (ko ("박자 고치기"));
     ui::setButtonIcon (tempoButton, ui::Icon::tempo);
     tempoButton.onClick = call (onTempoFix);
-    tempoButton.setTooltip (ko ("가져온 악보의 박이 어긋났을 때: 템포를 절반 · 두 배로, 마디줄을 한 박씩"));
+    tempoButton.setTooltip (ko ("박이 어긋났을 때 · 템포 절반 · 두 배, 마디줄 한 박씩"));
     addAndMakeVisible (tempoButton);
 
     ui::setupButton (*this, editButton, ko ("편집"), call (onEdit));
     ui::setButtonIcon (editButton, ui::Icon::edit);
-    editButton.setTooltip (ko ("악보를 눌러 음표를 넣고 뺍니다"));
+    editButton.setTooltip (ko ("음표 찍기 · 누르면 넣고 빼기"));
 
     setWantsKeyboardFocus (false);
     setMouseClickGrabsKeyboardFocus (false);
@@ -54,8 +54,8 @@ void ScoreToolbar::update (const State& state)
     loopChip.setToggleState (state.looping, juce::dontSendNotification);
     loopChip.setEnabled (state.canLoop);
     loopChip.setTooltip (state.canLoop || state.looping
-                             ? ko ("고른 마디만 되풀이해 듣습니다. 자동연주와 받아 적기가 그 마디들을 돕니다")
-                             : ko ("줄 위쪽의 마디 번호를 끌어 마디를 고르면 켤 수 있습니다"));
+                             ? ko ("고른 마디만 되풀이 · 자동연주와 받아 적기가 그 마디를 돎")
+                             : ko ("마디 번호를 끌어 고르면 켜짐"));
 
     recordButton.update();
     const auto targetChanged = target.update (state.recordFromTick);
@@ -167,10 +167,10 @@ TempoFixPanel::TempoFixPanel (Session& sessionToUse, std::shared_ptr<FirstBeatMe
         button.setTooltip (ko (tip));
     };
 
-    setup (halveButton, "절반", "음표가 너무 성기게 적혔으면 템포를 절반으로 봅니다", [this] { if (onScaleTempo != nullptr) onScaleTempo (0.5); });
-    setup (doubleButton, "두 배", "음표가 너무 촘촘하게 적혔으면 템포를 두 배로 봅니다", [this] { if (onScaleTempo != nullptr) onScaleTempo (2.0); });
-    setup (earlierButton, "한 박 일찍", "마디줄을 한 박 앞으로: 첫 박이 곡에서 한 박 이른 자리로 갑니다", [this] { shiftBarLines (-1); });
-    setup (laterButton, "한 박 늦게", "마디줄을 한 박 뒤로: 첫 박이 곡에서 한 박 늦은 자리로 갑니다", [this] { shiftBarLines (1); });
+    setup (halveButton, "절반", "템포 절반 · 음표가 너무 성길 때", [this] { if (onScaleTempo != nullptr) onScaleTempo (0.5); });
+    setup (doubleButton, "두 배", "템포 두 배 · 음표가 너무 촘촘할 때", [this] { if (onScaleTempo != nullptr) onScaleTempo (2.0); });
+    setup (earlierButton, "한 박 일찍", "마디줄을 한 박 앞으로 · 첫 박이 한 박 이른 자리로", [this] { shiftBarLines (-1); });
+    setup (laterButton, "한 박 늦게", "마디줄을 한 박 뒤로 · 첫 박이 한 박 늦은 자리로", [this] { shiftBarLines (1); });
 
     setSize (360, 12 + 24 + 12 + ui::size::control + 6 + ui::size::control + 12);
     setWantsKeyboardFocus (false);

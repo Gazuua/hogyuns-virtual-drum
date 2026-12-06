@@ -283,7 +283,7 @@ SfzImportResult importSfz (const juce::File& sfzFile, const juce::File& kitsFold
 
         const auto note = keys.first;
         auto id = "note_" + juce::String (note);
-        auto name = ko ("노트 ") + juce::String (note);
+        auto name = ko ("음 ") + juce::String (note);
 
         for (const auto& standard : standardPads)
         {

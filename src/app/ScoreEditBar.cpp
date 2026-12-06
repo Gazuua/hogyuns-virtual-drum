@@ -1,5 +1,7 @@
 #include "ScoreEditBar.h"
 
+#include "Shortcuts.h"
+
 #include <utility>
 #include <vector>
 
@@ -86,8 +88,8 @@ void ScoreEditBar::SelectionChip::setBars (int firstBar, int lastBar)
 
     first = firstBar;
     last = lastBar;
-    setTooltip (first >= 0 ? ko ("고른 마디. 복사 · 붙이기 · 되풀이 · 비우기와 [마디] 메뉴가 이 마디들에 한다. × 또는 Esc로 풉니다")
-                           : ko ("마디는 줄 위쪽의 번호를 누르거나 끌어 고릅니다. 누르면 지금 마디를 고릅니다"));
+    setTooltip (first >= 0 ? shortcuts::withKey (ko ("고른 마디 · 복사 · 붙이기 · 되풀이 · 비우기 · [마디]가 여기에 · ×로 풀기"), "Esc")
+                           : ko ("마디 고르기 · 번호를 누르거나 끌기, 여기를 누르면 지금 마디"));
     repaint();
 }
 
@@ -183,7 +185,7 @@ ScoreEditBar::ScoreEditBar()
     gridButtons[1].setToggleState (true, juce::dontSendNotification);
 
     for (auto& button : gridButtons)
-        button.setTooltip (ko ("찍을 칸: 빈 자리를 누르면 이 칸에 맞춰 음표가 들어갑니다"));
+        button.setTooltip (ko ("찍을 칸 · 빈 자리를 누르면 이 칸에 맞춰 넣음"));
 
     gridDrop.setPrefix (ko ("칸"));
     gridDrop.setButtonText (ko ("16분"));
@@ -218,7 +220,7 @@ ScoreEditBar::ScoreEditBar()
     ui::setButtonIcon (barsButton, ui::Icon::bars);
     ui::setButtonKind (barsButton, ui::ButtonKind::quiet);
     barsButton.onClick = call (onBars);
-    barsButton.setTooltip (ko ("고른 마디에 할 일: 마디 넣기와 빼기, 구간 이름표, 템포 바꾸기. 번호 띠를 오른쪽 단추로 눌러도 열립니다"));
+    barsButton.setTooltip (ko ("고른 마디 · 넣기 · 빼기 · 구간 이름표 · 템포 (번호 띠 오른쪽 단추로도)"));
     addAndMakeVisible (barsButton);
 
     guideButton.onClick = [this] { showGuide(); };

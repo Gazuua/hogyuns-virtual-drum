@@ -179,7 +179,7 @@ juce::String TakeRecorder::importMidi (const juce::File& file, const std::functi
     }
 
     if (hits.empty())
-        return ko ("이 킷의 패드에 해당하는 노트가 없습니다");
+        return ko ("이 킷의 패드에 맞는 음이 없습니다");
 
     std::stable_sort (hits.begin(), hits.end(), [] (const Hit& a, const Hit& b) { return a.seconds < b.seconds; });
 
@@ -190,5 +190,5 @@ juce::String TakeRecorder::importMidi (const juce::File& file, const std::functi
     withTrack = false;
     imported = true;
 
-    return skipped > 0 ? ko ("맞는 패드가 없어 건너뛴 노트: ") + juce::String (skipped) : juce::String();
+    return skipped > 0 ? ko ("맞는 패드가 없어 건너뛴 음 ") + juce::String (skipped) + ko ("개") : juce::String();
 }

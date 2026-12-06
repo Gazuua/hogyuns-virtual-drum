@@ -1,6 +1,7 @@
 #include "KeysPage.h"
 
 #include "Json.h"
+#include "Shortcuts.h"
 
 namespace
 {
@@ -144,7 +145,7 @@ KeysPage::KeysPage (Session& sessionToUse)
         updatePedalStatus();
     });
     ui::setButtonKind (banner.doneButton, ui::ButtonKind::primary);
-    banner.cancelButton.setTooltip (ko ("취소 · Esc"));
+    banner.cancelButton.setTooltip (shortcuts::withKey (ko ("취소"), "Esc"));
     addChildComponent (banner);
 
     // 동시 입력 검사: 윗줄 오른쪽의 칩 "동시 입력 3 · 최대 3 ↺". 키보드가 한꺼번에 몇 개까지 알아듣는지 본다.
@@ -1427,7 +1428,7 @@ void KeysPage::tick()
         {
             // 기다리는 동안 버튼은 [취소]가 되고, 할 일은 옆 글로 알린다.
             quickButton.setButtonText (armed ? ko ("취소") : ko ("키 지정"));
-            quickButton.setTooltip (armed ? ko ("취소 · Esc") : ko ("누른 뒤 칠 키를 누르기"));
+            quickButton.setTooltip (armed ? shortcuts::withKey (ko ("취소"), "Esc") : ko ("누른 뒤 칠 키를 누르기"));
             quickButton.setToggleState (armed, juce::dontSendNotification);
             quickCaption.setText (armed ? ko ("칠 키를 누르세요") : ko ("빠른 지정"), juce::dontSendNotification);
             layoutEditor();
