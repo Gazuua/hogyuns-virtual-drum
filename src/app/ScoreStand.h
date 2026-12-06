@@ -74,7 +74,7 @@ private:
     bool startedHere = false, recordingSeen = false;
 
     // 머리줄의 글 (paint가 그린다)
-    juce::String title, barText, target;
+    juce::String title, barText, target, shownVoices;
     bool titleQuiet = false, targetActive = false, replaceTag = false;
     juce::Rectangle<int> headerArea, rowsArea, titleArea, barArea, targetArea;
     int dividerX = 0;

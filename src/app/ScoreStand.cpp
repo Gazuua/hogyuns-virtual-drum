@@ -230,8 +230,17 @@ void ScoreStand::update()
     // 버튼: ScoreControls가 글자 · 켜짐 · 설명을 맞춘다.
     auto& autoplayMain = autoplayButton.getMainButton();
     scorecontrols::updatePlayButton (autoplayMain, session);
-    autoplayButton.setIcon (session.isScoreAutoplaying() && ! active ? ui::Icon::stop : ui::Icon::play);
-    autoplayButton.setMenuText (ko ("악기"), scorecontrols::voicesText (session.getAutoplayVoices()));
+
+    // 나눔 버튼의 아이콘과 ▾ 글은 바뀔 때만 (틱마다 다시 놓고 그리지 않게)
+    if (const auto icon = session.isScoreAutoplaying() && ! active ? ui::Icon::stop : ui::Icon::play; ui::getButtonIcon (autoplayMain) != icon)
+        autoplayButton.setIcon (icon);
+
+    if (const auto voices = scorecontrols::voicesText (session.getAutoplayVoices()); voices != shownVoices)
+    {
+        shownVoices = voices;
+        autoplayButton.setMenuText (ko ("악기"), voices);
+    }
+
     autoplayButton.setTooltips (autoplayMain.isEnabled() || active ? ko ("드럼이 악보대로 칩니다")
                                     : (score == nullptr ? ko ("악보가 없음") : ko ("곡을 열거나 곡 없는 악보를 고르면 켜짐")),
                                 ko ("자동연주가 대신 칠 악기"));

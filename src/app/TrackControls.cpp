@@ -734,7 +734,8 @@ void TrackStrip::resized()
     }
 
     row.removeFromLeft (6);
-    rewindButton.setBounds (row.removeFromLeft (32).withSizeKeepingCentre (32, 32));
+    const auto rewindSide = juce::jmin (32, height - 2);
+    rewindButton.setBounds (row.removeFromLeft (32).withSizeKeepingCentre (rewindSide, rewindSide));
     row.removeFromLeft (8);
 
     // 구간 · 속도 묶음의 폭: 재생 중에는 값만 (아이콘 14 + 6 + 이름 + 6 + 값), 멈춘 동안은 스위치와 끌기 칸
