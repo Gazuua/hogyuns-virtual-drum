@@ -58,6 +58,17 @@ public:
     /** 곡 없이 치는 동안의 재생선(틱). */
     double getFreeTick (const hvd::Score& score) const;
 
+    /** 카운트인: 악보의 시각 fromSeconds부터 untilSeconds 앞까지의 박은 메트로놈이 꺼져 있어도 낸다 (받아 적기 앞의 한 마디).
+        끝이 처음보다 뒤가 아니면 끈다. 그 구간을 다시 지나면 또 울린다 (다시 시작하면 Session이 새로 정하거나 끈다). */
+    void setCountIn (double fromSeconds, double untilSeconds) noexcept
+    {
+        countInFrom = fromSeconds;
+        countInUntil = untilSeconds;
+    }
+
+    /** 곡 없이 칠 때 악보의 끝에서 멈추지 않고 이어 간다 (받아 적는 동안: 끝을 넘어 계속 적는다). 박도 끝 너머까지 넘긴다. */
+    void setFreeEndless (bool shouldGoOn);
+
     /** 곡 없이 치는 동안, 엔진 시계가 clock일 때의 악보의 시각(초). 받아 적기가 친 때를 악보의 자리로 바꿀 때 쓴다.
         아직 시작하지 않았으면(startFree 뒤 첫 pump 전) false. */
     bool freeSecondsAt (std::uint64_t clock, double& seconds) const;
@@ -136,8 +147,10 @@ private:
     std::uint64_t freeStartClock = 0;
     double freeStartSeconds = 0.0, freeSpeed = 1.0;    // postedUntil과 함께 곧게 센 자리다 (구간을 돌아도 접지 않는다)
     int freeRun = 0;
-    bool freeLooping = false;
+    bool freeLooping = false, freeEndless = false;
     double freeLoopStart = 0.0, freeLoopEnd = 0.0;
+
+    double countInFrom = 0.0, countInUntil = 0.0;    // 이 사이의 박은 메트로놈이 꺼져 있어도 낸다
 
     int numPosted = 0;
 };

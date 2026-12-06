@@ -1982,6 +1982,20 @@ void testMetronomeFollowing()
     engine.setMetronomeOn (true);
     CHECK (findOnsets (render (engine, 10000)).empty());
     CHECK (engine.getBeatCount() == 3);
+
+    // 카운트인의 박(pad의 2 비트)은 메트로놈이 꺼져 있어도 울린다. 시계는 지금 108800이다.
+    engine.setMetronomeOn (false);
+    engine.setMetronomeFollowing (false);
+    render (engine, 1200);    // 110000까지
+    hvd::EngineCommand countIn;
+    countIn.type = hvd::EngineCommand::Type::clickAt;
+    countIn.time = 115000;
+    countIn.pad = 2 | 1;
+    CHECK (engine.postFromControl (countIn));
+    const auto counted = render (engine, 10000);    // 110000 ~ 120000
+    CHECK (engine.getBeatCount() == 4 && engine.getLastBeatTime() == 115000);
+    CHECK (counted.left[5000 - 10] == 0.0f && std::fabs (counted.left[5000 + 5]) > 0.001f);
+    CHECK (findOnsets (render (engine, 30000)).empty());    // 꺼져 있으니 이어서 세지는 않는다
 }
 
 void testHumanize()

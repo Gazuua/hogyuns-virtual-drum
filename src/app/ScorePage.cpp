@@ -45,6 +45,16 @@ ScorePage::ScorePage (Session& sessionToUse)
 
         return menu;
     });
+    documents->addSubmenu (ko ("받아 적기"), [this]
+    {
+        // 켜고 끄는 것 둘: 한 마디 세고 시작하기, 친 악기의 옛 음표를 지우고 적기
+        juce::PopupMenu menu;
+        const auto countIn = static_cast<bool> (session.getSetting ("countIn", true));
+        const auto replace = static_cast<bool> (session.getSetting ("recordReplace", false));
+        menu.addItem (ko ("카운트인"), true, countIn, [this, countIn] { session.setSetting ("countIn", ! countIn); });
+        menu.addItem (ko ("덮어쓰기"), true, replace, [this, replace] { session.setSetting ("recordReplace", ! replace); });
+        return menu;
+    });
     documents->addSubmenu (ko ("한 줄 마디 수"), [this]
     {
         juce::PopupMenu menu;

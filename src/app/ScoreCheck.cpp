@@ -1178,6 +1178,36 @@ bool checkScores (const juce::File& temp, juce::String& report)
 
         addHitsToScore (shuffle, { { { 1.0 + 0.5 * 2.0 / 3.0, "snare", 0.9f, false } } });
         expect (hvd::findNote (shuffle, 640, "snare") >= 0, "onto a shuffle score hits land in thirds of a beat");
+
+        // 덮어쓰기: 친 악기의 옛 음표는 처음 친 칸부터 마지막으로 친 칸까지 지워진다. 치지 않은 악기와 그 밖의 칸은 그대로다.
+        // 8분음표 스네어 여덟(틱 0 ~ 3360)에 사이드스틱·킥·하이햇이 섞인 마디에서, 스네어를 둘째 박(1.5초)과 넷째 박(2.5초)에만 다시 친다.
+        hvd::Score old;
+        old.tempo = hvd::TempoMap (120.0, 1.0);
+
+        for (int i = 0; i < 8; ++i)
+            old.notes.push_back ({ i * 480, "snare", 0.9f, 0, {} });
+
+        old.notes.push_back ({ 1920, "sidestick", 0.9f, 0, {} });
+        old.notes.push_back ({ 1920, "kick", 1.0f, 0, {} });
+        old.notes.push_back ({ 1440, "hihat_closed", 0.9f, 0, {} });
+        old.sortNotes();
+
+        const std::vector<std::vector<hvd::PlayedHit>> again { { { 1.5, "snare", 1.0f, false }, { 2.5, "snare", 1.0f, false } } };
+        auto replaced = old, piled = old;
+        addHitsToScore (replaced, again, true);
+        addHitsToScore (piled, again, false);
+
+        auto snares = 0;
+
+        for (const auto& note : replaced.notes)
+            snares += note.pad == "snare" ? 1 : 0;
+
+        expect (replaced.notes.size() == 7 && snares == 5 && hvd::findNote (replaced, 0, "snare") >= 0 && hvd::findNote (replaced, 480, "snare") >= 0
+                    && hvd::findNote (replaced, 960, "snare") >= 0 && hvd::findNote (replaced, 2880, "snare") >= 0 && hvd::findNote (replaced, 3360, "snare") >= 0
+                    && hvd::findNote (replaced, 1440, "snare") == -1 && hvd::findNote (replaced, 1920, "sidestick") == -1
+                    && hvd::findNote (replaced, 1920, "kick") >= 0 && hvd::findNote (replaced, 1440, "hihat_closed") >= 0,
+                "writing over replaces the notes of the played instrument between its first and last hit, and leaves the rest");
+        expect (piled.notes.size() == old.notes.size(), "without writing over the old notes stay");
     }
 
     {
@@ -1616,6 +1646,7 @@ bool checkScores (const juce::File& temp, juce::String& report)
     };
 
     using Recording = Session::ScoreRecording;
+    session.setSetting ("countIn", false);    // 8-5까지는 카운트인 없이 본다 (8-6부터 켠다)
 
     // 8-1. 곡의 악보에 더하기: follow 악보(템포 120, 곡의 1초가 첫 박)를 자동연주와 함께 틀고 그 위에 친다.
     session.selectScore ("follow");
@@ -1863,6 +1894,83 @@ bool checkScores (const juce::File& temp, juce::String& report)
                 "with no song too the laps pile up, and a note played on two laps is one note");
         session.undoScore();
         session.setScoreLoop (0, 0);
+    }
+
+    // 8-6. 카운트인: follow 악보의 둘째 마디(틱 3840, 곡의 3초)부터 받아 적으면 한 마디 앞(곡의 1초)에서 시작하고,
+    // 메트로놈이 꺼져 있어도 그 마디의 박 넷이 울린다. 그 마디에서 친 것은 적지 않는다.
+    session.setSetting ("countIn", true);
+    session.getEngine().setMetronomeOn (false);
+    session.loadTrack (song);
+    run (150);
+    session.selectScore ("follow");
+    run (100);
+
+    {
+        const auto notesBefore = scores.getCurrent()->notes.size();
+        const auto beatsBefore = session.getEngine().getBeatCount();
+        expect (session.isTrackOfScore() && session.startScoreRecording (3840.0).isEmpty() && session.isScoreRecording() && session.getTrack().isPlaying(),
+                "writing down with a count-in starts the song");
+        run (200);
+
+        std::uint64_t clock = 0;
+        const auto now = songNow (clock);    // 0.95초쯤: 한 마디 앞(1초)의 조금 앞
+        const auto posted = hitAfter (clock, 2.0 - now, hat, 0.9f) && hitAfter (clock, 3.0 + 0.004 - now, crash, 0.9f)
+                         && hitAfter (clock, 3.25 - now, hat, 0.9f);
+        run (2900);    // 곡이 3.85초쯤
+        const auto counted = static_cast<int> (session.getEngine().getBeatCount() - beatsBefore);
+        const auto numWritten = session.getNumRecordedHits();
+        session.stopScoreRecording();
+        run (100);
+
+        const auto& onScore = *scores.getCurrent();
+        report << "count-in on a song: started at " << juce::String (now - 0.2, 3) << " s, " << counted << " beats counted, " << numWritten << " hits written\n";
+        expect (posted && now > 0.6 && now < 1.3, "the song starts a bar before the place to write from");
+        expect (counted == 4, "the bar before is counted in with the metronome off, and no beats sound after it");
+        expect (numWritten == 2 && onScore.notes.size() == notesBefore + 2 && hvd::findNote (onScore, 3840, "crash1") >= 0
+                    && hvd::findNote (onScore, 3840 + 480, "hihat_closed") >= 0 && hvd::findNote (onScore, 1920, "hihat_closed") == -1,
+                "hits in the count-in bar are not written, hits from the starting place on are");
+        session.undoScore();
+    }
+
+    // 8-7. 메트로놈을 켜고 곡 없는 빈 악보에 받아 적기: 악보가 프로그램 템포(240)를 받고, 한 마디(1초)를 센 뒤 그 박에 맞춰
+    // 친 것이 바로 칸에 놓인다. 악보의 끝(한 마디)을 넘어도 멈추지 않고, 마치면 마디 수가 친 데까지로 맞춰진다.
+    session.unloadTrack();
+    session.getEngine().setTempo (150.0f);
+    session.newScore ("metronome");
+    run (100);
+    session.changeScore ([] (hvd::Score& score) { score.numBars = 1; });
+    session.getEngine().setTempo (240.0f);
+    session.getEngine().setMetronomeOn (true);
+    run (50);
+
+    {
+        expect (session.getScoreRecordingTarget() == Recording::freehand && session.startScoreRecording (0.0).isEmpty()
+                    && session.getScoreRecordingKind() == Recording::overdub && session.getScorePlayer().isFree()
+                    && std::abs (scores.getCurrent()->tempo.bpmAt (0.0) - 240.0) < 1.0e-6,
+                "with the metronome on, an empty score takes the program tempo and is written onto beat by beat");
+        run (60);
+
+        const auto clock = session.getEngine().getClock();
+        auto at = 0.0;
+        const auto started = session.getScorePlayer().freeSecondsAt (clock, at);    // -1.04초쯤: 한 마디 앞
+        const auto posted = hitAfter (clock, -0.5 - at, hat, 0.9f) && hitAfter (clock, 0.003 - at, kick, 1.0f)
+                         && hitAfter (clock, 0.125 - at, hat, 0.9f) && hitAfter (clock, 1.0 + 0.004 - at, snare, 1.0f);
+        run (2900);    // 악보의 1.85초쯤: 한 마디짜리 악보의 끝(1초)을 넘었다
+        const auto still = session.isScoreRecording() && session.getScorePlayer().isFree();
+        session.stopScoreRecording();
+        run (100);
+
+        const auto& made = *scores.getCurrent();
+        report << "written down on the metronome: started at " << juce::String (at, 3) << " s, " << static_cast<int> (made.notes.size()) << " notes in "
+               << made.barCount() << " bars\n";
+        expect (started && posted && at < -0.6, "a bar is counted in before the first bar");
+        expect (still, "writing down goes on past the end of the score");
+        expect (made.notes.size() == 3 && hvd::findNote (made, 0, "kick") >= 0 && hvd::findNote (made, 480, "hihat_closed") >= 0
+                    && hvd::findNote (made, 3840, "snare") >= 0 && made.barCount() == 2,
+                "the hits land on the beats of the metronome, the hit in the count-in bar is left out");
+        expect (session.undoScore().isEmpty() && scores.getCurrent()->notes.empty() && std::abs (scores.getCurrent()->tempo.bpmAt (0.0) - 150.0) < 1.0e-6,
+                "one undo takes the notes and the tempo back");
+        session.getEngine().setMetronomeOn (false);
     }
 
     session.onHit = nullptr;

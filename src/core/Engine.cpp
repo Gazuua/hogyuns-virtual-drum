@@ -444,7 +444,7 @@ void Engine::handle (const EngineCommand& command) noexcept
         case EngineCommand::Type::clickAt:
             // 자리가 없으면 버린다 (박은 0.3초 앞까지만 넘어오므로 서넛을 넘지 않는다).
             if (numScheduledClicks < maxScheduledClicks)
-                scheduledClicks[static_cast<std::size_t> (numScheduledClicks++)] = { command.time, command.pad != 0 };
+                scheduledClicks[static_cast<std::size_t> (numScheduledClicks++)] = { command.time, (command.pad & 1) != 0, (command.pad & 2) != 0 };
 
             break;
 
@@ -1140,7 +1140,7 @@ void Engine::renderMetronome (float* left, float* right, int numFrames) noexcept
     const auto perBar = std::max (1, beatsPerBar.load (std::memory_order_relaxed));
 
     // 밖에서 넘겨 준 박 가운데 이 조각에 울릴 것을 꺼낸다 (가장 이른 것 하나: 박은 조각보다 훨씬 길다).
-    // 메트로놈이 꺼져 있거나 스스로 세는 중이면 버린다.
+    // 메트로놈이 꺼져 있거나 스스로 세는 중이면 버린다. 카운트인의 박(always)은 그때도 낸다.
     auto dueFrame = -1;
     auto dueAccent = false;
 
@@ -1152,7 +1152,7 @@ void Engine::renderMetronome (float* left, float* right, int numFrames) noexcept
         {
             const auto frame = click.time > clock ? static_cast<int> (click.time - clock) : 0;
 
-            if (on && following && (dueFrame < 0 || frame < dueFrame))
+            if (((on && following) || click.always) && (dueFrame < 0 || frame < dueFrame))
             {
                 dueFrame = frame;
                 dueAccent = click.accent;
@@ -1189,7 +1189,7 @@ void Engine::renderMetronome (float* left, float* right, int numFrames) noexcept
     metronomeWasOn = on;
     metronomeWasCounting = counting;
 
-    if (! on && clickRemaining <= 0)
+    if (! on && clickRemaining <= 0 && dueFrame < 0)
         return;
 
     const auto startClick = [this] (bool accent, int frame)

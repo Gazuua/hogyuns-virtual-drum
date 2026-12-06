@@ -228,7 +228,7 @@ ScoreImport makeFreeScoreFromHits (const std::vector<hvd::PlayedHit>& hits, doub
     return result;
 }
 
-int addHitsToScore (hvd::Score& base, const std::vector<std::vector<hvd::PlayedHit>>& passes)
+int addHitsToScore (hvd::Score& base, const std::vector<std::vector<hvd::PlayedHit>>& passes, bool replace)
 {
     hvd::QuantizeOptions options;
     options.division = divisionOf (base);
@@ -237,6 +237,56 @@ int addHitsToScore (hvd::Score& base, const std::vector<std::vector<hvd::PlayedH
     for (const auto& pass : passes)
     {
         const auto quantized = hvd::quantizeHits (pass, base.tempo, options);
+
+        if (replace)
+        {
+            // 덮어쓰기: 이 토막에서 친 악기마다, 처음 친 칸부터 마지막으로 친 칸까지에 있던 그 악기의 음표를 지운다
+            // (스네어를 다시 치면 그 사이의 옛 스네어·림샷·사이드스틱이 지워진다). 어느 악기인지 모르는 패드는 패드마다 본다.
+            struct Span
+            {
+                std::string pad;                    // 악기를 모르는 패드면 그 id, 아니면 빈 글
+                hvd::ScoreVoice voice {};
+                std::int64_t from = 0, to = 0;
+            };
+
+            std::vector<Span> spans;
+
+            const auto spanOf = [&spans] (const std::string& pad) -> Span*
+            {
+                hvd::ScoreVoice voice {};
+                const auto known = hvd::scoreVoiceOfPad (pad, voice);
+
+                for (auto& span : spans)
+                    if (known ? (span.pad.empty() && span.voice == voice) : span.pad == pad)
+                        return &span;
+
+                return nullptr;
+            };
+
+            for (const auto& note : quantized.notes)
+            {
+                if (note.tick < 0)
+                    continue;
+
+                if (auto* span = spanOf (note.pad))
+                {
+                    span->from = std::min (span->from, note.tick);
+                    span->to = std::max (span->to, note.tick);
+                }
+                else
+                {
+                    hvd::ScoreVoice voice {};
+                    const auto known = hvd::scoreVoiceOfPad (note.pad, voice);
+                    spans.push_back ({ known ? std::string() : note.pad, voice, note.tick, note.tick });
+                }
+            }
+
+            std::erase_if (base.notes, [&spanOf] (const hvd::ScoreNote& old)
+            {
+                const auto* span = spanOf (old.pad);
+                return span != nullptr && old.tick >= span->from && old.tick <= span->to;
+            });
+        }
 
         for (const auto& note : quantized.notes)
         {

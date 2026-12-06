@@ -82,9 +82,9 @@ void updateRecordButton (juce::TextButton& button, Session& session)
     button.setButtonText (recording ? ko ("마치기") : ko ("받아 적기"));
     button.setToggleState (recording, juce::dontSendNotification);    // 받아 적는 중이면 빨간 바탕
     button.setEnabled (kind != Kind::none);
-    button.setTooltip (kind == Kind::overdub      ? ko ("치는 대로 악보에 더합니다. 적힌 음표는 드럼이 쳐 주고, 구간을 돌리면 겹쳐 쌓입니다")
+    button.setTooltip (kind == Kind::overdub      ? ko ("치는 대로 악보에 더합니다. 한 마디 세고 시작하고, 적힌 음표는 드럼이 쳐 주고, 구간을 돌리면 겹쳐 쌓입니다")
                        : kind == Kind::newForSong ? ko ("곡을 틀고, 마칠 때 친 것으로 이 곡의 새 악보를 만듭니다")
-                       : kind == Kind::freehand   ? ko ("곡 없이 친 것에서 박자를 찾아 악보에 적습니다. 메트로놈에 맞춰 치면 잘 맞습니다")
+                       : kind == Kind::freehand   ? ko ("곡 없이 받아 적습니다. 메트로놈을 켜 두면 한 마디 세고 그 박에 맞춰 적고, 꺼 두면 친 것에서 박자를 찾습니다")
                                                   : ko ("곡을 열거나 악보 화면에서 새 악보를 만들면 쓸 수 있습니다"));
 }
 

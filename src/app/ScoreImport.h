@@ -53,8 +53,10 @@ ScoreImport makeFreeScoreFromHits (const std::vector<hvd::PlayedHit>& hits, doub
     같은 칸에 같은 패드가 이미 있으면 새로 친 것으로 바꾼다. base가 박을 셋으로 나눠 적은 악보(셔플)이면 셋으로 나눠 놓는다.
     passes는 이어서 친 토막들이다 (구간 반복의 한 바퀴, 곡을 옮기기 전과 후). 토막마다 따로 칸에 놓고 차례로 얹으므로
     구간을 돌며 친 것은 바퀴마다 쌓인다. 한꺼번에 놓으면 다른 바퀴에 친 같은 음표가 플램이나 촘촘한 연타로 읽힌다.
-    첫 마디 앞에서 친 것은 버린다. 더한 음표 수를 돌려준다. */
-int addHitsToScore (hvd::Score& base, const std::vector<std::vector<hvd::PlayedHit>>& passes);
+    첫 마디 앞에서 친 것은 버린다. 더한 음표 수를 돌려준다.
+    replace(덮어쓰기)이면 토막마다, 그 토막에서 친 악기(킥, 스네어, 하이햇 …)의 음표 가운데 처음 친 칸부터 마지막으로 친 칸까지에
+    있던 것을 먼저 지운다. 치지 않은 악기의 음표는 그대로 둔다. */
+int addHitsToScore (hvd::Score& base, const std::vector<std::vector<hvd::PlayedHit>>& passes, bool replace = false);
 
 /** 친 것을 그 곡의 새 악보로 만들어 저장하고 고른다 (연주 가져오기, 받아 적기). song은 원래 곡이다.
     실패하면 이유를 돌려준다. made에 만든 결과를 받을 수 있다. */

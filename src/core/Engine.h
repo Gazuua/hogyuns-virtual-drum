@@ -62,7 +62,8 @@ struct EngineCommand
         chokePad,                // pad에서 울리고 있는 소리를 멈춘다
         allSoundOff,             // 모든 소리와 이어 치기를 멈춘다
         cancelAutoplay,          // 예약해 둔 타격(hitAt) 가운데 프로그램이 대신 치는 것(autoplay)과 예약해 둔 박(clickAt)을 지운다. 울리던 소리는 둔다
-        clickAt,                 // 엔진 시계가 time이 될 때 메트로놈 소리를 낸다 (곡의 박을 따르는 메트로놈). pad가 0이 아니면 마디의 첫 박
+        clickAt,                 // 엔진 시계가 time이 될 때 메트로놈 소리를 낸다 (곡의 박을 따르는 메트로놈). pad의 1 비트는 마디의 첫 박,
+                                 // 2 비트는 메트로놈이 꺼져 있어도 내는 박이다 (받아 적기 앞의 카운트인)
         setKit,                  // 킷을 바꾼다. 이전 킷은 popRetiredKit()으로 돌려준다
         runnerStart,             // runner 설정대로 pad를 이어 치기 시작한다 (반복, 버즈 롤, 패턴)
         runnerStop,              // runnerId의 이어 치기를 멈춘다
@@ -301,6 +302,7 @@ private:
     {
         std::uint64_t time = 0;
         bool accent = false;
+        bool always = false;    // 메트로놈이 꺼져 있거나 스스로 세는 중이어도 낸다 (카운트인)
     };
 
     static constexpr int maxScheduledClicks = 32;

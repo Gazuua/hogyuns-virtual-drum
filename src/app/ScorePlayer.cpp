@@ -11,6 +11,7 @@ namespace
 
 constexpr double lookAheadSeconds = 0.3;    // 실제 시간으로 이만큼 앞의 타격까지 넘겨 둔다
 constexpr double jumpSeconds = 0.25;        // 넘겨 둔 자리와 지금 자리가 이보다 더 어긋나면 곡을 옮긴 것으로 본다
+constexpr int endlessBars = 64;             // 끝에서 멈추지 않을 때 악보의 끝 너머로 박을 넘겨 둘 마디 수
 constexpr double freeLeadInSeconds = 0.1;   // 곡 없이 칠 때 첫 음표 앞에 두는 틈. 첫 음표와 그 꾸밈음도 제때(샘플 자리에) 울리게 미리 넘긴다
 
 } // namespace
@@ -90,12 +91,17 @@ void ScorePlayer::rebuildEvents (const Context& context)
         events = eventsOf (score, *context.kit, voices);
 
     // 메트로놈의 박: 곡이 이어진 악보는 곡의 처음부터 끝까지 (첫 마디 앞의 박도), 곡 없는 악보는 첫 마디부터 마지막 마디까지.
+    // 첫 마디의 한 마디 앞부터 놓는다 (카운트인이 거기서 센다. 평소에는 거기서 시작하지 않으니 울리지 않는다).
+    // 끝에서 멈추지 않는 동안(곡 없는 악보에 받아 적기)에는 끝 너머까지 놓는다.
     if (score.tempo.isValid())
     {
         const auto perBar = score.beatsPerBar();
         const auto lastBar = score.secondsOfTick (static_cast<double> (score.barCount()) * score.ticksPerBar());
-        const auto from = score.hasSong() ? 0.0 : score.secondsOfTick (0.0);
-        const auto to = score.hasSong() ? std::max ({ context.trackSeconds, score.songSeconds, lastBar }) : lastBar - 1.0e-6;
+        const auto barBefore = score.secondsOfTick (-static_cast<double> (score.ticksPerBar()));
+        const auto from = score.hasSong() ? std::min (0.0, barBefore) : barBefore;
+        const auto beyond = score.secondsOfTick (static_cast<double> (score.barCount() + endlessBars) * score.ticksPerBar());
+        const auto to = score.hasSong() ? std::max ({ context.trackSeconds, score.songSeconds, lastBar })
+                                        : freeEndless ? beyond : lastBar - 1.0e-6;
         const auto firstBeat = static_cast<std::int64_t> (std::ceil (score.tempo.beatAt (from) - 1.0e-9));
         constexpr std::int64_t mostBeats = 20000;    // 템포가 잘못 적힌 악보에서도 끝이 있게
 
@@ -120,10 +126,11 @@ double ScorePlayer::post (double from, double to, double aheadSeconds, double sp
 
     for (; next != events.end() && next->seconds <= to; ++next)
     {
-        // 음표는 자동연주가 켜져 있을 때, 박은 메트로놈이 켜져 있을 때만 넘긴다.
+        // 음표는 자동연주가 켜져 있을 때, 박은 메트로놈이 켜져 있을 때만 넘긴다. 카운트인의 박은 메트로놈이 꺼져 있어도 넘긴다.
         const auto isNote = next->kind == Event::Kind::note;
+        const auto counting = ! isNote && next->seconds >= countInFrom - 1.0e-9 && next->seconds < countInUntil - 1.0e-9;
 
-        if (isNote ? ! enabled : ! clicks)
+        if (isNote ? ! enabled : ! (clicks || counting))
             continue;
 
         const auto wait = aheadSeconds + (next->seconds - from) / speed;
@@ -142,7 +149,7 @@ double ScorePlayer::post (double from, double to, double aheadSeconds, double sp
         else
         {
             command.type = hvd::EngineCommand::Type::clickAt;
-            command.pad = next->kind == Event::Kind::accentClick ? 1 : 0;
+            command.pad = static_cast<std::uint16_t> ((next->kind == Event::Kind::accentClick ? 1 : 0) | (counting ? 2 : 0));
         }
 
         if (! engine.postFromControl (command))
@@ -290,6 +297,15 @@ void ScorePlayer::startFree (double fromTick, double speed)
     following = false;
 }
 
+void ScorePlayer::setFreeEndless (bool shouldGoOn)
+{
+    if (freeEndless != shouldGoOn)
+    {
+        freeEndless = shouldGoOn;
+        eventsStale = true;    // 박을 놓는 범위가 달라진다
+    }
+}
+
 void ScorePlayer::stopFree()
 {
     if (! freeRunning)
@@ -431,6 +447,6 @@ void ScorePlayer::runFree (const Context& context)
     // 마지막 마디의 끝을 지나면 멈춘다.
     const auto end = context.score->secondsOfTick (static_cast<double> (context.score->barCount()) * context.score->ticksPerBar());
 
-    if (! freeLooping && now > end + 0.25)
+    if (! freeLooping && ! freeEndless && now > end + 0.25)
         freeRunning = false;
 }

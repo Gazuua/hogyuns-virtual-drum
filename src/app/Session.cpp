@@ -297,6 +297,29 @@ void Session::poll()
         sendChangeMessage();
     }
 
+    // 카운트인은 시작하려던 자리에 닿으면 끝난다 (구간을 돌아 그 마디를 다시 지날 때는 세지 않는다).
+    if (countingIn)
+    {
+        auto now = 0.0;
+        auto known = false;
+
+        if (scoreFree)
+        {
+            known = scorePlayer.freeSecondsAt (engine.getClock(), now);
+        }
+        else if (const auto sync = audio.getTrackSync(); sync.active && sync.reflects (track.getRequestSerial()))
+        {
+            now = sync.positionAt (engine.getClock(), engine.getSampleRate());
+            known = true;
+        }
+
+        if (! scoreArmed || (known && now >= countInEndSeconds))
+        {
+            countingIn = false;
+            scorePlayer.setCountIn (0.0, 0.0);
+        }
+    }
+
     // 받아 적기: 곡이 멈췄거나 끝났으면(다른 악보나 곡을 골랐어도) 마치고, 아니면 1초쯤마다 그동안 친 것을 악보에 얹는다.
     if (isScoreRecording())
     {
@@ -1390,7 +1413,7 @@ double Session::getScoreTick() const
     return isTrackOfScore() ? score->tickOfSeconds (track.getPosition()) : -1.0;
 }
 
-juce::String Session::playScore (double fromTick)
+juce::String Session::playScore (double fromTick, double countInTicks)
 {
     if (scores.getCurrent() == nullptr)
         return ko ("고른 악보가 없습니다");
@@ -1412,18 +1435,18 @@ juce::String Session::playScore (double fromTick)
     if (score == nullptr)
         return ko ("고른 악보가 없습니다");
 
-    const auto from = std::max (0.0, fromTick);
+    auto start = std::max (0.0, fromTick);
+    const auto lead = std::max (0.0, countInTicks);
     scoreArmed = true;
     scoreFree = ! isTrackOfScore();
     scorePlayer.setEnabled (true);
 
     if (scoreFree)
     {
-        // 곡이 없는 악보이거나 곡 파일을 찾지 못했다: 드럼만 친다. 되풀이하는 마디들이 있으면 그 안에서 시작한다.
+        // 곡이 없는 악보이거나 곡 파일을 찾지 못했다: 드럼만 친다. 되풀이하는 마디들이 있으면 그 안에서 시작한다
+        // (카운트인은 그 앞의 한 마디에서 세고 들어간다).
         track.setPlaying (false);
         applyFreeLoop();
-
-        auto start = from;
 
         if (auto first = 0, last = 0; ! score->hasSong() && getScoreLoop (first, last))
         {
@@ -1433,14 +1456,21 @@ juce::String Session::playScore (double fromTick)
                 start = first * perBar;
         }
 
-        scorePlayer.startFree (start);
+        // 받아 적는 동안에는 악보의 끝에서 멈추지 않는다 (마디를 옮겨 다시 시작해도).
+        scorePlayer.setFreeEndless (recordingKind == ScoreRecording::overdub);
+        scorePlayer.startFree (start - lead);
     }
     else
     {
         // 곡의 처음 가까이면 그만큼 무음이 먼저 나온다.
-        track.seekWithLeadIn (score->secondsOfTick (from) - scoreLeadInSeconds);
+        track.seekWithLeadIn (score->secondsOfTick (start - lead) - scoreLeadInSeconds);
         track.setPlaying (true);
     }
+
+    // 카운트인: start에 닿을 때까지의 박은 메트로놈이 꺼져 있어도 울린다. 닿으면 poll이 끈다.
+    countingIn = lead > 0.0;
+    countInEndSeconds = score->secondsOfTick (start);
+    scorePlayer.setCountIn (score->secondsOfTick (start - lead), countingIn ? countInEndSeconds : score->secondsOfTick (start - lead));
 
     applyScoreTempo();
     sendChangeMessage();
@@ -1592,7 +1622,7 @@ juce::String Session::startScoreRecording (double fromTick)
     if (isScoreRecording())
         return {};
 
-    const auto kind = getScoreRecordingTarget();
+    auto kind = getScoreRecordingTarget();
 
     if (kind == ScoreRecording::none)
         return ko ("곡을 열거나 악보 화면에서 새 악보를 만드세요.");
@@ -1606,15 +1636,49 @@ juce::String Session::startScoreRecording (double fromTick)
     recordingMessage.clear();
     recordingCommittedAt = juce::Time::getMillisecondCounterHiRes();
     recordingSong = getSongFile();
+    recordingIgnoreBefore = -1.0e18;
+    recordingTrimBars = false;
     ++recordingGroup;
+
+    if (kind == ScoreRecording::freehand && engine.isMetronomeOn())
+    {
+        // 메트로놈을 켜 두었다: 그 박이 곧 악보의 박이다. 빈 악보의 템포를 프로그램 템포로 맞추고, 그 악보에 더하듯
+        // 처음부터 받아 적는다 (친 것이 바로 칸에 놓인다). 메트로놈이 꺼져 있으면 마칠 때 친 것에서 박자를 찾는다.
+        const auto bpm = juce::jlimit (30.0, 300.0, static_cast<double> (engine.getTempo()));
+
+        scores.change ([bpm] (hvd::Score& score)
+        {
+            const auto beatsPerBar = score.tempo.beatsPerBar;
+            score.tempo = hvd::TempoMap (bpm, 0.0);
+            score.tempo.beatsPerBar = beatsPerBar;
+        }, recordingGroup);
+
+        kind = ScoreRecording::overdub;
+        fromTick = 0.0;
+        recordingTrimBars = true;
+    }
 
     if (kind == ScoreRecording::overdub)
     {
-        // 이미 적힌 음표는 드럼이 쳐 주고, 친 것이 거기에 더해진다.
-        if (const auto error = playScore (fromTick); error.isNotEmpty())
-            return error;
+        // 이미 적힌 음표는 드럼이 쳐 주고, 친 것이 거기에 더해진다. 카운트인을 켜 두었으면 한 마디 앞에서 세고 들어간다.
+        const auto countIn = static_cast<bool> (getSetting ("countIn", true)) && scores.getCurrent() != nullptr;
+        const auto lead = countIn ? static_cast<double> (scores.getCurrent()->ticksPerBar()) : 0.0;
 
-        recordingBase = *scores.getCurrent();
+        recordingKind = kind;    // playScore가 받아 적는 중인 것을 안다 (곡 없는 악보는 끝에서 멈추지 않는다)
+
+        if (const auto error = playScore (fromTick, lead); error.isNotEmpty())
+        {
+            recordingKind = ScoreRecording::none;
+            return error;
+        }
+
+        const auto& score = *scores.getCurrent();
+
+        // 카운트인 마디에서 친 것은 적지 않는다. 첫 칸에 조금 일찍 친 것(반 칸 안)은 적는다.
+        if (countingIn)
+            recordingIgnoreBefore = countInEndSeconds - 0.125 * score.tempo.beatSecondsAt (countInEndSeconds);
+
+        recordingBase = score;
         recordingSerial = scores.getSerial();
     }
     else if (kind == ScoreRecording::newForSong)
@@ -1649,6 +1713,11 @@ juce::String Session::stopScoreRecording()
     {
         commitRecording (true);
         stopScore();
+
+        // 빈 악보에 받아 적었으면 마디 수를 친 데까지로 줄인다 (받아 적은 것과 함께 되돌려진다).
+        if (std::exchange (recordingTrimBars, false) && scores.getCurrentName() == recordingName && scores.getCurrent() != nullptr
+            && ! scores.getCurrent()->notes.empty())
+            scores.change ([] (hvd::Score& score) { score.numBars = 0; }, recordingGroup);
     }
     else
     {
@@ -1741,6 +1810,10 @@ void Session::noteRecordedHit (const hvd::HitEvent& event)
         passKey = (static_cast<std::uint64_t> (sync.serial) << 32) | sync.lapAt (event.time);
     }
 
+    // 카운트인 마디에서 친 것은 적지 않는다.
+    if (countingIn && seconds < recordingIgnoreBefore)
+        return;
+
     // 구간이 한 바퀴 돌았거나 곡을 옮겼으면 새 토막이다.
     if (passKey != recordingPassKey)
     {
@@ -1805,7 +1878,7 @@ void Session::commitRecording (bool everything)
     }
 
     auto merged = recordingBase;
-    addHitsToScore (merged, passes);
+    addHitsToScore (merged, passes, static_cast<bool> (getSetting ("recordReplace", false)));
     scores.change ([&merged] (hvd::Score& score) { score.notes = merged.notes; }, recordingGroup);
 
     if (scores.getSerial() != recordingSerial)
@@ -1853,6 +1926,9 @@ void Session::stopScore()
 void Session::endScoreAutoplay()
 {
     scoreArmed = false;
+    countingIn = false;
+    scorePlayer.setCountIn (0.0, 0.0);
+    scorePlayer.setFreeEndless (false);
     scorePlayer.stopFree();
     scorePlayer.setEnabled (false);    // 다음 pump가 넘겨 둔 타격을 지운다
 }
@@ -2186,6 +2262,7 @@ juce::String Session::startScoreVideo (int firstBar, int numBars, const juce::Fi
 
     scoreVideoLog = juce::File::getSpecialLocation (juce::File::tempDirectory)
                         .getChildFile ("hvd-score-video-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()) + ".jsonl");
+    lastScoreVideoLog = scoreVideoLog;
 
     if (! scoreVideoLog.replaceWithText (lines.joinIntoString ("\n") + "\n", false, false, "\n"))
         return ko ("영상을 만들 준비를 하지 못했습니다");

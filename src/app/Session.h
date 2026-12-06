@@ -339,8 +339,10 @@ public:
 
     /** 자동연주: 지금 악보를 fromTick부터 드럼이 대신 친다. 곡이 이어진 악보는 그 곡을 (열려 있지 않으면 열어) 그 자리
         조금 앞에서 함께 틀고, 곡이 없거나 곡 파일을 찾지 못한 악보는 드럼만 친다. 곡이 멈추거나 끝나면, 다른 곡을 열거나
-        다른 악보를 고르면 그만둔다. 그냥 곡을 틀었을 때(반주 줄의 [재생])는 치지 않고 재생선만 간다. 실패하면 이유. */
-    juce::String playScore (double fromTick);
+        다른 악보를 고르면 그만둔다. 그냥 곡을 틀었을 때(반주 줄의 [재생])는 치지 않고 재생선만 간다. 실패하면 이유.
+        countInTicks가 0보다 크면 그만큼 앞에서 시작하고(카운트인), fromTick에 닿을 때까지의 박은 메트로놈이 꺼져 있어도 울린다.
+        곡의 처음보다 앞이면 그만큼 무음이 먼저 나온다. */
+    juce::String playScore (double fromTick, double countInTicks = 0.0);
     void stopScore();
     bool isScoreAutoplaying() const noexcept                 { return scoreArmed; }
 
@@ -376,6 +378,12 @@ public:
           곡을 지금 자리에서 틀고, 마칠 때 친 것에서 템포와 첫 박을 찾는다 (연주 가져오기와 같은 길). 곡이 멈추면 마친다.
         - freehand: 곡 없는 빈 악보에 적는다 (열린 곡이 없을 때). 아무것도 틀지 않는다. 마칠 때 친 것에서 템포와 첫 박을
           찾아 그 악보를 채운다. 박자를 찾지 못하면 프로그램 템포로, 처음 친 것을 첫 박에 놓는다.
+          메트로놈이 켜져 있으면 그 박이 곧 악보의 박이다: 악보의 템포를 프로그램 템포로 맞추고 overdub으로 받아 적는다
+          (친 것이 바로 칸에 놓인다).
+
+        카운트인(설정의 "countIn", 기본 켬): overdub은 한 마디 앞에서 시작해 박을 세어 준다. 그 마디에서 친 것은 적지 않는다.
+        덮어쓰기(설정의 "recordReplace", 기본 끔): 친 악기마다, 처음 친 칸부터 마지막으로 친 칸까지에 있던 그 악기의 음표를 지운다.
+        곡 없는 악보에 더할 때는 악보의 끝에서 멈추지 않고 이어 적는다 (구간을 돌릴 때는 그 구간만).
 
         시작하지 못하면 이유를 돌려준다. */
     enum class ScoreRecording { none, overdub, newForSong, freehand };
@@ -414,6 +422,9 @@ public:
         firstBar부터 numBars마디 (numBars가 0이면 끝까지). 앞에 1.5초, 뒤에 심벌이 사라질 만큼을 둔다.
         드럼을 빼고 틀기로 해 두었고 그 곡의 드럼 뺀 반주가 있으면 그 반주를 깐다. 실패하면 이유를 돌려준다. */
     juce::String startScoreVideo (int firstBar = 0, int numBars = 0, const juce::File& output = {});
+
+    /** 마지막 악보 영상이 음표를 적어 둔 임시 파일의 자리. 영상이 끝나면(그만둬도) 지워져 있다 (검사용). */
+    juce::File getScoreVideoLog() const                      { return lastScoreVideoLog; }
     bool isMakingVideo() const noexcept                      { return videoExport.isRunning(); }
     float getVideoProgress() const noexcept                  { return videoExport.getProgress(); }
     juce::File getVideoFile() const                          { return videoExport.getOutput(); }
@@ -592,6 +603,7 @@ private:
     VideoExport videoExport;
     juce::String videoMessage;
     juce::File scoreVideoLog;        // 악보 영상을 만드는 동안 쓰는 임시 로그 (악보의 음표를 타격으로 적은 것)
+    juce::File lastScoreVideoLog;    // 마지막 악보 영상이 쓴 임시 로그의 자리 (검사용)
 
     VideoExport::Request makeVideoRequest (const juce::String& title, const juce::File& output);
     juce::String launchVideo (const VideoExport::Request& request);
@@ -620,6 +632,8 @@ private:
     ScorePlayer scorePlayer;
     bool scoreArmed = false;            // 자동연주 중이다 (playScore부터 곡이 멈추거나 끝까지 칠 때까지)
     bool scoreFree = false;             // 그 자동연주가 곡 없이 드럼만 치는 것인지
+    bool countingIn = false;            // 카운트인 중이다 (playScore에 countInTicks를 준 뒤 fromTick에 닿을 때까지)
+    double countInEndSeconds = 0.0;     // 카운트인이 끝나는 악보의 시각 (fromTick의 자리)
     bool scoreRestorePending = true;    // 지난번에 고른 악보(설정의 "score")를 첫 poll에 다시 고른다
 
     // 곡 없는 악보에서 되풀이하는 마디들 (곡이 이어진 악보는 반주의 구간 반복이 맡는다)
@@ -648,6 +662,8 @@ private:
     std::uint64_t recordingPassKey = 0;     // 그 토막의 표: 반주의 요청 번호와 바퀴 수, 곡 없이 칠 때는 시작한 횟수
     double recordingCommittedAt = 0.0;      // 마지막으로 얹은 때 (ms)
     juce::String recordingMessage;
+    double recordingIgnoreBefore = 0.0;     // 카운트인 중에 이 시각(악보의 시각)보다 앞에서 친 것은 적지 않는다
+    bool recordingTrimBars = false;         // 빈 악보에 받아 적었다: 마칠 때 마디 수를 친 데까지로 줄인다
 
     // isTrackOfScore()의 답. 반주 파일이나 악보가 바뀔 때만 다시 셈한다 (파일 크기를 묻는다).
     mutable juce::File trackOfScoreFile;

@@ -3540,10 +3540,6 @@ private:
                 // 드럼은 악보의 음표대로 치고, 그림 위쪽에 악보 두 줄이 놓인다.
                 const auto clip = test->temp.getChildFile ("score.mp4");
 
-                // 지난 실행이 남긴 임시 로그가 있으면 치워 둔다 (아래에서 이번 것이 지워졌는지 본다).
-                for (const auto& stale : juce::File::getSpecialLocation (juce::File::tempDirectory).findChildFiles (juce::File::findFiles, false, "hvd-score-video-*.jsonl"))
-                    stale.deleteFile();
-
                 test->expect (session.addScore (makeDemoScore (test->song), "video").isEmpty()
                                   && session.startScoreVideo (0, 2, clip).isEmpty() && session.isMakingVideo(),
                               "video of a score started");
@@ -3566,7 +3562,8 @@ private:
                 test->expect (hits == expectedHits && std::abs (length - 6.5) < 0.01, "the drums of the score video play the notes of the chosen bars");
                 test->expect (std::abs (backing - 6.5) < 0.1 && syncMs < 5.0, "the song of the score runs under them in its place");
                 test->expect (videoReport.contains ("score drawn at "), "the score is drawn above the kit");
-                test->expect (juce::File::getSpecialLocation (juce::File::tempDirectory).findChildFiles (juce::File::findFiles, false, "hvd-score-video-*.jsonl").isEmpty(),
+                // 이 실행이 쓴 파일만 본다 (다른 실행이 같은 때에 영상을 만들고 있을 수 있다).
+                test->expect (session.getScoreVideoLog() != juce::File() && ! session.getScoreVideoLog().existsAsFile(),
                               "the notes written out for the video are cleaned up");
             }
 
