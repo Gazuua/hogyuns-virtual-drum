@@ -14,10 +14,13 @@ public:
 };
 
 //==============================================================================
-/** 킷·키 배열 화면 윗줄 왼쪽의 파일 부품: [목록] [복제] [되돌리기] [⋯].
+/** 킷·키 배열·악보 화면 윗줄 왼쪽의 파일 부품: [목록] [복제] [백업] [⋯], 되돌리기를 켜면 그 뒤에 [↶] [↷].
     ⋯ 메뉴에는 이름 바꾸기, 화면이 더한 항목, 폴더 열기가 차례로 들어간다.
+    [백업]은 파일이 바뀔 때마다 남긴 백업 가운데 하나를 되살린다. [↶] [↷]는 이 화면에서 고친 것을 한 단계씩 되돌린다
+    (파일 내용을 몇 단계 기억한다. 백업과는 따로다). 낱말은 실행 취소가 '되돌리기', 백업 되살리기가 '백업'이다.
     Session을 모르고 Source의 함수로만 일한다. 화면은 이 부품 오른쪽에 제 것을 둔다. */
-class DocumentBar final : public juce::Component
+class DocumentBar final : public juce::Component,
+                          private juce::Timer
 {
 public:
     struct Source
@@ -35,12 +38,17 @@ public:
         std::function<void (const juce::String&)> rename;               // 앞뒤 빈칸을 뗀, 비어 있지 않은 이름
         juce::String renameNote;                                        // 이름 바꾸기 창의 설명
 
-        std::function<juce::File()> file;                               // 되돌리기와 폴더 열기의 대상
-        std::function<juce::String (const juce::File&)> restore;        // 실패하면 이유
+        std::function<juce::File()> file;                               // 백업과 폴더 열기, 되돌리기의 대상
+        std::function<juce::String (const juce::File&)> restore;        // 백업 되살리기. 실패하면 이유
         const FileBackups* backups = nullptr;
+
+        // 화면 안 되돌리기 · 다시. replaceText가 있을 때만 [↶] [↷]가 생긴다 (킷, 키 배열. 악보는 제 되돌리기가 있다).
+        std::function<juce::String (const juce::String&)> replaceText;  // 파일 내용을 바꾸고 다시 읽는다. 실패하면 이유
+        std::function<void()> flush;                                    // 고치고 아직 저장하지 않은 것을 저장한다 (되돌리기 앞에)
     };
 
     explicit DocumentBar (Source);
+    ~DocumentBar() override;
 
     /** ⋯ 메뉴에 항목을 더한다. 이름 바꾸기와 폴더 열기 사이에 더한 차례대로 들어간다. */
     void addMenuItem (const juce::String& text, std::function<void()> action, bool separatorBefore = false);
@@ -58,15 +66,31 @@ public:
         목록에는 파일 안의 이름(괄호 앞)을 보이고, 이름이 겹치거나 비면 폴더·파일 이름을 쓴다. 전체 이름은 툴팁으로 본다. */
     void refresh();
 
+    /** 화면 안 되돌리기 · 다시 (Ctrl+Z, Ctrl+Y). 할 것이 없으면 false. */
+    bool undo();
+    bool redo();
+    bool canUndo() const noexcept    { return ! undoTexts.empty(); }
+    bool canRedo() const noexcept    { return ! redoTexts.empty(); }
+
+    /** 파일이 바뀌었는지 지금 본다 (평소에는 0.4초마다 본다). 바뀌었으면 바뀌기 전 내용을 되돌리기에 쌓는다. */
+    void checkFile();
+
+    /** 기억하는 단계 수. */
+    static constexpr int maxUndoSteps = 30;
+
     /** 부품을 모두 놓는 데 드는 폭. */
-    int getIdealWidth() const noexcept;
+    int getIdealWidth() const;
 
     void resized() override;
 
 private:
+    void timerCallback() override    { if (isShowing()) checkFile(); }
+
     void duplicate();
     void rename();
     void showMenu();
+    void updateUndoButtons();
+    bool applyText (const juce::String& text);
 
     struct MenuItem
     {
@@ -83,9 +107,17 @@ private:
     juce::String info;              // setInfo로 받은 글
     bool updating = false;
 
+    // 되돌리기: 지켜보는 파일과 그 내용, 되돌릴 내용들 (오래된 것부터)
+    juce::File watchedFile;
+    juce::Time watchedTime;
+    juce::int64 watchedSize = -1;
+    juce::String watchedText;
+    std::vector<juce::String> undoTexts, redoTexts;
+
     juce::ComboBox combo;
     juce::TextButton duplicateButton, restoreButton;
     MoreButton moreButton;
+    ui::IconButton undoButton { ui::Icon::undo, {} }, redoButton { ui::Icon::redo, {} };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DocumentBar)
 };

@@ -3,10 +3,9 @@
 namespace
 {
 
-constexpr int comboWidth = 200;
-constexpr int duplicateWidth = 64;
-constexpr int restoreWidth = 84;
-constexpr int moreWidth = 36;
+constexpr int comboWidth = 220;
+constexpr int moreWidth = 32;
+constexpr int iconWidth = 32;       // [↶] [↷]
 
 /** "킷을", "키 배열을", "악보를": 마지막 글자에 받침이 있는지에 따라 조사를 고른다. */
 juce::String asObject (const juce::String& noun)
@@ -42,10 +41,11 @@ DocumentBar::DocumentBar (Source sourceToUse)
     });
 
     ui::setupButton (*this, duplicateButton, ko ("복제"), [this] { duplicate(); });
-    duplicateButton.setTooltip (ko ("지금 것을 복사해 새로 만듭니다"));
+    ui::setButtonIcon (duplicateButton, ui::Icon::copy);
+    duplicateButton.setTooltip (ko ("사본 만들기"));
 
-    // 파일이 바뀔 때마다 남겨 둔 이전 내용 가운데 하나로 되돌린다.
-    ui::setupButton (*this, restoreButton, ko ("되돌리기"), [this]
+    // 파일이 바뀔 때마다 남겨 둔 이전 내용 가운데 하나를 되살린다.
+    ui::setupButton (*this, restoreButton, ko ("백업"), [this]
     {
         if (source.backups == nullptr || source.file == nullptr)
             return;
@@ -56,18 +56,40 @@ DocumentBar::DocumentBar (Source sourceToUse)
                 return;
 
             if (const auto error = source.restore (backup); error.isNotEmpty())
-                ui::showMessage (ko ("되돌리지 못했습니다"), error, ui::NoticeKind::warning);
+                ui::showMessage (ko ("백업을 되살리지 못했습니다"), error, ui::NoticeKind::warning);
         });
     });
-    restoreButton.setTooltip (ko ("고치기 전 상태로 되돌립니다"));
+    ui::setButtonIcon (restoreButton, ui::Icon::clock);
+    restoreButton.setTooltip (ko ("백업에서 되살리기"));
 
     ui::setupButton (*this, moreButton, {}, [this] { showMenu(); });
 
-    // 버튼 종류: 드문 일(되돌리기, 메뉴)은 조용하게
+    // 드문 일(백업, 메뉴)은 조용한 버튼
     ui::setButtonKind (restoreButton, ui::ButtonKind::quiet);
     ui::setButtonKind (moreButton, ui::ButtonKind::quiet);
 
+    // 화면 안 되돌리기 · 다시
+    const auto undoable = source.replaceText != nullptr && source.file != nullptr;
+    undoButton.setTooltip (ko ("되돌리기 · Ctrl+Z"));
+    redoButton.setTooltip (ko ("다시 · Ctrl+Y"));
+    undoButton.setComponentID ("documentUndo");
+    redoButton.setComponentID ("documentRedo");
+    undoButton.onClick = [this] { undo(); };
+    redoButton.onClick = [this] { redo(); };
+
+    if (undoable)
+    {
+        addAndMakeVisible (undoButton);
+        addAndMakeVisible (redoButton);
+        startTimer (400);
+    }
+
     refresh();
+}
+
+DocumentBar::~DocumentBar()
+{
+    stopTimer();
 }
 
 void DocumentBar::addMenuItem (const juce::String& text, std::function<void()> action, bool separatorBefore)
@@ -136,11 +158,133 @@ void DocumentBar::refresh()
         tip.add (info);
 
     combo.setTooltip (tip.joinIntoString ("\n"));
+
+    if (source.replaceText != nullptr)
+        checkFile();
 }
 
-int DocumentBar::getIdealWidth() const noexcept
+//==============================================================================
+void DocumentBar::checkFile()
 {
-    return comboWidth + ui::space::small + duplicateWidth + ui::space::tight + restoreWidth + ui::space::tight + moreWidth;
+    if (source.replaceText == nullptr || source.file == nullptr)
+        return;
+
+    const auto file = source.file();
+    const auto time = file.getLastModificationTime();
+    const auto size = file.getSize();
+
+    if (file == watchedFile && time == watchedTime && size == watchedSize)
+        return;
+
+    const auto text = file.existsAsFile() ? file.loadFileAsString() : juce::String();
+
+    // 다른 킷(키 배열)을 고르면 그 파일의 되돌리기를 새로 시작한다.
+    if (file != watchedFile)
+    {
+        undoTexts.clear();
+        redoTexts.clear();
+    }
+    else if (text != watchedText && watchedText.isNotEmpty() && text.isNotEmpty())
+    {
+        undoTexts.push_back (watchedText);
+        redoTexts.clear();
+
+        if (static_cast<int> (undoTexts.size()) > maxUndoSteps)
+            undoTexts.erase (undoTexts.begin());
+    }
+
+    watchedFile = file;
+    watchedTime = time;
+    watchedSize = size;
+    watchedText = text;
+    updateUndoButtons();
+}
+
+bool DocumentBar::applyText (const juce::String& text)
+{
+    if (const auto error = source.replaceText (text); error.isNotEmpty())
+    {
+        ui::showMessage (ko ("되돌리지 못했습니다"), error, ui::NoticeKind::warning);
+        return false;
+    }
+
+    // 방금 쓴 내용을 바뀐 것으로 세지 않는다.
+    watchedFile = source.file();
+    watchedTime = watchedFile.getLastModificationTime();
+    watchedSize = watchedFile.getSize();
+    watchedText = text;
+    return true;
+}
+
+bool DocumentBar::undo()
+{
+    if (source.replaceText == nullptr)
+        return false;
+
+    // 마우스를 놓기 전에 고친 것까지 한 단계로 넣은 뒤 되돌린다.
+    if (source.flush != nullptr)
+        source.flush();
+
+    checkFile();
+
+    if (undoTexts.empty())
+        return false;
+
+    const auto previous = undoTexts.back();
+    const auto now = watchedText;
+    undoTexts.pop_back();
+
+    if (applyText (previous))
+        redoTexts.push_back (now);
+    else
+        undoTexts.push_back (previous);
+
+    updateUndoButtons();
+    return true;
+}
+
+bool DocumentBar::redo()
+{
+    if (source.replaceText == nullptr)
+        return false;
+
+    if (source.flush != nullptr)
+        source.flush();
+
+    checkFile();    // 그 사이 고친 것이 있으면 다시 하기는 사라진다
+
+    if (redoTexts.empty())
+        return false;
+
+    const auto next = redoTexts.back();
+    const auto now = watchedText;
+    redoTexts.pop_back();
+
+    if (applyText (next))
+        undoTexts.push_back (now);
+    else
+        redoTexts.push_back (next);
+
+    updateUndoButtons();
+    return true;
+}
+
+void DocumentBar::updateUndoButtons()
+{
+    undoButton.setEnabled (canUndo());
+    redoButton.setEnabled (canRedo());
+}
+
+//==============================================================================
+int DocumentBar::getIdealWidth() const
+{
+    auto width = comboWidth + ui::space::small + ui::idealButtonWidth (duplicateButton) + ui::space::tight
+               + ui::idealButtonWidth (restoreButton) + ui::space::tight + moreWidth;
+
+    if (undoButton.isVisible())
+        width += ui::space::medium + 2 * iconWidth + ui::space::tight;
+
+    return width;
 }
 
 void DocumentBar::resized()
@@ -148,7 +292,13 @@ void DocumentBar::resized()
     auto area = getLocalBounds();
 
     // 좁으면 목록이 줄어든다. 버튼은 그대로 둔다.
-    const auto buttons = duplicateWidth + ui::space::tight + restoreWidth + ui::space::tight + moreWidth;
+    const auto duplicateWidth = ui::idealButtonWidth (duplicateButton);
+    const auto restoreWidth = ui::idealButtonWidth (restoreButton);
+    auto buttons = duplicateWidth + ui::space::tight + restoreWidth + ui::space::tight + moreWidth;
+
+    if (undoButton.isVisible())
+        buttons += ui::space::medium + 2 * iconWidth + ui::space::tight;
+
     combo.setBounds (area.removeFromLeft (juce::jlimit (120, comboWidth, area.getWidth() - ui::space::small - buttons)));
     area.removeFromLeft (ui::space::small);
     duplicateButton.setBounds (area.removeFromLeft (duplicateWidth));
@@ -156,6 +306,14 @@ void DocumentBar::resized()
     restoreButton.setBounds (area.removeFromLeft (restoreWidth));
     area.removeFromLeft (ui::space::tight);
     moreButton.setBounds (area.removeFromLeft (moreWidth));
+
+    if (undoButton.isVisible())
+    {
+        area.removeFromLeft (ui::space::medium);
+        undoButton.setBounds (area.removeFromLeft (iconWidth));
+        area.removeFromLeft (ui::space::tight);
+        redoButton.setBounds (area.removeFromLeft (iconWidth));
+    }
 }
 
 //==============================================================================
@@ -216,4 +374,3 @@ void DocumentBar::showMenu()
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&moreButton));
 }
-

@@ -649,3 +649,42 @@ juce::String Session::restoreKeymapBackup (const juce::File& backup)
 
     return error;
 }
+
+//==============================================================================
+// 화면 안 되돌리기 · 다시 (DocumentBar)
+juce::String Session::replaceKitText (const juce::String& text)
+{
+    const auto file = getKitFile();
+
+    // 줄바꿈은 받은 글 그대로 둔다 (기억해 둔 파일 내용이다).
+    if (! file.replaceWithText (text, false, false, nullptr))
+        return ko ("킷 파일을 쓰지 못했습니다: ") + file.getFileName();
+
+    noteContent (file, rememberedKit);    // 바뀌기 전 내용은 보통 규칙대로 백업에 남는다
+    kitEdited = false;
+    reloadKit();
+    return {};
+}
+
+juce::String Session::replaceKeymapText (const juce::String& text)
+{
+    if (! keymapFile.replaceWithText (text, false, false, nullptr))
+        return ko ("키 배열 파일을 쓰지 못했습니다: ") + keymapFile.getFileName();
+
+    noteContent (keymapFile, rememberedKeymap);
+    keymapEdited = false;
+    reloadKeymap();
+    return {};
+}
+
+void Session::flushKitEdit()
+{
+    if (kitEdited)
+        saveKit (false);
+}
+
+void Session::flushKeymapEdit()
+{
+    if (std::exchange (keymapEdited, false))
+        saveKeymap();
+}

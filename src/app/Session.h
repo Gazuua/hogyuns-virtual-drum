@@ -202,6 +202,15 @@ public:
     void keepKitBackup();
     void keepKeymapBackup();
 
+    /** 화면 안 되돌리기 · 다시: 지금 킷(키 배열) 파일의 내용을 text로 바꾸고 다시 읽는다. 바뀌기 전 내용은 보통 규칙대로 백업에 남는다.
+        고치고 아직 저장하지 않은 것은 먼저 저장해 두어야 한다 (flushKitEdit, flushKeymapEdit). 실패하면 이유를 돌려준다. */
+    juce::String replaceKitText (const juce::String& text);
+    juce::String replaceKeymapText (const juce::String& text);
+
+    /** 고치고 아직 파일에 적지 않은 것(마우스를 놓기 전 등)을 바로 저장한다. 고친 것이 없으면 아무것도 하지 않는다. */
+    void flushKitEdit();
+    void flushKeymapEdit();
+
     //==============================================================================
     // 키 배열
     juce::File getKeymapsFolder() const                      { return dataRoot.getChildFile ("keymaps"); }

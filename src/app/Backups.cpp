@@ -163,7 +163,7 @@ void showBackupMenu (juce::Component& button, const FileBackups& backups, const 
     const auto now = juce::Time::getCurrentTime();
 
     juce::PopupMenu menu;
-    menu.addSectionHeader (ko ("이전 상태로 되돌리기"));
+    menu.addSectionHeader (ko ("백업에서 되살리기"));
 
     if (entries.empty())
         menu.addItem (1, ko ("아직 남은 백업이 없습니다"), false);
