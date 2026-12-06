@@ -111,7 +111,98 @@ void KitView::setItems (std::vector<Item> newItems)
     hovered = -1;
     labelsDirty = true;
     stageDirty = true;
+    refit();
     repaintAll();
+}
+
+void KitView::setFitToItems (bool shouldFit, juce::BorderSize<int> margins)
+{
+    if (fitToItems == shouldFit && fitMargins == margins)
+        return;
+
+    fitToItems = shouldFit;
+    fitMargins = margins;
+
+    if (! fitToItems)
+        layoutArea = {};
+
+    refit();
+    repaintAll();
+}
+
+void KitView::setEdgeFade (bool shouldFade)
+{
+    if (edgeFade == shouldFade)
+        return;
+
+    edgeFade = shouldFade;
+    floorImage = {};
+    stageDirty = true;
+    repaintAll();
+}
+
+void KitView::refit()
+{
+    if (! fitToItems)
+        return;
+
+    floorImage = {};
+    labelsDirty = true;
+    stageDirty = true;
+    layoutArea = {};
+    layoutDepth = 1.0f;
+
+    // 배치 편집 중에는 부품 전체가 자리의 0 ~ 1이다 (끌어 옮긴 자리가 그대로 kit.json의 view가 된다).
+    const auto bounds = getLocalBounds().toFloat();
+
+    if (editing || items.empty() || bounds.getWidth() < 1.0f || bounds.getHeight() < 1.0f)
+        return;
+
+    const auto target = fitMargins.subtractedFrom (getLocalBounds()).toFloat();
+
+    if (target.isEmpty())
+        return;
+
+    // 자리의 높이(h)를 키우면 앞뒤 간격과 악기가 함께 커진다. 묶음이 target 안에 드는 가장 큰 높이를 반으로 나눠 찾는다.
+    // 가로 자리(x)는 부품 폭 그대로라 좌우로는 악기 크기만 자란다.
+    juce::Rectangle<float> drawn;
+
+    const auto measure = [this, &bounds, &drawn] (float height)
+    {
+        layoutArea = { 0.0f, 0.0f, bounds.getWidth(), height };
+        layoutLabels();
+        drawn = drawnBoundsNow();
+    };
+
+    const auto fits = [&measure, &drawn, &target] (float height)
+    {
+        measure (height);
+        return drawn.getHeight() <= target.getHeight() && drawn.getX() >= target.getX() && drawn.getRight() <= target.getRight();
+    };
+
+    // 가로 간격은 그대로라 높이만 키우면 악기끼리 더 겹친다. 배치를 맞춘 모습(그림 폭이 높이의 두 배쯤)보다는 키우지 않는다.
+    constexpr float arrangedAspect = 2.0f;
+    auto low = bounds.getHeight() * 0.25f;
+    auto high = juce::jmax (low, juce::jmin (bounds.getHeight() * 4.0f, bounds.getWidth() / arrangedAspect));
+
+    if (fits (high))
+    {
+        low = high;
+    }
+    else if (fits (low))
+    {
+        for (int step = 0; step < 18 && high - low > 0.5f; ++step)
+        {
+            const auto middle = 0.5f * (low + high);
+            (fits (middle) ? low : high) = middle;
+        }
+    }
+
+    // 남는 높이는 위아래로 나눠 묶음을 가운데에 둔다.
+    measure (low);
+    const auto shift = target.getY() + 0.5f * (target.getHeight() - drawn.getHeight()) - drawn.getY();
+    layoutArea = { 0.0f, shift, bounds.getWidth(), low };
+    labelsDirty = true;
 }
 
 void KitView::flash (int pad, float strength, int spot)
@@ -325,6 +416,7 @@ void KitView::setEditing (bool shouldEdit)
     editing = shouldEdit;
     dragged = -1;
     setMouseCursor (editing ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    refit();
     repaintAll();
 }
 
@@ -332,6 +424,7 @@ void KitView::setShowingLabels (bool shouldShow)
 {
     showLabels = shouldShow;
     labelsDirty = true;    // 꺼 둔 동안 이름이 바뀌었을 수 있다
+    refit();               // 이름표가 차지하던 자리만큼 악기를 다시 맞춘다
     repaintAll();
 }
 
@@ -358,6 +451,92 @@ juce::Rectangle<float> KitView::getContentBounds() const
         all = all.isEmpty() ? bodyBoundsOf (i) : all.getUnion (bodyBoundsOf (i));
 
     return all;
+}
+
+juce::Rectangle<float> KitView::fitBoundsOf (int index) const
+{
+    // 맞추기에 쓰는 악기의 모양. 다시 그릴 곳(bodyBoundsOf)은 흔들림 · 열림 · 스퍼까지 덮어 넉넉하므로 눈에 보이는 몸통만 잰다:
+    // 심벌은 기울어 납작한 원판이라 위아래가 반지름의 0.8배 안쪽이고, 킥의 아래는 페달 판까지다.
+    const auto& item = items[static_cast<std::size_t> (index)];
+    const auto kind = kinds[static_cast<std::size_t> (index)];
+    const auto centre = centreOf (item);
+    const auto radius = radiusOf (item);
+
+    switch (kind)
+    {
+        case Kind::crash:
+        case Kind::china:
+        case Kind::ride:
+            return hitEllipseOf (item).expanded (2.0f);
+
+        case Kind::hihat:
+            return hitEllipseOf (item).withTop (centre.y - radius * 1.05f).expanded (2.0f);
+
+        case Kind::kick:
+            return bodyBoundsOf (index).withBottom (centre.y + radius * (kitart::kickTilt + 0.55f));
+
+        case Kind::snare:
+        case Kind::tom:
+        case Kind::floorTom:
+        case Kind::bell:
+        case Kind::pedal:
+        case Kind::zone:
+            break;
+    }
+
+    return bodyBoundsOf (index);
+}
+
+juce::Rectangle<float> KitView::drawnBoundsNow() const
+{
+    juce::Rectangle<float> all;
+
+    for (int i = 0; i < static_cast<int> (items.size()); ++i)
+        all = all.isEmpty() ? fitBoundsOf (i) : all.getUnion (fitBoundsOf (i));
+
+    if (! showLabels)
+        return all;
+
+    const auto add = [&all] (juce::Rectangle<float> area)
+    {
+        if (! area.isEmpty())
+            all = all.isEmpty() ? area : all.getUnion (area);
+    };
+
+    for (const auto& label : labels)
+    {
+        if (label.showName)
+            add (label.nameBounds);
+
+        add (label.capsBounds);
+    }
+
+    return all;
+}
+
+juce::Rectangle<float> KitView::getDrawnBounds()
+{
+    if (labelsDirty || labels.size() != items.size())
+        layoutLabels();
+
+    return drawnBoundsNow();
+}
+
+bool KitView::isNameShown (int index)
+{
+    if (labelsDirty || labels.size() != items.size())
+        layoutLabels();
+
+    return juce::isPositiveAndBelow (index, static_cast<int> (labels.size())) && labels[static_cast<std::size_t> (index)].showName;
+}
+
+juce::Rectangle<float> KitView::getKeyCapsBounds (int index)
+{
+    if (labelsDirty || labels.size() != items.size())
+        layoutLabels();
+
+    return juce::isPositiveAndBelow (index, static_cast<int> (labels.size())) ? labels[static_cast<std::size_t> (index)].capsBounds
+                                                                               : juce::Rectangle<float>();
 }
 
 juce::Point<float> KitView::centreOf (const Item& item) const
@@ -409,6 +588,8 @@ void KitView::resized()
     corners.addRectangle (bounds);
     corners.addRoundedRectangle (bounds, ui::theme().panelRadius);
     corners.setUsingNonZeroWinding (false);
+
+    refit();
 }
 
 juce::Rectangle<float> KitView::bodyBoundsOf (int index) const
@@ -706,23 +887,75 @@ void KitView::layoutLabels()
     for (int i = 0; i < static_cast<int> (items.size()); ++i)
         labels.push_back (layoutLabel (i));
 
-    // 큰 악기부터 이름을 놓는다. 작은 악기의 이름이 앞서 놓인 이름이나 키 캡과 겹치면 그 이름은 빼고 키만 보인다.
     std::vector<int> bySize (items.size());
     std::iota (bySize.begin(), bySize.end(), 0);
     std::stable_sort (bySize.begin(), bySize.end(),
                       [this] (int a, int b) { return items[static_cast<std::size_t> (a)].size > items[static_cast<std::size_t> (b)].size; });
 
+    // 키 캡이 이름보다 먼저다 (어느 키가 어느 악기인지가 연주에 필요하다). 큰 악기부터 놓고, 앞서 놓인 캡과 겹치는
+    // 작은 악기의 캡은 겹치지 않을 만큼 아래로(안 되면 위로) 비킨다. 캡 높이의 두 배 반보다 멀리는 옮기지 않는다.
+    std::vector<juce::Rectangle<float>> placedCaps;
+
+    for (const auto index : bySize)
+    {
+        auto& label = labels[static_cast<std::size_t> (index)];
+
+        if (label.capsBounds.isEmpty())
+            continue;
+
+        const auto hits = [&placedCaps] (juce::Rectangle<float> area)
+        {
+            return std::any_of (placedCaps.begin(), placedCaps.end(), [area] (juce::Rectangle<float> placed) { return placed.intersects (area); });
+        };
+
+        if (hits (label.capsBounds))
+        {
+            constexpr float gap = 2.0f;
+            std::vector<float> shifts;
+
+            for (const auto& placed : placedCaps)
+            {
+                if (placed.getRight() <= label.capsBounds.getX() || placed.getX() >= label.capsBounds.getRight())
+                    continue;
+
+                shifts.push_back (placed.getBottom() + gap - label.capsBounds.getY());
+                shifts.push_back (placed.getY() - gap - label.capsBounds.getBottom());
+            }
+
+            std::stable_sort (shifts.begin(), shifts.end(), [] (float a, float b) { return std::abs (a) < std::abs (b); });
+
+            for (const auto shift : shifts)
+            {
+                if (std::abs (shift) <= keyCapHeight * 2.5f && ! hits (label.capsBounds.translated (0.0f, shift)))
+                {
+                    label.capsCentre.y += shift;
+                    label.capsBounds = label.capsBounds.translated (0.0f, shift);
+                    break;
+                }
+            }
+        }
+
+        placedCaps.push_back (label.capsBounds);
+    }
+
+    // 이름은 큰 악기부터 놓는다. 앞서 놓인 이름이나 어느 악기의 키 캡과 겹치면 그 이름은 빼고 키만 보인다
+    // (뺀 이름은 마우스를 올리면 보인다).
     for (std::size_t n = 0; n < bySize.size(); ++n)
     {
-        auto& label = labels[static_cast<std::size_t> (bySize[n])];
+        const auto index = static_cast<std::size_t> (bySize[n]);
+        auto& label = labels[index];
 
         for (std::size_t m = 0; m < n && label.showName; ++m)
         {
             const auto& other = labels[static_cast<std::size_t> (bySize[m])];
 
-            if ((other.showName && label.nameBounds.intersects (other.nameBounds)) || label.nameBounds.intersects (other.capsBounds))
+            if (other.showName && label.nameBounds.intersects (other.nameBounds))
                 label.showName = false;
         }
+
+        for (std::size_t j = 0; j < labels.size() && label.showName; ++j)
+            if (j != index && label.nameBounds.intersects (labels[j].capsBounds))
+                label.showName = false;
     }
 
     // 악기 밖에 적는 이름이 다른 악기 위에 놓이면 뺀다. 이 자리가 얹혀 있는 악기(라이드 위의 벨)는 셈하지 않는다.
@@ -803,6 +1036,32 @@ void KitView::renderStage()
         juce::Graphics g (floorImage);
         g.addTransform (toPixels);
         kitart::drawFloor (g, getLocalBounds().toFloat(), layout());
+
+        // 가장자리는 바탕색으로 녹인다: 무대가 창 바탕에 이어져 보인다. 위아래는 짧게, 좌우는 길게.
+        if (edgeFade)
+        {
+            const auto bounds = getLocalBounds().toFloat();
+            const auto colour = backdrop.isTransparent() ? ui::theme().background : backdrop;
+            const auto clear = colour.withAlpha (0.0f);
+            const auto side = juce::jmin (140.0f, bounds.getWidth() * 0.1f);
+            const auto top = juce::jmin (16.0f, bounds.getHeight() * 0.05f), bottom = juce::jmin (32.0f, bounds.getHeight() * 0.08f);
+
+            g.setGradientFill (juce::ColourGradient (colour, 0.0f, 0.0f, clear, 0.0f, top, false));
+            g.fillRect (bounds.withHeight (top));
+            g.setGradientFill (juce::ColourGradient (clear, 0.0f, bounds.getBottom() - bottom, colour, 0.0f, bounds.getBottom(), false));
+            g.fillRect (bounds.withTop (bounds.getBottom() - bottom));
+
+            // 좌우: 바깥 15%는 바탕색 그대로, 그 안쪽으로 옅어진다.
+            juce::ColourGradient left (colour, 0.0f, 0.0f, clear, side, 0.0f, false);
+            left.addColour (0.15, colour);
+            g.setGradientFill (left);
+            g.fillRect (bounds.withWidth (side));
+
+            juce::ColourGradient right (colour, bounds.getRight(), 0.0f, clear, bounds.getRight() - side, 0.0f, false);
+            right.addColour (0.15, colour);
+            g.setGradientFill (right);
+            g.fillRect (bounds.withLeft (bounds.getRight() - side));
+        }
     }
 
     if (stageImage.getWidth() != width || stageImage.getHeight() != height)

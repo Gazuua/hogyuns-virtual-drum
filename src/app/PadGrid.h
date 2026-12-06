@@ -5,7 +5,7 @@
 #include <functional>
 #include <vector>
 
-/** 패드를 타일로 늘어놓고, 방금 친 패드를 밝게 표시한다. */
+/** 패드를 타일로 늘어놓고, 방금 친 패드를 그 악기 색으로 밝힌다. 타일 왼쪽에 악기 색 띠, 이름 아래에 키 캡을 놓는다. */
 class PadGrid final : public juce::Component
 {
 public:
@@ -13,6 +13,7 @@ public:
     {
         juce::String name;         // 패드 이름
         juce::StringArray keys;    // 이 패드를 치는 키들. 예: "J", "5(반복)"
+        juce::Colour colour;       // 악기 색 (ui::padColour). 비어 있으면 무채색
         bool hasSound = true;      // 샘플을 하나도 못 읽은 패드는 흐리게 그린다
     };
 

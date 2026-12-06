@@ -62,10 +62,26 @@ public:
     void setLayoutArea (juce::Rectangle<float> area, float depth = 1.0f);
 
     /** 둥근 모서리 바깥을 덮는 색. 기본은 창 바탕(theme().background)이고, 영상은 영상의 바탕색을 준다. */
-    void setBackdrop (juce::Colour colour)    { backdrop = colour; repaint(); }
+    void setBackdrop (juce::Colour colour)    { backdrop = colour; floorImage = {}; repaintAll(); }
+
+    /** 악기 묶음(몸통, 이름, 키 캡)을 부품 안 margins 안쪽에 맞춰 놓는다 (연주 화면). 자리의 가로(x)는 부품 폭 그대로 두고,
+        앞뒤(y)와 악기 크기를 묶음의 높이에 맞춰 키우거나 줄인다. 좌우로 넘치면 넘치지 않을 만큼만 키우고, 배치를 맞춘 모습
+        (그림 폭이 높이의 두 배)보다 크게는 키우지 않는다 (악기끼리 더 겹치지 않게). 남는 높이는 위아래로 나눈다.
+        배치 편집 중에는 맞추지 않는다 (부품 전체가 자리의 0 ~ 1이다). 영상의 setLayoutArea와 함께 쓰지 않는다. */
+    void setFitToItems (bool shouldFit, juce::BorderSize<int> margins = {});
+
+    /** 바닥의 가장자리를 바탕색(backdrop)으로 녹인다 (연주 화면). 영상은 끈 채로 둔다. */
+    void setEdgeFade (bool shouldFade);
 
     /** 모든 악기가 그려지는 곳을 감싼 네모 (지금의 자리 기준). */
     juce::Rectangle<float> getContentBounds() const;
+
+    /** 악기와 보이는 이름표, 키 캡을 모두 감싼 네모 (지금의 자리 기준). setFitToItems가 margins 안에 맞추는 것이 이것이다. */
+    juce::Rectangle<float> getDrawnBounds();
+
+    /** 이 자리의 이름표가 보이는지와 키 캡이 놓인 곳 (검사용). */
+    bool isNameShown (int index);
+    juce::Rectangle<float> getKeyCapsBounds (int index);
 
     void setEditing (bool shouldEdit);
     bool isEditing() const noexcept                       { return editing; }
@@ -149,6 +165,11 @@ private:
     Label layoutLabel (int index) const;
     void layoutLabels();
 
+    /** 맞추기를 켰으면 악기 묶음이 margins 안에 맞는 자리(layoutArea)를 다시 찾는다. */
+    void refit();
+    juce::Rectangle<float> drawnBoundsNow() const;    // 지금 labels로 잰 getDrawnBounds()
+    juce::Rectangle<float> fitBoundsOf (int index) const;    // 맞추기에 쓰는 악기 하나의 눈에 보이는 몸통
+
     /** 이름이 바뀐 뒤 (페달) 이름표를 다시 놓고, 달라진 이름표 자리만 다시 그린다. */
     void refreshLabels();
     void setHovered (int index);
@@ -205,6 +226,9 @@ private:
 
     juce::Rectangle<float> layoutArea;    // 비어 있으면 부품 전체
     float layoutDepth = 1.0f;             // 앞뒤 간격을 벌린 배율 (setLayoutArea)
+    bool fitToItems = false;              // setFitToItems: layoutArea를 refit()이 정한다
+    juce::BorderSize<int> fitMargins;
+    bool edgeFade = false;
 
     /** 악기 크기(지름 비율)의 기준이 되는 높이. */
     float sizeHeight() const              { return layout().getHeight() / layoutDepth; }

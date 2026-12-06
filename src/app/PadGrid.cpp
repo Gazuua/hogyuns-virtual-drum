@@ -7,7 +7,10 @@ namespace
 
 constexpr int numColumns = 6;
 constexpr int gap = 8;
-constexpr int maxTileHeight = 120;
+constexpr int maxTileHeight = 96;    // 이름 한 줄과 키 캡 두 줄이 들어가는 높이. 넘치는 높이로 키우지 않는다
+constexpr int stripe = 4;            // 왼쪽 악기 색 띠
+constexpr int capHeight = 20;        // 키 캡
+constexpr int capGap = 4;
 
 } // namespace
 
@@ -75,78 +78,82 @@ void PadGrid::paint (juce::Graphics& g)
         const auto& tile = tiles[static_cast<std::size_t> (i)];
         const auto level = brightness[static_cast<std::size_t> (i)];
         const auto bounds = getTileBounds (i).toFloat();
+        const auto radius = t.radius.card;
+        const auto colour = tile.colour.isTransparent() ? t.muted : tile.colour;
 
-        // 친 타일은 액센트로 번쩍인다.
-        const auto fill = t.surface.interpolatedWith (t.accent, level);
+        // 카드 면에 테두리. 친 타일은 그 악기 색으로 번쩍인다 (어느 악기를 쳤는지 색으로 보인다).
+        const auto fill = tile.hasSound ? t.card.interpolatedWith (colour, level * 0.55f) : t.disabledFill;
+        g.setColour (fill);
+        g.fillRoundedRectangle (bounds, radius);
+        g.setColour (level > 0.15f ? colour.withAlpha (0.4f + 0.5f * level) : t.line);
+        g.drawRoundedRectangle (bounds.reduced (0.5f), radius, 1.0f);
 
-        g.setColour (fill.withMultipliedAlpha (tile.hasSound ? 1.0f : 0.45f));
-        g.fillRoundedRectangle (bounds, t.panelRadius);
-
-        if (! t.dark && level < 0.5f)
+        // 왼쪽 악기 색 띠
         {
-            g.setColour (t.border);
-            g.drawRoundedRectangle (bounds.reduced (0.5f), t.panelRadius, 1.0f);
+            g.saveState();
+            juce::Path shape;
+            shape.addRoundedRectangle (bounds, radius);
+            g.reduceClipRegion (shape);
+            g.setColour (tile.hasSound ? colour : t.disabledText);
+            g.fillRect (bounds.withWidth (static_cast<float> (stripe)));
+            g.restoreState();
         }
 
-        auto text = getTileBounds (i).reduced (14, 10);
+        auto content = getTileBounds (i).withTrimmedLeft (stripe).reduced (12, 10);
 
         // 타일이 밝아지면 글자색을 바탕에 맞춰 바꿔 어느 밝기에서도 읽히게 한다.
-        const auto lit = level > 0.15f;
-        const auto nameColour = lit ? t.textOn (fill) : t.text;
-        const auto keysColour = lit ? nameColour.withAlpha (0.7f) : t.textMuted;
-
+        const auto nameColour = ! tile.hasSound ? t.disabledText : (level > 0.15f ? t.textOn (fill) : t.text);
         g.setColour (nameColour);
         g.setFont (ui::font (ui::type::body, true));
-        g.drawText (tile.name, text.removeFromTop (22), juce::Justification::centredLeft, true);
+        g.drawText (tile.name, content.removeFromTop (20), juce::Justification::centredLeft, true);
+        content.removeFromTop (6);
 
-        // 키 이름을 왼쪽부터 늘어놓고, 자리가 모자라면 키 이름 단위로 줄을 바꾼다. 최대 세 줄.
-        const auto keyFont = ui::font (ui::type::small);
-        constexpr int lineHeight = 18;
-        constexpr int keyGap = 12;
-        constexpr int maxLines = 3;
+        // 키는 드럼 그림과 같은 키 캡으로 이름 아래에 늘어놓는다. 자리가 모자라면 줄을 바꾸고, 넘치는 키는 "+n"으로 줄인다.
+        const auto keyFont = ui::numberFont (ui::type::small, true);
+        const auto moreFont = ui::font (ui::type::small);
+        const auto maxLines = juce::jmax (1, (content.getHeight() + capGap) / (capHeight + capGap));
+        auto line = 0, x = content.getX();
+        auto shown = 0;
 
-        juce::StringArray lines;
-        juce::String line;
-        auto lineWidth = 0;
-
-        for (const auto& key : tile.keys)
+        for (int k = 0; k < tile.keys.size(); ++k)
         {
-            const auto keyWidth = juce::GlyphArrangement::getStringWidthInt (keyFont, key);
+            const auto& key = tile.keys[k];
+            const auto width = juce::jmax (capHeight, ui::textWidth (keyFont, key) + 12);
 
-            if (line.isNotEmpty() && lineWidth + keyGap + keyWidth > text.getWidth())
+            // 마지막 줄에서는 뒤에 남은 키 수("+n")를 적을 자리를 남긴다.
+            const auto lastLine = line == maxLines - 1;
+            const auto reserve = lastLine && k < tile.keys.size() - 1 ? ui::textWidth (moreFont, "+" + juce::String (tile.keys.size() - k)) + capGap : 0;
+
+            if (x > content.getX() && x + width + reserve > content.getRight())
             {
-                lines.add (line);
-                line.clear();
-                lineWidth = 0;
+                if (line + 1 >= maxLines)
+                    break;
+
+                ++line;
+                x = content.getX();
             }
 
-            if (line.isNotEmpty())
-            {
-                line << "   ";
-                lineWidth += keyGap;
-            }
+            const auto cap = juce::Rectangle<int> (x, content.getY() + line * (capHeight + capGap), juce::jmin (width, content.getWidth()), capHeight).toFloat();
+            g.setColour (tile.hasSound ? t.field : t.disabledFill);
+            g.fillRoundedRectangle (cap, 5.0f);
+            g.setColour (t.lineStrong);
+            g.drawRoundedRectangle (cap.reduced (0.5f), 5.0f, 1.0f);
+            g.setColour (tile.hasSound ? t.text : t.disabledText);
+            g.setFont (keyFont);
+            g.drawFittedText (key, cap.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 1.0f);
 
-            line << key;
-            lineWidth += keyWidth;
+            x += width + capGap;
+            ++shown;
         }
 
-        if (line.isNotEmpty())
-            lines.add (line);
-
-        // 세 줄을 넘으면 마지막 줄 끝에 말줄임표를 붙여 더 있음을 알린다.
-        if (lines.size() > maxLines)
+        if (const auto hidden = tile.keys.size() - shown; hidden > 0)
         {
-            lines.removeRange (maxLines, lines.size() - maxLines);
-            lines.getReference (maxLines - 1) << "  ...";
+            const auto y = content.getY() + line * (capHeight + capGap);
+            g.setColour (t.muted);
+            g.setFont (moreFont);
+            g.drawText ("+" + juce::String (hidden), juce::Rectangle<int> (x, y, juce::jmax (0, content.getRight() - x), capHeight),
+                        juce::Justification::centredLeft, false);
         }
-
-        g.setColour (keysColour);
-        g.setFont (keyFont);
-
-        auto keyArea = text.removeFromBottom (lineHeight * lines.size());
-
-        for (const auto& textLine : lines)
-            g.drawText (textLine, keyArea.removeFromTop (lineHeight), juce::Justification::centredLeft, true);
     }
 }
 
