@@ -1,10 +1,12 @@
 """SVG 그림으로 Windows 아이콘(.ico)을 만든다.
 
-    python -I tools/make_icon.py                       # assets/icon.svg, icon-small.svg -> assets/icon.ico, icon.png
+    python -I tools/make_icon.py                       # assets/icon*.svg -> assets/icon.ico, icon.png
     python -I tools/make_icon.py --svg a.svg --small a-small.svg --out a.ico --png a.png [--sizes-dir <폴더>]
 
 큰 그림(icon.svg)은 40px 이상, 덜어 낸 그림(icon-small.svg)은 32px 이하에 쓴다.
+그 크기 전용 그림(icon-24.svg처럼 <이름>-<크기>.svg)이 있으면 그 크기에는 그것을 쓴다.
 SVG는 Edge(없으면 Chrome)를 창 없이 띄워 1024px로 그리고, ffmpeg로 줄인다. 둘 다 있어야 한다.
+그림은 tools/icon_art.py가 만든다.
 """
 import argparse
 import pathlib
@@ -91,16 +93,21 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     try:
-        big_png, small_png = work / "big.png", work / "small.png"
-        render(args.svg, big_png, work)
-        if small.exists():
-            render(small, small_png, work)
-        else:
-            small_png = big_png
+        rendered = {}
+
+        def source_for(size):
+            """그 크기에 쓸 그림을 1024px로 그린 PNG. 같은 SVG는 한 번만 그린다."""
+            svg = args.svg.with_name(f"{args.svg.stem}-{size}.svg")
+            if not svg.exists():
+                svg = small if size <= SMALL_UP_TO and small.exists() else args.svg
+            if svg not in rendered:
+                rendered[svg] = work / f"render-{len(rendered)}.png"
+                render(svg, rendered[svg], work)
+            return rendered[svg]
 
         entries = []
         for size in SIZES:
-            source = small_png if size <= SMALL_UP_TO else big_png
+            source = source_for(size)
             png = scaled(source, size, "rgba", ("-c:v", "png", "-f", "image2pipe"))
             data = png if size >= 256 else bmp_entry(scaled(source, size), size)
             entries.append((size, data))

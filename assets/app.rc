@@ -3,8 +3,8 @@
 #include <winver.h>
 #include "AppVersion.h"    // CMake가 빌드 폴더(generated/)에 만든다
 
-// 실행 파일과 창의 아이콘. 그림은 icon.svg(큰 것)와 icon-small.svg(32px까지)이고,
-// icon.ico는 `python -I tools/make_icon.py`로 다시 만든다.
+// 실행 파일과 창의 아이콘. 그림은 icon.svg(40px부터), icon-small.svg(32px), icon-24/20/16.svg(그 크기)이고
+// `python -I tools/icon_art.py`가 그린다. icon.ico는 `python -I tools/make_icon.py`로 다시 만든다.
 // JUCE는 창을 만들 때 실행 파일의 첫째, 둘째 아이콘을 꺼내 쓰므로 같은 것을 둘 둔다.
 1 ICON "icon.ico"
 2 ICON "icon.ico"

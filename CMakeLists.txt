@@ -259,10 +259,11 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/AppVersion.h" @ONLY CONTENT
 #define HVD_ORIGINAL_FILENAME "@HVD_PRODUCT_NAME@.exe"
 ]])
 
-# OBJECT_DEPENDS: 이름을 바꿔 빌드하면 머리 파일이 바뀌므로 app.rc를 다시 컴파일한다 (rc는 머리 파일 의존을 알리지 않는다).
+# OBJECT_DEPENDS: 이름을 바꿔 빌드하면 머리 파일이 바뀌므로, 아이콘을 다시 만들면 icon.ico가 바뀌므로
+# app.rc를 다시 컴파일한다 (rc는 머리 파일과 아이콘 파일 의존을 알리지 않는다).
 set_source_files_properties(assets/app.rc PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_BINARY_DIR}/generated"
-    OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/generated/AppVersion.h")
+    OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/generated/AppVersion.h;${CMAKE_SOURCE_DIR}/assets/icon.ico")
 
 # 소스 파일의 한글 문자열을 UTF-8로 읽고 UTF-8로 내보낸다.
 target_compile_options(HogyunsVirtualDrum PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/bigobj>")

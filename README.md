@@ -138,7 +138,7 @@ pwsh scripts/build.ps1 -Low     # 낮은 우선순위로 빌드 (드럼을 치�
 | `kits/` | 드럼 킷. `kits/default/`가 기본 킷 |
 | `keymaps/` | 키 배열 |
 | `scripts/`, `tools/` | 빌드, 샘플 만드는 도구, 드럼 분리 도구 |
-| `assets/` | 프로그램 아이콘. SVG 그림에서 `python -I tools/make_icon.py`로 `.ico`를 만듦 (Edge나 Chrome, ffmpeg 필요) |
+| `assets/` | 프로그램 아이콘(불타는 헤드). `python -I tools/icon_art.py`가 SVG(큰 그림, 32px, 크기 격자에 맞춘 24·20·16px, 윗줄 마크)를 그리고, `python -I tools/make_icon.py`가 그것으로 `.ico`를 만듦 (Edge나 Chrome, ffmpeg 필요) |
 
 프로그램이 만드는 `scores/`, `backings/`, `logs/`, `backups/`, `recordings/`는 저장소에 넣지 않습니다. 설정은 `%APPDATA%\HogyunsVirtualDrum\`에 있습니다.
 
