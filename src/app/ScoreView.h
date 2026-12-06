@@ -9,6 +9,8 @@
 #include "core/Score.h"
 #include "core/ScoreLayout.h"
 
+namespace ui { struct Theme; }    // Theme.h
+
 /** 오선 드럼 악보를 그린다. 한 줄에 마디 몇 개(기본 넷)를 놓고 세로로 넘긴다.
 
     음표 길이·쉼표·꼬리는 hvd::layoutBars가 정한 대로 그린다. 그림은 이미지 없이 코드로 그리고, 색은 테마에서 읽는다
@@ -47,6 +49,10 @@ public:
 
     /** 머리를 악기 색으로 칠할지. 끄면 글자색 한 가지. */
     void setColoured (bool shouldColour);
+
+    /** 화면 테마 대신 이 색으로 그린다 (종이 악보: ScoreSheet). 선도 옅게 하지 않고 받은 색 그대로 긋는다
+        (옅은 가는 선은 인쇄하면 끊겨 보인다). nullptr이면 화면 테마로 돌아간다. 넘긴 것은 이 부품보다 오래 살아야 한다. */
+    void setPalette (const ui::Theme* paletteToUse);
 
     /** 되풀이해 듣는 마디들을 줄 위쪽에 표시한다 (0부터, 끝 마디 포함). 없으면 -1. */
     void setLoopBars (int firstBar, int lastBar);
@@ -201,6 +207,8 @@ private:
     void drawHead (juce::Graphics&, const hvd::LaidHead&, float x, float y) const;
     void drawRest (juce::Graphics&, const hvd::LaidRest&, float x, float mid) const;
     juce::Colour colourOf (const hvd::LaidHead&) const;
+    const ui::Theme& colours() const noexcept;                       // 그리는 색: 받은 색(setPalette), 없으면 화면 테마
+    juce::Colour soft (juce::Colour, float alpha) const noexcept;    // 옅게 긋는 선의 색. 받은 색으로 그릴 때는 그대로
 
     // 지금 그리는 악보에서 옮겨 둔 것
     bool hasScore = false;
@@ -217,6 +225,7 @@ private:
     int fixedRows = 0;
     int firstRow = 0;
     bool coloured = true;
+    const ui::Theme* palette = nullptr;
     int loopFirst = -1, loopLast = -1;
     int focusNote = -1;                   // 고리로 짚은 음표
     double playheadTick = -1.0;

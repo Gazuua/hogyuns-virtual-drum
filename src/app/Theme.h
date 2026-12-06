@@ -97,6 +97,10 @@ const Theme& theme();
 /** 테마를 고른다. 모르는 이름이면 기본 테마. 화면을 만들기 전에 부른다. */
 void setTheme (const juce::String& id);
 
+/** 그 이름의 테마를 만들어 준다 (지금 테마는 그대로다). 모르는 이름이면 기본 테마.
+    화면과 다른 색으로 그릴 때 쓴다: 종이 악보는 밝은 테마의 악기 색으로 그린다. */
+Theme makeTheme (const juce::String& id);
+
 /** 고를 수 있는 테마 이름(id)과 화면에 보일 이름. */
 juce::StringArray themeIds();
 juce::String themeDisplayName (const juce::String& id);

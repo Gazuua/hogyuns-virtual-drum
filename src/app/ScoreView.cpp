@@ -203,6 +203,25 @@ void ScoreView::setColoured (bool shouldColour)
     }
 }
 
+void ScoreView::setPalette (const ui::Theme* paletteToUse)
+{
+    if (palette != paletteToUse)
+    {
+        palette = paletteToUse;
+        repaint();
+    }
+}
+
+const ui::Theme& ScoreView::colours() const noexcept
+{
+    return palette != nullptr ? *palette : ui::theme();
+}
+
+juce::Colour ScoreView::soft (juce::Colour colour, float alpha) const noexcept
+{
+    return palette != nullptr ? colour : colour.withAlpha (alpha);
+}
+
 void ScoreView::setFirstRow (int row)
 {
     if (const auto wanted = juce::jlimit (0, juce::jmax (0, numRows() - 1), row); wanted != firstRow)
@@ -827,7 +846,7 @@ juce::String ScoreView::getTooltip()
 //==============================================================================
 juce::Colour ScoreView::colourOf (const hvd::LaidHead& head) const
 {
-    const auto& t = ui::theme();
+    const auto& t = colours();
     auto colour = t.text;
 
     if (coloured)
@@ -916,7 +935,7 @@ void ScoreView::drawHead (juce::Graphics& g, const hvd::LaidHead& head, float x,
 void ScoreView::drawRest (juce::Graphics& g, const hvd::LaidRest& rest, float x, float mid) const
 {
     const auto s = metrics.space;
-    g.setColour (ui::theme().textMuted);
+    g.setColour (colours().textMuted);
 
     if (rest.beams <= 0)
     {
@@ -960,9 +979,9 @@ void ScoreView::drawRest (juce::Graphics& g, const hvd::LaidRest& rest, float x,
 
 void ScoreView::drawBeat (juce::Graphics& g, const hvd::LaidBeat& beat, float beatLeft, float beatWidth, float mid) const
 {
-    const auto& t = ui::theme();
+    const auto& t = colours();
     const auto s = metrics.space;
-    const auto ink = t.text.withAlpha (0.9f);
+    const auto ink = soft (t.text, 0.9f);
     const auto beamY = mid - beamSpaces * s;
     const auto division = static_cast<float> (juce::jmax (1, beat.division));
     const auto xOfSlot = [=] (int slot) { return beatLeft + beatWidth * static_cast<float> (slot) / division; };
@@ -999,7 +1018,7 @@ void ScoreView::drawBeat (juce::Graphics& g, const hvd::LaidBeat& beat, float be
             const auto headX = shifted ? x + secondShift * s : x;
 
             // 덧줄: 오선 위아래로 벗어난 자리
-            g.setColour (t.textFaint.withAlpha (0.7f));
+            g.setColour (soft (t.textFaint, 0.7f));
 
             for (int line = 6; line <= step; line += 2)
                 g.fillRect (juce::Rectangle<float> (headX - 0.95f * s, mid - static_cast<float> (line) * s * 0.5f - 0.5f, 1.9f * s, 1.0f));
@@ -1218,7 +1237,7 @@ void ScoreView::drawHairpin (juce::Graphics& g, int row, std::int64_t from, std:
 
 void ScoreView::drawRow (juce::Graphics& g, int row) const
 {
-    const auto& t = ui::theme();
+    const auto& t = colours();
     const auto s = metrics.space;
     const auto mid = midOf (row);
     const auto firstBar = row * barsPerRow;
@@ -1243,15 +1262,15 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
     }
 
     // 오선
-    g.setColour (t.textFaint.withAlpha (0.55f));
+    g.setColour (soft (t.textFaint, 0.55f));
 
     for (int line = -2; line <= 2; ++line)
         g.fillRect (juce::Rectangle<float> (left, mid + static_cast<float> (line) * s - 0.5f, right - left, 1.0f));
 
     // 왼쪽 끝 세로줄과 타악기 음자리표
-    g.setColour (t.textFaint.withAlpha (0.85f));
+    g.setColour (soft (t.textFaint, 0.85f));
     g.fillRect (juce::Rectangle<float> (left, top, 1.2f, height));
-    g.setColour (t.text.withAlpha (0.9f));
+    g.setColour (soft (t.text, 0.9f));
     g.fillRect (juce::Rectangle<float> (left + 0.9f * s, mid - s, 0.36f * s, 2.0f * s));
     g.fillRect (juce::Rectangle<float> (left + 1.55f * s, mid - s, 0.36f * s, 2.0f * s));
 
@@ -1322,7 +1341,7 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
             drawBeat (g, bar.beats[beat], x + metrics.padLeft + static_cast<float> (beat) * beatWidth, beatWidth, mid);
 
         // 마디줄. 악보의 끝은 굵은 줄을 덧댄다.
-        g.setColour (t.textFaint.withAlpha (0.85f));
+        g.setColour (soft (t.textFaint, 0.85f));
         const auto end = x + metrics.barWidth;
 
         if (index + 1 == static_cast<int> (bars.size()))
@@ -1338,7 +1357,7 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
 
     // 크레센도·디크레센도. 세기 띠를 끄는 중이면 놓일 쐐기를 강조색으로 미리 그린다.
     for (const auto& hairpin : hairpins)
-        drawHairpin (g, row, hairpin.from, hairpin.to, hairpin.louder, t.text.withAlpha (0.85f));
+        drawHairpin (g, row, hairpin.from, hairpin.to, hairpin.louder, soft (t.text, 0.85f));
 
     if (press == Press::lane && laneNow != laneStart)
         drawHairpin (g, row, juce::jmin (laneStart, laneNow), juce::jmax (laneStart, laneNow) + static_cast<std::int64_t> (hvd::ticksPerBeat / grid),

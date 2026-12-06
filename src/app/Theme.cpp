@@ -236,12 +236,18 @@ const Theme& theme()
 
 void setTheme (const juce::String& id)
 {
+    current() = makeTheme (id);
+}
+
+Theme makeTheme (const juce::String& id)
+{
     if (id == "midnight")
-        current() = makeMidnight();
-    else if (id == "light")
-        current() = makeLight();
-    else
-        current() = makeGraphite();
+        return makeMidnight();
+
+    if (id == "light")
+        return makeLight();
+
+    return makeGraphite();
 }
 
 juce::StringArray themeIds()
