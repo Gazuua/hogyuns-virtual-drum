@@ -9,6 +9,7 @@
 #                                           # 프로그램이 켜져 있을 때: 다른 이름의 실행 파일로 빌드
 #   pwsh scripts/build.ps1 -Target hvd_core_tests
 #                                           # 한 대상만 빌드 (scripts/test.ps1이 쓴다)
+#   pwsh scripts/build.ps1 -Low             # 낮은 우선순위로 빌드 (드럼을 치는 중에 빌드할 때)
 #
 # JUCE의 보조 도구(juceaide)는 쓰지 않는다. CMakeLists.txt가 JUCE 모듈을 직접 컴파일한다.
 param(
@@ -17,11 +18,17 @@ param(
     [string]$ProductName = 'HogyunsVirtualDrum',
     [string]$Target,
     [switch]$Run,
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$Low
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+
+# 컴파일러들은 이 프로세스의 우선순위를 물려받는다.
+if ($Low) {
+    [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
+}
 
 # 이미 개발자 셸 안이면 다시 불러오지 않는다.
 if (-not $env:VSCMD_VER) {

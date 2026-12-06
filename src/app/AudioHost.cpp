@@ -197,10 +197,21 @@ std::unique_ptr<juce::XmlElement> AudioHost::createLowLatencyState()
             return {};
 
         // 장치 이름을 비워 두면 아무 장치도 열리지 않으므로 기본 출력 장치의 이름을 적는다.
+        auto index = juce::jlimit (0, names.size() - 1, type->getDefaultDeviceIndex (false));
+
+        // 검사·도구 실행은 환경 변수 HVD_AUDIO_DEVICE에 적힌 글이 이름에 든 출력 장치를 먼저 연다
+        // (본 프로그램이 기본 장치를 독점 모드로 쓰는 동안 다른 장치로 검사를 돌릴 때).
+        if (const auto wanted = juce::SystemStats::getEnvironmentVariable ("HVD_AUDIO_DEVICE", {}).trim(); ! remember && wanted.isNotEmpty())
+            for (int i = 0; i < names.size(); ++i)
+                if (names[i].containsIgnoreCase (wanted))
+                {
+                    index = i;
+                    break;
+                }
+
         auto state = std::make_unique<juce::XmlElement> ("DEVICESETUP");
         state->setAttribute ("deviceType", lowLatencyTypeName);
-        state->setAttribute ("audioOutputDeviceName",
-                             names[juce::jlimit (0, names.size() - 1, type->getDefaultDeviceIndex (false))]);
+        state->setAttribute ("audioOutputDeviceName", names[index]);
         state->setAttribute ("audioDeviceBufferSize", 128);
         return state;
     }

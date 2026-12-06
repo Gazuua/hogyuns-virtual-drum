@@ -8,13 +8,14 @@
 param(
     [ValidateSet('Release', 'Debug', 'RelWithDebInfo')]
     [string]$Config = 'Release',
-    [string]$ProductName = 'HogyunsVirtualDrum'    # 빌드 폴더의 설정을 바꾸지 않게 build.ps1에 그대로 넘긴다
+    [string]$ProductName = 'HogyunsVirtualDrum',   # 빌드 폴더의 설정을 바꾸지 않게 build.ps1에 그대로 넘긴다
+    [switch]$Low                                   # 낮은 우선순위로 빌드
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
-& (Join-Path $PSScriptRoot 'build.ps1') -Config $Config -ProductName $ProductName -Target hvd_core_tests
+& (Join-Path $PSScriptRoot 'build.ps1') -Config $Config -ProductName $ProductName -Target hvd_core_tests -Low:$Low
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $exe = Join-Path $root "build\$($Config.ToLower())\hvd_core_tests.exe"
