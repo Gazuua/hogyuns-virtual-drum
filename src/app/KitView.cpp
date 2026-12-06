@@ -896,7 +896,7 @@ void KitView::paint (juce::Graphics& g)
         || g.clipRegionIntersects (bounds.withTop (bounds.getBottom() - corner).withWidth (corner))
         || g.clipRegionIntersects (bounds.withLeft (bounds.getRight() - corner).withTop (bounds.getBottom() - corner)))
     {
-        g.setColour (ui::theme().background);
+        g.setColour (backdrop.isTransparent() ? ui::theme().background : backdrop);
         g.fillPath (corners);
     }
 

@@ -6,12 +6,11 @@
 #include "Backups.h"
 #include "Ui.h"
 
-/** ⋯ 모양의 버튼: 점 셋을 직접 그린다 (글꼴에 없는 글자를 피한다). */
+/** ⋯ 모양의 버튼: 아이콘 Icon::more (글꼴에 없는 글자를 피한다). */
 class MoreButton final : public juce::TextButton
 {
 public:
     MoreButton();
-    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 };
 
 //==============================================================================

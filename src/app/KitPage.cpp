@@ -242,7 +242,7 @@ void KitPage::paintOverChildren (juce::Graphics& g)
     g.fillPath (dashed);
 
     g.setColour (t.text);
-    g.setFont (juce::FontOptions (ui::type::section, juce::Font::bold));
+    g.setFont (ui::font (ui::type::section, true));
     g.drawText (padTitle.getText() + "  ·  " + (dropAppends ? ko ("놓으면 더하기") : ko ("놓으면 바꾸기  ·  Ctrl 더하기")),
                 editorPanel, juce::Justification::centred, true);
 }
@@ -407,13 +407,13 @@ void KitPage::paintListBoxItem (int row, juce::Graphics& g, int width, int heigh
     // 샘플이 없는 패드에만 오른쪽에 "없음"을 붙인다.
     const auto nameWidth = width - 30 - (empty ? 52 : 12);
     g.setColour (t.text.withAlpha (pad.layers.empty() ? 0.5f : 1.0f));
-    g.setFont (juce::FontOptions (ui::type::body));
+    g.setFont (ui::font (ui::type::body));
     g.drawText (fromUtf8 (pad.name), 30, 0, nameWidth, height, juce::Justification::centredLeft, true);
 
     if (empty)
     {
         g.setColour (t.danger);
-        g.setFont (juce::FontOptions (ui::type::caption));
+        g.setFont (ui::font (ui::type::caption));
         g.drawText (ko ("없음"), width - 52, 0, 40, height, juce::Justification::centredRight, true);
     }
 }

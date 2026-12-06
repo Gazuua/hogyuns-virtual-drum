@@ -75,3 +75,32 @@ void allowOtherProgramsToComeForward()
 {
     AllowSetForegroundWindow (ASFW_ANY);
 }
+
+bool applyRoundedCorners (void* handle, unsigned int borderRgb)
+{
+    const auto hwnd = static_cast<HWND> (handle);
+
+    if (hwnd == nullptr)
+        return false;
+
+    // dwmapi를 직접 잇지 않고 찾아 쓴다 (Windows 11의 항목이라 오래된 SDK에도 없다).
+    using SetAttribute = HRESULT (WINAPI*) (HWND, DWORD, LPCVOID, DWORD);
+    static const auto setAttribute = []
+    {
+        const auto module = LoadLibraryW (L"dwmapi.dll");
+        return module != nullptr ? reinterpret_cast<SetAttribute> (reinterpret_cast<void*> (GetProcAddress (module, "DwmSetWindowAttribute"))) : nullptr;
+    }();
+
+    if (setAttribute == nullptr)
+        return false;
+
+    constexpr DWORD cornerPreference = 33, borderColour = 34;    // DWMWA_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR
+    constexpr int round = 2;                                     // DWMWCP_ROUND
+    const COLORREF border = RGB ((borderRgb >> 16) & 0xff, (borderRgb >> 8) & 0xff, borderRgb & 0xff);
+
+    if (FAILED (setAttribute (hwnd, cornerPreference, &round, sizeof (round))))
+        return false;
+
+    setAttribute (hwnd, borderColour, &border, sizeof (border));
+    return true;
+}

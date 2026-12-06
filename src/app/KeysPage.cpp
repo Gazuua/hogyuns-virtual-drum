@@ -312,7 +312,7 @@ KeysPage::KeysPage (Session& sessionToUse)
     stepsEditor.onReturnKey = [this] { commitSteps(); stepsEditor.giveAwayKeyboardFocus(); };
     stepsEditor.onEscapeKey = [this] { stepsEditor.giveAwayKeyboardFocus(); };
     stepsEditor.onFocusLost = [this] { commitSteps(); };
-    stepsEditor.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 15.0f, juce::Font::plain));
+    stepsEditor.setFont (ui::monoFont (ui::type::body));
     addAndMakeVisible (stepsEditor);
 
     struct RowSpec
@@ -518,7 +518,7 @@ void KeysPage::layoutEditor()
     // 제목 줄: [D] [동작 1|동작 2] [동작 추가] [삭제]  ……  빠른 지정 [패드] [키 지정]
     auto title = titleArea;
 
-    const auto quickWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (ui::type::body)), quickButton.getButtonText()) + 32;
+    const auto quickWidth = ui::textWidth (ui::buttonFont (quickButton), quickButton.getButtonText()) + 32;
     quickButton.setBounds (title.removeFromRight (juce::jmax (80, quickWidth)));
     title.removeFromRight (ui::space::tight);
     quickPadCombo.setBounds (title.removeFromRight (150));

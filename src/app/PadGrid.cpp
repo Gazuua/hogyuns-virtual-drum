@@ -96,11 +96,11 @@ void PadGrid::paint (juce::Graphics& g)
         const auto keysColour = lit ? nameColour.withAlpha (0.7f) : t.textMuted;
 
         g.setColour (nameColour);
-        g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+        g.setFont (ui::font (ui::type::body, true));
         g.drawText (tile.name, text.removeFromTop (22), juce::Justification::centredLeft, true);
 
         // 키 이름을 왼쪽부터 늘어놓고, 자리가 모자라면 키 이름 단위로 줄을 바꾼다. 최대 세 줄.
-        const juce::Font keyFont { juce::FontOptions (13.0f) };
+        const auto keyFont = ui::font (ui::type::small);
         constexpr int lineHeight = 18;
         constexpr int keyGap = 12;
         constexpr int maxLines = 3;

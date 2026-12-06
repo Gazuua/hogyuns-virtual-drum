@@ -111,7 +111,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto& t = ui::theme();
-        g.setFont (juce::FontOptions (ui::type::caption));
+        g.setFont (ui::font (ui::type::caption));
 
         for (const auto& span : spans)
         {
@@ -256,7 +256,7 @@ public:
     /** 한 줄에 들어가지 않는 이름은 띄어쓰기에서 두 줄로 나눈다 (글자 가운데서 끊기지 않게). */
     static juce::String twoLines (const juce::String& name)
     {
-        const auto width = juce::GlyphArrangement::getStringWidth (juce::Font (juce::FontOptions (ui::type::body)), name);
+        const auto width = juce::GlyphArrangement::getStringWidth (ui::font (ui::type::body), name);
 
         if (width <= static_cast<float> (stripWidth - 20) || ! name.containsChar (' '))
             return name;

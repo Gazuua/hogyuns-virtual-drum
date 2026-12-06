@@ -14,8 +14,6 @@ namespace
 {
 
 constexpr int maxMessageLines = 5;
-constexpr int headerHeight = 40;
-constexpr int statusHeight = 24;
 
 const char* const pageNames[MainComponent::numPages] = { "play", "kit", "keys", "mixer", "track", "score", "practice" };
 const char* const pageTitles[MainComponent::numPages] = { "연주", "킷", "키 배열", "믹서", "반주 · 녹음", "악보", "연습 기록" };
@@ -193,51 +191,47 @@ int NoticeBand::getWantedHeight() const
 void NoticeBand::paint (juce::Graphics& g)
 {
     const auto& t = ui::theme();
-    const auto bounds = getLocalBounds().toFloat();
+    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    const auto radius = t.radius.chip;
 
-    // 내용 위에 떠 있으므로 불투명한 면에 경고 색을 살짝 섞는다.
-    g.setColour (t.shadow);
-    g.fillRoundedRectangle (bounds.translated (0.0f, 1.0f), t.controlRadius);
-    g.setColour (t.surfaceRaised.interpolatedWith (t.warning, t.dark ? 0.16f : 0.10f));
-    g.fillRoundedRectangle (bounds, t.controlRadius);
-    g.setColour (t.warning.withAlpha (0.55f));
-    g.drawRoundedRectangle (bounds.reduced (0.5f), t.controlRadius, 1.0f);
+    // 내용 위에 떠 있으므로 불투명한 면에 불티를 살짝 섞고 불티 테두리를 두른다.
+    t.elevation.floating.drawForRectangle (g, getLocalBounds().reduced (6));
+    g.setColour (t.field.interpolatedWith (t.spark, t.dark ? 0.08f : 0.12f));
+    g.fillRoundedRectangle (bounds, radius);
+    g.setColour (t.spark.withAlpha (t.dark ? 0.35f : 0.8f));
+    g.drawRoundedRectangle (bounds, radius, 1.0f);
 
     auto area = getLocalBounds().reduced (ui::space::medium, 0);
     auto header = area.removeFromTop (headerHeight);
 
-    // 동그라미 안의 느낌표
-    const auto mark = header.removeFromLeft (16).toFloat().withSizeKeepingCentre (16.0f, 16.0f);
-    g.setColour (t.warning);
-    g.fillEllipse (mark);
-    g.setColour (t.textOn (t.warning));
-    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-    g.drawText ("!", mark, juce::Justification::centred, false);
+    ui::icons::draw (g, ui::Icon::warning, header.removeFromLeft (16).toFloat().withSizeKeepingCentre (16.0f, 16.0f), t.warning);
     header.removeFromLeft (ui::space::small);
 
-    g.setColour (t.textMuted);
-    g.setFont (juce::FontOptions (ui::type::caption));
-    g.drawText (expanded ? ko ("접기") : ko ("펼치기"), header.removeFromRight (48), juce::Justification::centredRight, false);
+    const auto toggleText = expanded ? ko ("접기") : ko ("펼치기");
+    const auto toggleFont = ui::font (ui::type::caption);
+    g.setColour (t.quiet);
+    g.setFont (toggleFont);
+    g.drawText (toggleText, header.removeFromRight (ui::textWidth (toggleFont, toggleText) + ui::space::small), juce::Justification::centredRight, false);
 
     const auto title = ko ("문제 ") + juce::String (lines.size()) + ko ("개");
+    const auto titleFont = ui::font (ui::type::caption, true);
     g.setColour (t.warning);
-    g.setFont (juce::FontOptions (ui::type::caption, juce::Font::bold));
-    const auto titleWidth = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), title) + ui::space::medium;
-    g.drawText (title, header.removeFromLeft (titleWidth), juce::Justification::centredLeft, false);
+    g.setFont (titleFont);
+    g.drawText (title, header.removeFromLeft (ui::textWidth (titleFont, title) + ui::space::small), juce::Justification::centredLeft, false);
 
-    g.setColour (t.text);
-    g.setFont (juce::FontOptions (ui::type::caption));
+    g.setColour (t.quiet);
+    g.setFont (ui::font (ui::type::caption));
 
     if (! expanded)
     {
-        g.drawText (lines[0], header, juce::Justification::centredLeft, true);
+        ui::drawTextLine (g, lines[0], header);
         return;
     }
 
     area.removeFromLeft (16 + ui::space::small);
 
     for (const auto& line : lines)
-        g.drawText (line, area.removeFromTop (lineHeight), juce::Justification::centredLeft, true);
+        ui::drawTextLine (g, line, area.removeFromTop (lineHeight));
 }
 
 void NoticeBand::mouseUp (const juce::MouseEvent& event)
@@ -301,21 +295,30 @@ MainComponent::MainComponent (const Options& options)
     for (auto* button : { &tempoDownButton, &tempoUpButton, &tapButton, &metronomeButton })
         ui::setButtonKind (*button, ui::ButtonKind::quiet);
 
-    ui::setTextStyle (tempoField, ui::Text::heading);
+    ui::setTextStyle (tempoField, ui::Text::number);
     tempoField.onValueChange = [this] (int tempo) { session.getEngine().setTempo (static_cast<float> (tempo)); };
     addAndMakeVisible (tempoField);
 
     // 전체 음량: 소리에는 바로, 설정 파일에는 마우스를 놓은 뒤에 적는다. 두 번 누르면 기본값.
     addAndMakeVisible (masterSlider);
 
-    // 맨 아래 상태 표시줄 한 줄: 왼쪽은 킷과 키 배열, 오른쪽은 지연과 CPU (자세한 장치 정보는 툴팁)
+    // 맨 아래 상태 줄 한 줄: 왼쪽은 킷과 키 배열(그 뒤에 화면의 도구), 오른쪽은 지연과 CPU (자세한 장치 정보는 툴팁)
     ui::setupLabel (*this, statusLabel, {}, ui::Text::caption);
-    statusLabel.setColour (juce::Label::textColourId, ui::theme().textFaint);
-    statusLabel.setMinimumHorizontalScale (0.7f);
+    statusLabel.setColour (juce::Label::textColourId, ui::theme().faint);
 
     ui::setupLabel (*this, latencyLabel, {}, ui::Text::caption);
-    latencyLabel.setColour (juce::Label::textColourId, ui::theme().textFaint);
+    latencyLabel.setFont (ui::numberFont (ui::type::caption));
+    latencyLabel.setColour (juce::Label::textColourId, ui::theme().faint);
     latencyLabel.setJustificationType (juce::Justification::centredRight);
+
+    // 윗줄 가운데 상태 등: 돌아가는 일이 있을 때만 보인다 (내용은 다음 단계가 채운다).
+    addChildComponent (statusLamp);
+
+    // 창 없는 알림: 맨 위 자식. 알림이 있을 때만 보이고, 그 자리만 차지한다.
+    addChildComponent (toastHost);
+
+    // 툴팁을 둥글게 그리도록 투명하게 둔다 (불투명하면 네모 모서리가 남는다).
+    tooltips.setOpaque (false);
 
     // 문제 목록: 화면 내용 아래에 한 줄, 펼치면 내용 위로 겹친다.
     notices.onToggle = [this] { layoutNotices(); };
@@ -369,7 +372,67 @@ void MainComponent::showPage (int index)
     }
 
     pages[static_cast<std::size_t> (currentPage)]->pageShown();
+    attachStatusTools();
     notices.toFront (false);
+    toastHost.toFront (false);
+}
+
+void MainComponent::attachStatusTools()
+{
+    auto* wanted = pages[static_cast<std::size_t> (currentPage)]->getStatusTools();
+
+    if (wanted == statusTools.getComponent())
+        return;
+
+    if (auto* old = statusTools.getComponent(); old != nullptr && old->getParentComponent() == this)
+        removeChildComponent (old);
+
+    statusTools = wanted;
+
+    if (wanted != nullptr)
+        addAndMakeVisible (wanted);
+
+    layoutStatusTools();
+}
+
+void MainComponent::layoutStatusTools()
+{
+    // 상태 줄: [킷 · 키 배열][화면의 도구] ... [끊김][지연 · CPU]. 도구가 있으면 글은 제 폭만큼만 쓴다.
+    auto area = statusArea;
+
+    if (area.isEmpty())
+        return;
+
+    latencyLabel.setBounds (area.removeFromRight (200));
+
+    if (dropouts > 0)
+    {
+        const auto text = ko ("끊김 ") + juce::String (dropouts);
+        const auto width = ui::textWidth (ui::font (ui::type::caption, true), text) + 16;
+        const auto textWidth = ui::textWidth (latencyLabel.getFont(), latencyLabel.getText()) + 8;
+        dropoutChip = juce::Rectangle<int> (latencyLabel.getRight() - textWidth - ui::space::small - width,
+                                            area.getCentreY() - 10, width, 20);
+        area.setRight (dropoutChip.getX() - ui::space::small);
+    }
+    else
+    {
+        dropoutChip = {};
+    }
+
+    auto* tools = statusTools.getComponent();
+
+    if (tools == nullptr)
+    {
+        statusLabel.setBounds (area);
+        return;
+    }
+
+    const auto toolsWidth = juce::jmin (tools->getWidth(), area.getWidth() / 2);
+    const auto labelWidth = juce::jmin (ui::textWidth (statusLabel.getFont(), statusLabel.getText()) + 2 * statusLabel.getBorderSize().getLeft() + 4,
+                                        area.getWidth() - toolsWidth - ui::space::large);
+    statusLabel.setBounds (area.removeFromLeft (juce::jmax (0, labelWidth)));
+    area.removeFromLeft (ui::space::large);
+    tools->setBounds (area.removeFromLeft (toolsWidth).withSizeKeepingCentre (toolsWidth, ui::size::compact));
 }
 
 void MainComponent::paint (juce::Graphics& g)
@@ -380,154 +443,134 @@ void MainComponent::paint (juce::Graphics& g)
     const auto& t = ui::theme();
     g.fillAll (t.background);
 
-    // 탭: 알약 모양이면 묶음 바탕을, 밑줄 모양이면 머리줄 아래에 옅은 선을 그린다 (고른 탭의 줄이 그 위에 놓인다).
-    if (t.tabs == ui::TabStyle::segment)
-    {
-        g.setColour (t.tabTrack);
-        g.fillRoundedRectangle (tabArea.toFloat(), t.controlRadius + 1.0f);
-    }
-    else
-    {
-        g.setColour (t.border);
-        g.fillRect (headerLine);
-    }
+    // 위아래 띠: edge 면과 안쪽 1px 선
+    g.setColour (t.edge);
+    g.fillRect (headerBand);
+    g.fillRect (statusBand);
+    g.setColour (t.line);
+    g.fillRect (headerBand.withTop (headerBand.getBottom() - 1));
+    g.fillRect (statusBand.withHeight (1));
+
+    // 앱 마크 자리(appMarkArea)는 비워 둔다. 앱 마크(AppMark)가 생기면 여기서 그린다.
 
     // 트랜스포트: 전체 음량, 템포, 메트로놈을 한 덩어리로
-    g.setColour (t.surface);
-    g.fillRoundedRectangle (transportArea.toFloat(), t.controlRadius + 1.0f);
-
-    if (! t.dark)
-    {
-        g.setColour (t.border);
-        g.drawRoundedRectangle (transportArea.toFloat().reduced (0.5f), t.controlRadius + 1.0f, 1.0f);
-    }
-
-    g.setColour (t.border);
+    g.setColour (t.panel);
+    g.fillRoundedRectangle (transportArea.toFloat(), t.radius.chip);
+    g.setColour (t.line);
+    g.drawRoundedRectangle (transportArea.toFloat().reduced (0.5f), t.radius.chip, 1.0f);
 
     for (const auto x : transportDividers)
         if (x > 0)
             g.fillRect (juce::Rectangle<int> (x, transportArea.getY() + 8, 1, transportArea.getHeight() - 16));
 
-    // 음량 그림 (스피커)
-    {
-        const auto box = speakerArea.toFloat().withSizeKeepingCentre (16.0f, 14.0f);
-        juce::Path speaker;
-        speaker.startNewSubPath (box.getX(), box.getY() + 4.5f);
-        speaker.lineTo (box.getX() + 3.5f, box.getY() + 4.5f);
-        speaker.lineTo (box.getX() + 7.5f, box.getY() + 1.0f);
-        speaker.lineTo (box.getX() + 7.5f, box.getBottom() - 1.0f);
-        speaker.lineTo (box.getX() + 3.5f, box.getBottom() - 4.5f);
-        speaker.lineTo (box.getX(), box.getBottom() - 4.5f);
-        speaker.closeSubPath();
-        g.setColour (t.textMuted);
-        g.fillPath (speaker);
+    // 음량 그림
+    ui::icons::draw (g, ui::Icon::volume, speakerArea.toFloat().withSizeKeepingCentre (17.0f, 17.0f), t.muted);
 
-        juce::Path waves;
-        waves.addCentredArc (box.getX() + 8.0f, box.getCentreY(), 3.5f, 3.5f, 0.0f, 0.75f, 2.4f, true);
-        waves.addCentredArc (box.getX() + 8.0f, box.getCentreY(), 6.5f, 6.5f, 0.0f, 0.75f, 2.4f, true);
-        g.strokePath (waves, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-
-    // 상태 표시줄 위의 선
-    g.setColour (t.border);
-    g.fillRect (statusLine);
-
-    // 끊김 칩: 늦은 콜백이 생기면 주황으로
+    // 끊김 칩: 늦은 콜백이 생기면 불티로
     if (dropouts > 0 && ! dropoutChip.isEmpty())
     {
         const auto chip = dropoutChip.toFloat();
-        g.setColour (t.warning.withAlpha (t.dark ? 0.20f : 0.14f));
+        g.setColour (t.spark.withAlpha (t.dark ? 0.14f : 0.2f));
         g.fillRoundedRectangle (chip, chip.getHeight() * 0.5f);
         g.setColour (t.warning);
-        g.setFont (juce::FontOptions (ui::type::caption, juce::Font::bold));
+        g.setFont (ui::font (ui::type::caption, true));
         g.drawText (ko ("끊김 ") + juce::String (dropouts), dropoutChip, juce::Justification::centred, false);
     }
 }
 
 void MainComponent::resized()
 {
-    const auto& t = ui::theme();
-    auto area = getLocalBounds().reduced (ui::space::large, ui::space::medium);
+    auto bounds = getLocalBounds();
 
     //==============================================================================
-    // 머리줄 한 줄: [탭] ── [음량] [− 120 BPM +] [탭] [메트로놈]  [설정]
-    auto header = area.removeFromTop (headerHeight);
-    headerLine = { 0, header.getBottom() + (t.tabs == ui::TabStyle::segment ? 0 : ui::space::tight), getWidth(), 1 };
+    // 윗줄 띠: [마크] [탭] ── [상태 등] ── [음량] [− 120 BPM +] [탭] [메트로놈]  [설정]
+    headerBand = bounds.removeFromTop (ui::size::header);
+    statusBand = bounds.removeFromBottom (ui::size::status);
 
-    settingsButton.setBounds (header.removeFromRight (48).withSizeKeepingCentre (48, ui::space::control));
-    header.removeFromRight (ui::space::large);
+    auto header = headerBand.withTrimmedBottom (1).withTrimmedLeft (13).withTrimmedRight (10);
+    const auto narrow = getWidth() < 1200;
+
+    appMarkArea = header.removeFromLeft (ui::size::appMark).withSizeKeepingCentre (ui::size::appMark, ui::size::appMark);
+    header.removeFromLeft (narrow ? 9 : 13);
+
+    // 탭: 글자 폭에 맞춘 밑줄 탭. 좁은 창에서는 13px 글자와 좁은 여백.
+    tabArea = header.withWidth (0);
+
+    for (auto& button : tabButtons)
+    {
+        ui::setCompact (button, narrow);
+        const auto font = ui::font (narrow ? ui::type::body : ui::type::section, true);
+        const auto width = ui::textWidth (font, button.getButtonText()) + 2 * (narrow ? 8 : 11);
+        button.setBounds (header.removeFromLeft (width));
+        tabArea = tabArea.getUnion (button.getBounds());
+    }
+
+    settingsButton.setBounds (header.removeFromRight (ui::textWidth (ui::buttonFont (settingsButton), settingsButton.getButtonText()) + 24)
+                                  .withSizeKeepingCentre (ui::textWidth (ui::buttonFont (settingsButton), settingsButton.getButtonText()) + 24, ui::size::control));
+    header.removeFromRight (ui::space::small);
 
     // 트랜스포트 안의 고정 폭. 음량 슬라이더는 남는 자리를 쓰고, 좁으면 값 상자를 뺀다.
     constexpr int pad = ui::space::tight;
-    constexpr int tempoWidth = 28 + 64 + 28;
-    constexpr int speakerWidth = pad + ui::space::small + 16 + ui::space::tight;       // 여백, 스피커 그림
-    constexpr int tempoGroupWidth = ui::space::small + 1 + ui::space::small              // 나눔 선
-                                  + tempoWidth + ui::space::tight + 36                   // − 120 BPM + 탭
-                                  + ui::space::small + 1 + ui::space::small              // 나눔 선
-                                  + 84;                                                  // 메트로놈
-    constexpr int fixedWidth = speakerWidth + tempoGroupWidth + pad;
-    constexpr int minSlider = 96, sliderWithValue = 150, fullSlider = 200;
+    const auto tempoText = ui::textWidth (ui::numberFont (ui::type::number, true), "300 BPM") + 16;    // 꼬리표 안쪽 여백 5 + 5
+    const auto tapWidth = ui::textWidth (ui::buttonFont (tapButton), tapButton.getButtonText()) + 20;
+    const auto metronomeWidth = ui::textWidth (ui::font (ui::type::body), ko ("메트로놈 ●")) + 24;
+    const auto speakerWidth = pad + ui::space::small + 17 + ui::space::tight;
+    const auto tempoGroupWidth = ui::space::small + 1 + ui::space::small
+                               + 26 + tempoText + 26 + ui::space::tight + tapWidth
+                               + ui::space::small + 1 + ui::space::small
+                               + metronomeWidth;
+    const auto fixedWidth = speakerWidth + tempoGroupWidth + pad;
+    constexpr int minSlider = 72, sliderWithValue = 150, fullSlider = 200;
 
-    // 탭은 음량 값 상자가 들어갈 자리를 남기고 넓힌다. 창이 좁으면 탭을 줄이고, 그래도 모자라면 값 상자를 뺀다.
-    const auto tabWidth = juce::jlimit (68, 84, (header.getWidth() - ui::space::large - fixedWidth - sliderWithValue) / numPages);
-    tabArea = header.removeFromLeft (tabWidth * numPages).withSizeKeepingCentre (tabWidth * numPages, 36);
-
-    auto tabs = tabArea;
-
-    for (auto& button : tabButtons)
-        button.setBounds (tabs.removeFromLeft (tabWidth));
-
-    header.removeFromLeft (ui::space::large);
-    const auto sliderWidth = juce::jlimit (minSlider, fullSlider, header.getWidth() - fixedWidth);
+    // 상태 등이 쓸 자리를 남기고 음량 슬라이더를 넓힌다.
+    const auto lampWidth = statusLamp.isActive() ? juce::jmin (statusLamp.getIdealWidth(), 260) : 0;
+    const auto sliderWidth = juce::jlimit (minSlider, fullSlider, header.getWidth() - fixedWidth - lampWidth - 3 * ui::space::large);
     masterSlider.setValueBoxShown (sliderWidth >= sliderWithValue);
 
     transportArea = header.removeFromRight (fixedWidth + sliderWidth).withSizeKeepingCentre (fixedWidth + sliderWidth, 36);
 
     auto transport = transportArea.reduced (pad);
     transport.removeFromLeft (ui::space::small);
-    speakerArea = transport.removeFromLeft (16);
+    speakerArea = transport.removeFromLeft (17);
     transport.removeFromLeft (ui::space::tight);
     masterSlider.setBounds (transport.removeFromLeft (sliderWidth));
     transport.removeFromLeft (ui::space::small);
     transportDividers[0] = transport.getX();
     transport.removeFromLeft (ui::space::small + 1);
-    tempoDownButton.setBounds (transport.removeFromLeft (28));
-    tempoField.setBounds (transport.removeFromLeft (64));
-    tempoUpButton.setBounds (transport.removeFromLeft (28));
+    tempoDownButton.setBounds (transport.removeFromLeft (26));
+    tempoField.setBounds (transport.removeFromLeft (tempoText));
+    tempoUpButton.setBounds (transport.removeFromLeft (26));
     transport.removeFromLeft (ui::space::tight);
-    tapButton.setBounds (transport.removeFromLeft (36));
+    tapButton.setBounds (transport.removeFromLeft (tapWidth));
     transport.removeFromLeft (ui::space::small);
     transportDividers[1] = transport.getX();
     transport.removeFromLeft (ui::space::small + 1);
     metronomeButton.setBounds (transport);
 
-    area.removeFromTop (ui::space::medium);
+    // 상태 등: 탭과 트랜스포트 사이 가운데 (창 가운데에 가깝게)
+    header.removeFromLeft (tabArea.getRight() - header.getX() + ui::space::large);
+    header.removeFromRight (ui::space::large);
 
-    //==============================================================================
-    // 아래: 상태 표시줄 한 줄
-    auto status = area.removeFromBottom (statusHeight);
-    statusLine = { 0, status.getY() - 1, getWidth(), 1 };
-    status = status.withTrimmedTop (ui::space::tight);
-
-    auto right = status.removeFromRight (200);
-    latencyLabel.setBounds (right);
-
-    if (dropouts > 0)
+    if (lampWidth > 0 && header.getWidth() > 80)
     {
-        const auto text = ko ("끊김 ") + juce::String (dropouts);
-        const auto width = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (ui::type::caption, juce::Font::bold)), text) + 16;
-        const auto textWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (ui::type::caption)), latencyLabel.getText()) + 8;
-        dropoutChip = juce::Rectangle<int> (right.getRight() - textWidth - ui::space::small - width, right.getY() + 1, width, right.getHeight() - 2);
+        const auto width = juce::jmin (lampWidth, header.getWidth());
+        const auto centre = juce::jlimit (header.getX() + width / 2, header.getRight() - width / 2, getWidth() / 2);
+        statusLamp.setBounds (juce::Rectangle<int> (width, ui::size::lamp).withCentre ({ centre, headerBand.getCentreY() }));
     }
     else
     {
-        dropoutChip = {};
+        statusLamp.setBounds ({});
     }
 
-    statusLabel.setBounds (status);
-    area.removeFromBottom (ui::space::small);
+    // 창 없는 알림: 윗줄 바로 아래 가운데
+    toastHost.setAnchor ({ getWidth() / 2, headerBand.getBottom() }, getWidth() - 96);
 
-    contentArea = area;
+    //==============================================================================
+    // 아래: 상태 줄 한 줄
+    statusArea = statusBand.withTrimmedTop (1).reduced (ui::space::large, 0);
+    layoutStatusTools();
+
+    contentArea = bounds.reduced (ui::space::large, ui::space::medium);
     layoutNotices();
 }
 
@@ -659,7 +702,13 @@ void MainComponent::refreshStatus()
         editor != nullptr && editor->getWidth() < ui::typingHintMinWidth)
         text << ui::separator() << ui::typingHint();
 
-    statusLabel.setText (text, juce::dontSendNotification);
+    if (text != statusLabel.getText())
+    {
+        statusLabel.setText (text, juce::dontSendNotification);
+
+        if (statusTools != nullptr)
+            layoutStatusTools();    // 도구가 글 바로 뒤에 붙으므로 글 폭이 바뀌면 다시 놓는다
+    }
 
     // 오른쪽: 버퍼 지연과 CPU. 장치 이름, 샘플레이트, 버퍼 크기는 툴팁으로.
     const auto status = audio.getStatus();

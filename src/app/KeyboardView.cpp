@@ -277,7 +277,7 @@ void KeyboardView::paint (juce::Graphics& g)
 
         const auto onFill = t.textOn (fill);
         auto inner = bounds.reduced (5.0f, 2.0f).toNearestInt();
-        const juce::Font labelFont { juce::FontOptions (labelSize) };
+        const auto labelFont = ui::fontOfHeight (labelSize);
         const auto lineHeight = juce::roundToInt (labelSize + 3.0f);
         auto top = inner.removeFromTop (lineHeight);
 
@@ -316,7 +316,7 @@ void KeyboardView::paint (juce::Graphics& g)
         if (bound)
         {
             g.setColour (held ? onFill : t.text);
-            const juce::Font font { juce::FontOptions (textSize, juce::Font::bold) };
+            const auto font = ui::fontOfHeight (textSize, true);
             g.setFont (font);
 
             // 글자를 너무 눌러 줄이지 않는다. 다 안 들어가면 말줄임이 붙고, 전체는 툴팁으로 본다.

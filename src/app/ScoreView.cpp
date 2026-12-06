@@ -87,7 +87,7 @@ void ScoreView::HoverName::paint (juce::Graphics& g)
     g.setColour (t.border);
     g.drawRoundedRectangle (area, 4.0f, 1.0f);
     g.setColour (t.text);
-    g.setFont (juce::FontOptions (12.0f));
+    g.setFont (ui::font (ui::type::caption));
     g.drawText (text, getLocalBounds(), juce::Justification::centred, false);
 }
 
@@ -556,7 +556,7 @@ void ScoreView::showNameAt (juce::Point<float> head, const std::string& pad)
 
     // 머리의 오른쪽 위. 오른쪽 끝에서는 왼쪽 위로 넘긴다.
     const auto s = metrics.space;
-    const auto width = juce::roundToInt (juce::GlyphArrangement::getStringWidth (juce::Font (juce::FontOptions (12.0f)), name)) + 14;
+    const auto width = juce::roundToInt (juce::GlyphArrangement::getStringWidth (ui::font (ui::type::caption), name)) + 14;
     auto x = juce::roundToInt (head.x + 1.1f * s);
 
     if (x + width > getWidth())
@@ -1182,7 +1182,7 @@ void ScoreView::drawBeat (juce::Graphics& g, const hvd::LaidBeat& beat, float be
     if (beat.isTuplet() && ! stems.empty())
     {
         const auto centre = stems.size() > 1 ? (stems.front().x + stems.back().x) * 0.5f : beatLeft + beatWidth * 0.5f;
-        g.setFont (juce::FontOptions (juce::jmax (11.0f, 1.15f * s), juce::Font::bold | juce::Font::italic));
+        g.setFont (ui::fontOfHeight (juce::jmax (11.0f, 1.15f * s), true, true));
         g.drawText (juce::String (beat.tuplet), juce::Rectangle<float> (centre - 1.5f * s, beamY - 1.75f * s, 3.0f * s, 1.5f * s),
                     juce::Justification::centred, false);
     }
@@ -1297,7 +1297,7 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
 
         // 마디 번호와 구간 이름표
         g.setColour (t.textFaint);
-        g.setFont (juce::FontOptions (juce::jmax (11.0f, 1.05f * s)));
+        g.setFont (ui::fontOfHeight (juce::jmax (11.0f, 1.05f * s)));
         const auto numberArea = juce::Rectangle<float> (x + 0.3f * s, mid - 8.4f * s, 3.0f * s, 1.5f * s);
         g.drawText (juce::String (index + 1), numberArea, juce::Justification::centredLeft, false);
 
@@ -1309,8 +1309,8 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
         if (mark < marks.size() && marks[mark].bar == index)
         {
             const auto text = juce::String::fromUTF8 (marks[mark].text.c_str());
-            const auto font = juce::FontOptions (juce::jmax (11.0f, 1.1f * s), juce::Font::bold);
-            const auto width = juce::GlyphArrangement::getStringWidth (juce::Font (font), text) + 1.2f * s;
+            const auto font = ui::fontOfHeight (juce::jmax (11.0f, 1.1f * s), true);
+            const auto width = juce::GlyphArrangement::getStringWidth (font, text) + 1.2f * s;
             const auto box = juce::Rectangle<float> (labelX, mid - 8.4f * s, width, 1.5f * s);
             g.setColour (t.textMuted);
             g.drawRoundedRectangle (box, 0.35f * s, 1.0f);
@@ -1329,7 +1329,7 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
             const auto rounded = std::round (bpm);
             const auto text = (std::abs (bpm - rounded) < 0.05 ? juce::String (static_cast<int> (rounded)) : juce::String (bpm, 1)) + " BPM";
             g.setColour (t.textMuted);
-            g.setFont (juce::FontOptions (juce::jmax (11.0f, 1.05f * s)));
+            g.setFont (ui::fontOfHeight (juce::jmax (11.0f, 1.05f * s)));
             g.drawText (text, juce::Rectangle<float> (labelX, mid - 8.4f * s, 8.0f * s, 1.5f * s), juce::Justification::centredLeft, false);
         }
 

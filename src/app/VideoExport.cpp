@@ -1018,6 +1018,7 @@ void VideoExport::beginDrawing()
     d.stripArea = { 0, scoreHeight + viewPixels, request.width, request.height - scoreHeight - viewPixels };
 
     d.view.setShowingLabels (request.showLabels);
+    d.view.setBackdrop (ui::theme().video.background);    // 영상의 색은 무대 2 전 그대로
     d.view.setSize (unitsWide, unitsHigh);
 
     auto built = kitlayout::buildItems (*p.kit, p.mapping.get(), p.document);
@@ -1036,7 +1037,7 @@ void VideoExport::beginDrawing()
 
     {
         juce::Graphics g (d.canvas);
-        g.fillAll (ui::theme().background);
+        g.fillAll (ui::theme().video.background);
     }
 
     if (d.score != nullptr)
@@ -1107,8 +1108,8 @@ void VideoExport::drawFrame (int frame)
             d.scoreRowShown = d.score->getFirstRow();
 
             juce::Graphics g (d.scoreImage);
-            g.fillAll (t.background);
-            g.setColour (t.surfaceSunken);
+            g.fillAll (t.video.background);
+            g.setColour (t.video.scoreBack);
             g.fillRoundedRectangle (d.scoreImage.getBounds().toFloat().reduced (d.scoreOrigin.x * 0.5f, d.scoreOrigin.y * 0.5f), t.panelRadius * d.scoreScale);
             g.addTransform (juce::AffineTransform::scale (d.scoreScale).translated (d.scoreOrigin));
             d.score->paint (g);
@@ -1124,7 +1125,7 @@ void VideoExport::drawFrame (int frame)
             const auto bottom = line.getBottom() * d.scoreScale + d.scoreOrigin.y;
             const auto half = 1.2f * d.scoreScale;
 
-            g.setColour (t.accent);
+            g.setColour (t.video.playhead);
             g.fillRect (juce::Rectangle<float> (x - half, top + 6.0f * d.scoreScale, 2.0f * half, bottom - top - 6.0f * d.scoreScale));
 
             juce::Path head;
@@ -1160,8 +1161,8 @@ void VideoExport::drawFrame (int frame)
 
     const auto rowHeight = static_cast<float> (d.stripArea.getHeight()) * (d.portrait ? 0.5f : 1.0f);
     const auto margin = juce::roundToInt (rowHeight * 0.5f);
-    const juce::Font titleFont (juce::FontOptions (rowHeight * (d.portrait ? 0.46f : 0.30f)));
-    const juce::Font timeFont (juce::FontOptions (rowHeight * (d.portrait ? 0.38f : 0.26f)));
+    const auto titleFont = ui::fontOfHeight (rowHeight * (d.portrait ? 0.46f : 0.30f));
+    const auto timeFont = ui::fontOfHeight (rowHeight * (d.portrait ? 0.38f : 0.26f));
     const auto timeWidth = juce::GlyphArrangement::getStringWidthInt (timeFont, "00:00 / 00:00") + 2;
     const auto barHeight = juce::jmax (4, juce::roundToInt (rowHeight * 0.07f));
 
@@ -1193,20 +1194,20 @@ void VideoExport::drawFrame (int frame)
 
         juce::Graphics g (d.canvas);
         g.reduceClipRegion (d.stripArea);
-        g.fillAll (t.background);
+        g.fillAll (t.video.background);
 
-        g.setColour (t.text);
+        g.setColour (t.video.title);
         g.setFont (titleFont);
         g.drawText (title, titleArea, juce::Justification::centredLeft, true);
 
-        g.setColour (t.textMuted);
+        g.setColour (t.video.time);
         g.setFont (timeFont);
         g.drawText (time, timeArea, juce::Justification::centredRight, false);
 
         const auto radius = static_cast<float> (barHeight) * 0.5f;
-        g.setColour (t.track);
+        g.setColour (t.video.barTrack);
         g.fillRoundedRectangle (barArea.toFloat(), radius);
-        g.setColour (t.info);
+        g.setColour (t.video.barFill);
         g.fillRoundedRectangle (barArea.withWidth (juce::jmax (barHeight, filled)).toFloat(), radius);
     }
 

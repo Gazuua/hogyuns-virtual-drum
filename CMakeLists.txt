@@ -166,6 +166,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/EditPagesCheck.cpp
     src/app/DrumSeparator.cpp
     src/app/InputCheck.cpp
+    src/app/Icons.cpp
     src/app/KeymapLoader.cpp
     src/app/KeyboardView.cpp
     src/app/KeysPage.cpp
@@ -225,9 +226,11 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/TakeRecorder.cpp
     src/app/Theme.cpp
     src/app/TrackCheck.cpp
+    src/app/Toast.cpp
     src/app/TrackControls.cpp
     src/app/ToolRuns.cpp
     src/app/TrackPage.cpp
+    src/app/Widgets.cpp
     src/app/WindowIcon.cpp
     # 실행 파일의 아이콘 (assets/icon.ico, `python -I tools/make_icon.py`로 만든다)과 버전 정보
     assets/app.rc

@@ -16,7 +16,7 @@ class NoticeBand final : public juce::Component,
                          public juce::SettableTooltipClient
 {
 public:
-    static constexpr int headerHeight = 28;    // 접었을 때의 높이
+    static constexpr int headerHeight = 32;    // 접었을 때의 높이
 
     NoticeBand();
 
@@ -44,8 +44,10 @@ private:
 /** 오디오·MIDI 설정 창(JUCE의 장치 고르기)의 영어 문구를 한국어로 바꿔 둔다. 장치 종류와 장치 이름은 Windows가 주는 그대로다. */
 void useKoreanDeviceSettingsText();
 
-/** 메인 화면. 위 한 줄에 탭과 트랜스포트(전체 음량, 템포, 메트로놈)와 설정, 가운데에 고른 화면
-    (연주, 킷, 키 배열, 믹서, 반주·녹음, 연습 기록), 아래에 한 줄짜리 상태 표시줄을 둔다. */
+/** 메인 화면. 위 띠(48)에 앱 마크 자리, 탭, 가운데 상태 등, 트랜스포트(전체 음량, 템포, 메트로놈)와 설정,
+    가운데에 고른 화면(연주, 킷, 키 배열, 믹서, 반주·녹음, 악보, 연습 기록), 아래 띠(32)에 상태 줄을 둔다.
+    상태 줄 왼쪽에는 킷 · 키 배열 글 뒤에 보이는 화면의 도구(ui::Page::getStatusTools)가 붙는다.
+    창 없는 알림(ui::notify)은 윗줄 바로 아래 가운데에 뜬다. */
 class MainComponent final : public juce::Component,
                             private juce::Timer,
                             private juce::ChangeListener
@@ -79,6 +81,19 @@ public:
 
     ui::Page& getPage (int index)     { return *pages[static_cast<std::size_t> (index)]; }
 
+    /** 윗줄 가운데의 상태 등. 내용(받아 적기 · 카운트인 · 자동연주 · 녹음 · 녹화 · 영상)은 다음 단계가 tick에서 채운다.
+        내용이 바뀌어 폭이 달라지면 resized()를 부른다. */
+    ui::StatusLamp& getStatusLamp() noexcept    { return statusLamp; }
+
+    /** 윗줄 왼쪽 앱 마크 자리 (28px 정사각형). paint가 그 자리를 비워 둔다. */
+    juce::Rectangle<int> getAppMarkArea() const noexcept    { return appMarkArea; }
+
+    /** 창 없는 알림을 담는 곳 (검사용). */
+    const ui::ToastHost& getToastHost() const noexcept    { return toastHost; }
+
+    /** 보이는 화면의 상태 줄 도구를 다시 놓는다 (도구의 폭이 바뀌었을 때). */
+    void layoutStatusTools();
+
 private:
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -88,6 +103,7 @@ private:
     void showAudioSettings();
     void layoutNotices();
     void writeStartupLog();
+    void attachStatusTools();
 
     Session session;
     juce::TooltipWindow tooltips { this, 600 };
@@ -109,6 +125,9 @@ private:
     int dropouts = 0;
 
     juce::Label statusLabel, latencyLabel;
+    ui::StatusLamp statusLamp;
+    ui::ToastHost toastHost;
+    juce::Component::SafePointer<juce::Component> statusTools;    // 보이는 화면이 내놓은 상태 줄 도구 (그 화면 것)
     ui::NumberField tempoField { 30, 300, " BPM" };    // 끌어서 바꾸기, 두 번 눌러 적기
     juce::TextButton settingsButton, tempoDownButton, tempoUpButton, tapButton, metronomeButton;
     NoticeBand notices;
@@ -117,8 +136,8 @@ private:
     MasterGainSlider masterSlider { session };
     juce::Component::SafePointer<juce::DialogWindow> settingsDialog;
 
-    // paint가 그리는 것들: 탭 묶음, 머리줄 아래 선, 트랜스포트 칸과 그 안의 나눔 선, 음량 그림, 상태 표시줄 위 선, 끊김 칩
-    juce::Rectangle<int> tabArea, headerLine, transportArea, speakerArea, statusLine, dropoutChip;
+    // paint가 그리는 것들: 윗줄 띠, 탭 묶음, 트랜스포트 칸과 그 안의 나눔 선, 음량 그림, 상태 줄 띠, 끊김 칩. 앱 마크 자리는 비워 둔다.
+    juce::Rectangle<int> headerBand, statusBand, appMarkArea, tabArea, transportArea, speakerArea, dropoutChip, statusArea;
     std::array<int, 2> transportDividers {};    // 0이면 그리지 않는다
     juce::Rectangle<int> contentArea;
 

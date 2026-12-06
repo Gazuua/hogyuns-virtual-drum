@@ -7,9 +7,12 @@
 #include <span>
 
 #include "Format.h"
+#include "Icons.h"
 #include "LookAndFeel.h"
 #include "Text.h"
 #include "Theme.h"
+#include "Toast.h"
+#include "Widgets.h"
 
 /** 화면 여러 곳에서 함께 쓰는 작은 도우미들. 색과 크기는 Theme.h의 토큰을 쓴다. */
 namespace ui
@@ -38,6 +41,12 @@ public:
     /** 그 밖의 키를 눌렀을 때 불린다 (Ctrl+Z 같은 단축키). 연주 키는 입력 스레드가 따로 받는다. */
     virtual void shortcutPressed (const juce::KeyPress&) {}
 
+    /** 이 화면이 보이는 동안 아래 상태 줄 왼쪽(킷 · 키 배열 글 뒤)에 놓을 도구 (예: 연주 화면의 보기 묶음과 [소리 끄기]).
+        화면이 만들어 갖고 있고, MainComponent가 그 화면이 보일 때 상태 줄에 붙였다가 떠날 때 뗀다.
+        폭은 도구의 지금 폭(getWidth())을 쓰고 높이는 size::compact(26)로 맞춘다. 폭이 바뀌면 MainComponent::layoutStatusTools()를 부르게
+        도구에서 부모의 resized()를 부르면 된다 (getParentComponent()->resized()). 없으면 nullptr. */
+    virtual juce::Component* getStatusTools() { return nullptr; }
+
     /** 다른 화면으로 넘어간다 ("play", "track" 등 MainComponent의 화면 이름). MainComponent가 채운다. */
     std::function<void (const juce::String& pageName)> showPageNamed;
 };
@@ -57,50 +66,54 @@ inline void setupButton (juce::Component& parent, juce::Button& button, const ju
     parent.addAndMakeVisible (button);
 }
 
-/** 글 꼬리표의 크기, 굵기, 색을 쓰임에 맞춘다. */
+/** 글 꼬리표의 크기, 굵기, 색을 쓰임에 맞춘다. 넘치는 글은 가로로 누르지 않고 끝을 줄인다. */
 inline void setTextStyle (juce::Label& label, Text style)
 {
     const auto& t = theme();
-    auto size = type::body;
-    auto bold = false;
     auto colour = t.text;
 
     switch (style)
     {
-        case Text::title:      size = type::title;      bold = true;    break;
-        case Text::section:    size = type::section;    bold = true;    break;
-        case Text::heading:    size = type::heading;    bold = true;    break;
-        case Text::body:       break;
-        case Text::detail:     size = type::caption;                    break;
-        case Text::caption:    size = type::caption;    colour = t.textMuted;    break;
-        case Text::hint:       colour = t.textMuted;                    break;
-        case Text::small:      size = type::small;      colour = t.textMuted;    break;
-        case Text::warning:    size = type::caption;    colour = t.warning;      break;
+        case Text::title:
+        case Text::section:
+        case Text::heading:
+        case Text::body:
+        case Text::detail:
+        case Text::number:     break;
+        case Text::caption:
+        case Text::hint:
+        case Text::small:      colour = t.muted;    break;
+        case Text::warning:    colour = t.warning;  break;
     }
 
-    label.setFont (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
+    label.setFont (fontFor (style));
     label.setColour (juce::Label::textColourId, colour);
+    label.setMinimumHorizontalScale (1.0f);
 }
 
 inline void setupLabel (juce::Component& parent, juce::Label& label, const juce::String& text, Text style = Text::body)
 {
     label.setText (text, juce::dontSendNotification);
     setTextStyle (label, style);
-    label.setMinimumHorizontalScale (0.8f);
     parent.addAndMakeVisible (label);
 }
 
-/** 꼬리표의 글이 지금 글꼴로 차지하는 폭 (테두리 여백은 빼고). 글 길이에 맞춰 자리를 줄 때 쓴다. */
+/** 꼬리표의 글이 지금 글꼴로 차지하는 폭 (꼬리표의 안쪽 여백까지). 글 길이에 맞춰 자리를 줄 때 쓴다.
+    넘치는 글은 줄임표가 되므로(가로로 누르지 않는다) 여백까지 넣어야 다 보인다. */
 inline int textWidth (const juce::Label& label)
 {
-    return juce::GlyphArrangement::getStringWidthInt (label.getFont(), label.getText());
+    const auto border = label.getBorderSize();
+    return textWidth (label.getFont(), label.getText()) + border.getLeft() + border.getRight();
 }
 
-/** 큰 칸(패널): 면으로 채운 둥근 네모. 테두리는 없다. */
+/** 큰 칸(패널): panel 면에 1px line 테두리를 두른 둥근 네모 (평평한 높이). */
 inline void fillPanel (juce::Graphics& g, juce::Rectangle<float> area)
 {
-    g.setColour (theme().surface);
-    g.fillRoundedRectangle (area, theme().panelRadius);
+    const auto& t = theme();
+    g.setColour (t.panel);
+    g.fillRoundedRectangle (area, t.radius.panel);
+    g.setColour (t.line);
+    g.drawRoundedRectangle (area.reduced (0.5f), t.radius.panel, 1.0f);
 }
 
 inline void fillPanel (juce::Graphics& g, juce::Rectangle<int> area)    { fillPanel (g, area.toFloat()); }
@@ -142,7 +155,7 @@ inline void setupCombo (juce::Component& parent, juce::ComboBox& combo, std::fun
     parent.addAndMakeVisible (combo);
 }
 
-/** 켜고 끄는 설정: 체크 상자. */
+/** 켜고 끄는 설정: 스위치 + 글자 (ToggleStyle::switchLeft). 칩 모양은 SwitchChip, 체크 상자는 setToggleStyle (checkbox). */
 inline void setupToggle (juce::Component& parent, juce::ToggleButton& toggle, const juce::String& text,
                          std::function<void()> onClick, bool initial = false)
 {
@@ -213,69 +226,6 @@ inline void chooseFiles (std::unique_ptr<juce::FileChooser>& holder, const juce:
     });
 }
 
-//==============================================================================
-/** 글자 없이 작은 그림만 있는 조용한 버튼 (새로 고침, 폴더 열기). 무엇인지는 툴팁으로 알린다. */
-class IconButton final : public juce::Button
-{
-public:
-    enum class Icon
-    {
-        refresh,
-        folder
-    };
-
-    IconButton (Icon iconToDraw, const juce::String& tooltip)
-        : juce::Button (tooltip), icon (iconToDraw)
-    {
-        setTooltip (tooltip);
-        noFocus (*this);
-    }
-
-    void paintButton (juce::Graphics& g, bool highlighted, bool down) override
-    {
-        const auto& t = theme();
-        const auto bounds = getLocalBounds().toFloat();
-
-        if (isEnabled() && (highlighted || down))
-        {
-            g.setColour (down ? t.pressed : t.hover);
-            g.fillRoundedRectangle (bounds, t.controlRadius);
-        }
-
-        const auto box = bounds.withSizeKeepingCentre (16.0f, 16.0f);
-        juce::Path path;
-
-        if (icon == Icon::refresh)
-        {
-            // 거의 한 바퀴 도는 화살표
-            const auto c = box.getCentre();
-            path.addCentredArc (c.x, c.y, 6.0f, 6.0f, 0.0f, 0.6f, juce::MathConstants<float>::twoPi - 0.2f, true);
-            const auto tip = c.getPointOnCircumference (6.0f, juce::MathConstants<float>::twoPi - 0.2f);
-            path.startNewSubPath (tip.translated (-4.0f, -1.5f));
-            path.lineTo (tip);
-            path.lineTo (tip.translated (0.5f, -4.5f));
-        }
-        else
-        {
-            // 폴더: 탭이 달린 네모
-            const auto r = box.reduced (0.5f, 2.0f);
-            path.startNewSubPath (r.getX(), r.getBottom());
-            path.lineTo (r.getX(), r.getY());
-            path.lineTo (r.getX() + 5.0f, r.getY());
-            path.lineTo (r.getX() + 7.0f, r.getY() + 2.0f);
-            path.lineTo (r.getRight(), r.getY() + 2.0f);
-            path.lineTo (r.getRight(), r.getBottom());
-            path.closeSubPath();
-        }
-
-        g.setColour ((highlighted ? t.text : t.textMuted).withMultipliedAlpha (isEnabled() ? 1.0f : 0.45f));
-        g.strokePath (path, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-
-private:
-    Icon icon;
-};
-
 /** 소리 파일로 읽을 수 있는 확장자인지. */
 inline bool isAudioFile (const juce::File& file)
 {
@@ -285,9 +235,31 @@ inline bool isAudioFile (const juce::File& file)
 inline const char* audioFilePatterns()    { return "*.wav;*.flac;*.mp3;*.ogg;*.aif;*.aiff"; }
 
 //==============================================================================
+/** 알린다: 창 없는 알림(ui::notify)에 제목을 띄우고, 내용이 있으면 [자세히]로 그 내용을 창에 연다.
+    제목에 "못"이 들어 있으면(못했습니다, 못 했습니다) 주의 알림이다. 새 코드는 ui::notify를 바로 쓴다. */
 inline void showMessage (const juce::String& title, const juce::String& text)
 {
-    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title, text, ko ("확인"));
+    const auto kind = title.contains (ko ("못")) ? NoticeKind::warning : NoticeKind::info;
+
+    // 알림을 받을 곳이 없으면(창이 뜨기 전) 전처럼 창에 제목과 내용을 함께 띄운다.
+    if (! canNotify())
+    {
+        juce::AlertWindow::showMessageBoxAsync (kind == NoticeKind::warning ? juce::MessageBoxIconType::WarningIcon : juce::MessageBoxIconType::InfoIcon,
+                                                title, text, ko ("확인"));
+        return;
+    }
+
+    if (text.isEmpty())
+    {
+        notify (title, kind);
+        return;
+    }
+
+    notify (title, kind, ko ("자세히"), [title, text, kind]
+    {
+        juce::AlertWindow::showMessageBoxAsync (kind == NoticeKind::warning ? juce::MessageBoxIconType::WarningIcon : juce::MessageBoxIconType::InfoIcon,
+                                                title, text, ko ("확인"));
+    });
 }
 
 /** 물어보는 창의 버튼이 키보드 포커스를 갖지 않게 한다. 포커스를 가진 버튼은 엔터로 눌려(Button::keyPressed),
@@ -342,14 +314,15 @@ inline std::unique_ptr<juce::AlertWindow> makeConfirmWindow (juce::Component* pa
 
     if (dangerous)
         if (auto* button = window->getButton (0))
-            setButtonKind (*button, ButtonKind::danger);
+            setButtonKind (*button, ButtonKind::destroy);
 
     noFocusOnButtons (*window);
     return window;
 }
 
 /** 할 일을 물어본다. 버튼은 동작 이름(confirmText, 예: "삭제")과 "취소"다. 동작 버튼을 누르면 onConfirm이 불린다.
-    dangerous이면(되돌리기 어려운 일) 경고 그림을 붙이고, 동작 버튼을 위험 모양(빨간 글자)으로 그리고, 엔터로는 실행하지 않는다. */
+    dangerous이면(되돌리기 어려운 일) 경고 그림을 붙이고, 동작 버튼을 위험 모양(emberFill 채움)으로 그리고, 엔터로는 실행하지 않는다.
+    모달 창은 되돌릴 수 없는 일을 묻는 확인에만 쓴다. 알리기만 하면 되는 것은 ui::notify (Toast.h). */
 inline void confirm (juce::Component* parent, const juce::String& title, const juce::String& message,
                      const juce::String& confirmText, std::function<void()> onConfirm, bool dangerous = false)
 {

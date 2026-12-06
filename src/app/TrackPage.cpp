@@ -39,7 +39,7 @@ void TimingView::paint (juce::Graphics& g)
     g.fillRect (centreX - 0.5f, bounds.getY(), 1.0f, bounds.getHeight());
 
     g.setColour (t.textMuted);
-    g.setFont (juce::FontOptions (ui::type::caption));
+    g.setFont (ui::font (ui::type::caption));
     g.drawText (ko ("빠름"), getLocalBounds().reduced (8, 2), juce::Justification::topLeft);
     g.drawText (ko ("늦음"), getLocalBounds().reduced (8, 2), juce::Justification::topRight);
     g.drawText (ko ("박에 맞음"), juce::Rectangle<float> (toX (-onBeat) + 6.0f, bounds.getY() + 2.0f, centreX - toX (-onBeat) - 8.0f, 14.0f),
@@ -204,14 +204,14 @@ TrackPage::TrackPage (Session& sessionToUse)
     ui::setupButton (*this, timingResetButton, ko ("초기화"), [this] { session.resetTiming(); });
     addAndMakeVisible (timingView);
 
-    // 버튼 종류: 재생이 주요, 녹음은 켜지면 빨간 바탕, 폴더 열기·초기화는 조용한 버튼
+    // 버튼 종류: 재생이 주요, 녹음 계열은 불씨 점(켜지면 녹음 중 모양), 폴더 열기·초기화는 조용한 버튼
     ui::setButtonKind (playButton, ui::ButtonKind::primary);
-    ui::setButtonKind (recordButton, ui::ButtonKind::danger);
-    ui::setButtonKind (videoButton, ui::ButtonKind::danger);
+    ui::setButtonKind (recordButton, ui::ButtonKind::record);
+    ui::setButtonKind (videoButton, ui::ButtonKind::record);
     ui::setupToggle (*this, portraitToggle, ko ("세로"), [this] { session.setSetting ("videoPortrait", portraitToggle.getToggleState()); },
                      static_cast<bool> (session.getSetting ("videoPortrait", false)));
     portraitToggle.setTooltip (ko ("세로로 긴 영상(1080 x 1920)으로 만든다"));
-    ui::setButtonKind (takeRecordButton, ui::ButtonKind::danger);
+    ui::setButtonKind (takeRecordButton, ui::ButtonKind::record);
     ui::setButtonKind (recordFolderButton, ui::ButtonKind::quiet);
     ui::setButtonKind (timingResetButton, ui::ButtonKind::quiet);
 

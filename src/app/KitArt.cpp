@@ -488,7 +488,7 @@ void drawKeyCaps (juce::Graphics& g, const juce::StringArray& keys, Point centre
     height = juce::jmax (height, 11.0f / capFontRatio);
     const auto fontSize = height * capFontRatio;
     auto x = keyCapsBounds (keys, centre, height).getX();
-    g.setFont (juce::FontOptions (fontSize, juce::Font::bold));
+    g.setFont (ui::fontOfHeight (fontSize, true));
 
     for (int i = 0; i < keys.size(); ++i)
     {
@@ -509,7 +509,7 @@ void drawKeyCaps (juce::Graphics& g, const juce::StringArray& keys, Point centre
 juce::Rectangle<float> nameBounds (const juce::String& text, juce::Rectangle<float> area, float fontSize)
 {
     // drawName처럼 한 줄에 맞추되(가로로 줄여도 칸을 넘지 않는다), 테두리 1px을 더한다.
-    const juce::Font font (juce::FontOptions (juce::jmax (11.0f, fontSize), juce::Font::bold));
+    const auto font = ui::fontOfHeight (juce::jmax (11.0f, fontSize), true);
     const auto width = juce::jmin (area.getWidth(), juce::GlyphArrangement::getStringWidth (font, text)) + 2.0f;
     return juce::Rectangle<float> (width, font.getHeight() + 2.0f).withCentre (area.getCentre());
 }
@@ -517,7 +517,7 @@ juce::Rectangle<float> nameBounds (const juce::String& text, juce::Rectangle<flo
 /** 어두운 테두리를 두른 글자. 밝은 헤드와 황동 위에서도 읽힌다. */
 void drawName (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> area, float fontSize, juce::Colour colour, juce::Colour halo)
 {
-    g.setFont (juce::FontOptions (juce::jmax (11.0f, fontSize), juce::Font::bold));
+    g.setFont (ui::fontOfHeight (juce::jmax (11.0f, fontSize), true));
     g.setColour (halo);
 
     for (const auto offset : { Point (-1.0f, 0.0f), Point (1.0f, 0.0f), Point (0.0f, -1.0f), Point (0.0f, 1.0f) })

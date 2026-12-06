@@ -69,7 +69,7 @@ void updatePlayButton (juce::TextButton& button, Session& session)
 void setupRecordButton (juce::Component& parent, juce::TextButton& button, std::function<void()> onClick)
 {
     ui::setupButton (parent, button, ko ("받아 적기"), std::move (onClick));
-    ui::setButtonKind (button, ui::ButtonKind::danger);
+    ui::setButtonKind (button, ui::ButtonKind::record);    // 받아 적는 중(켜짐)이면 녹음 중 모양
 }
 
 void updateRecordButton (juce::TextButton& button, Session& session)

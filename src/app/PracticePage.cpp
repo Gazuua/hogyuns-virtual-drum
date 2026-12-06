@@ -96,11 +96,11 @@ void TimingRows::paint (juce::Graphics& g)
         g.fillRoundedRectangle (nameArea.removeFromLeft (10).withSizeKeepingCentre (8, 8).toFloat(), 2.0f);
         nameArea.removeFromLeft (8);
         g.setColour (ui::theme().text);
-        g.setFont (juce::FontOptions (ui::type::body));
+        g.setFont (ui::font (ui::type::body));
         g.drawText (ko (groupInfos[group].name), nameArea, juce::Justification::centredLeft);
 
         g.setColour (ui::theme().textMuted);
-        g.setFont (juce::FontOptions (ui::type::caption));
+        g.setFont (ui::font (ui::type::caption));
         g.drawText (ui::withCommas (item.count) + ko ("타"), row.removeFromLeft (countWidth).withTrimmedRight (14), juce::Justification::centredRight);
 
         auto verdictArea = row.removeFromRight (verdictWidth).withTrimmedLeft (14);
@@ -123,7 +123,7 @@ void TimingRows::paint (juce::Graphics& g)
         g.fillRoundedRectangle (xOf (item.medianMs) - 1.5f, strip.getCentreY() - 8.0f, 3.0f, 16.0f, 1.5f);
 
         // 치우침(가운뎃값)과 흩어짐을 숫자로. 치우침이 작으면 ✓
-        const auto font = juce::Font (juce::FontOptions (ui::type::caption));
+        const auto font = ui::font (ui::type::caption);
         const auto lean = ui::formatLean (item.medianMs);
         const auto leanWidth = juce::GlyphArrangement::getStringWidthInt (font, lean);
         g.setFont (font);
@@ -138,7 +138,7 @@ void TimingRows::paint (juce::Graphics& g)
 
     // 가로축: 가운데가 박, 왼쪽이 빠름, 오른쪽이 늦음
     const auto axis = juce::Rectangle<float> (stripLeft, static_cast<float> (y), stripRight - stripLeft, static_cast<float> (axisHeight));
-    g.setFont (juce::FontOptions (ui::type::small));
+    g.setFont (ui::font (ui::type::small));
     g.setColour (ui::theme().textMuted);
 
     for (const auto ms : { -60, -30, 0, 30, 60 })
@@ -219,7 +219,7 @@ void FlowChart::paint (juce::Graphics& g)
     g.fillRect (plot.getX(), yOf (ui::timing::onBeatMs), plot.getWidth(), yOf (-ui::timing::onBeatMs) - yOf (ui::timing::onBeatMs));
 
     // 세로축: 0이 박
-    g.setFont (juce::FontOptions (ui::type::small));
+    g.setFont (ui::font (ui::type::small));
 
     for (const auto ms : { -60, -30, 0, 30, 60 })
     {
@@ -559,7 +559,7 @@ void PracticePage::paint (juce::Graphics& g)
     if (! juce::isPositiveAndBelow (shown, getNumTakes()))
     {
         g.setColour (ui::theme().textMuted);
-        g.setFont (juce::FontOptions (ui::type::body));
+        g.setFont (ui::font (ui::type::body));
         g.drawFittedText (ko ("기록 없음\n\n곡을 틀고 치면 쌓입니다. 녹음은 필요 없습니다."),
                           panel.reduced (40), juce::Justification::centred, 6);
         return;
@@ -569,23 +569,23 @@ void PracticePage::paint (juce::Graphics& g)
     const auto layout = layoutDetail();
 
     g.setColour (ui::theme().textMuted);
-    g.setFont (juce::FontOptions (ui::type::caption));
+    g.setFont (ui::font (ui::type::caption));
     auto title = layout.title;
     g.drawText (whenLine, title.removeFromRight (150), juce::Justification::centredRight);
     title.removeFromRight (videoButtonWidth + portraitToggleWidth + scoreButtonWidth + ui::space::small * 4);
 
     g.setColour (ui::theme().text);
-    g.setFont (juce::FontOptions (ui::type::section, juce::Font::bold));
+    g.setFont (ui::font (ui::type::section, true));
     g.drawText (row.take.getTitle(), title, juce::Justification::centredLeft, true);
 
     g.setColour (ui::theme().textMuted);
-    g.setFont (juce::FontOptions (ui::type::caption));
+    g.setFont (ui::font (ui::type::caption));
     g.drawText (subtitleText, videoLabel.getText().isEmpty() ? layout.subtitle : layout.subtitle.withWidth (layout.subtitle.getWidth() / 2 - ui::space::small),
                 juce::Justification::centredLeft, true);
 
     if (! row.hasTiming)
     {
-        g.setFont (juce::FontOptions (ui::type::body));
+        g.setFont (ui::font (ui::type::body));
         g.drawFittedText (ko ("박자를 찾지 못했습니다.\n타격이 너무 적거나 템포가 고르지 않습니다."),
                           panel.reduced (40).withTrimmedTop (80), juce::Justification::centred, 4);
         return;
@@ -606,11 +606,11 @@ void PracticePage::paint (juce::Graphics& g)
 
         // 윗줄: 무엇인지. 가운데: 값. 아랫줄: 덧붙이는 말 (좁은 창에서도 글자가 겹치지 않게 줄을 나눈다).
         g.setColour (ui::theme().textMuted);
-        g.setFont (juce::FontOptions (ui::type::caption));
+        g.setFont (ui::font (ui::type::caption));
         g.drawText (tile.caption, area.removeFromTop (16), juce::Justification::centredLeft, true);
         g.drawText (tile.note, area.removeFromBottom (16), juce::Justification::centredLeft, true);
 
-        const auto valueFont = juce::Font (juce::FontOptions (ui::type::display, juce::Font::bold));
+        const auto valueFont = ui::numberFont (ui::type::display, true);
         g.setColour (ui::theme().text);
         g.setFont (valueFont);
         g.drawText (tile.value, area, juce::Justification::centredLeft, true);
@@ -623,12 +623,12 @@ void PracticePage::paint (juce::Graphics& g)
     }
 
     g.setColour (ui::theme().textMuted);
-    g.setFont (juce::FontOptions (ui::type::caption));
+    g.setFont (ui::font (ui::type::caption));
     g.drawText (ko ("악기별"), layout.rowsCaption, juce::Justification::centredLeft);
     g.drawText (ko ("흐름"), layout.flowCaption, juce::Justification::centredLeft);
     paintLegend (g, layout.rowsCaption);
     g.setColour (ui::theme().textMuted);
-    g.setFont (juce::FontOptions (ui::type::caption));
+    g.setFont (ui::font (ui::type::caption));
     g.drawText (trendText, layout.trend, juce::Justification::centredLeft, true);
 }
 
@@ -636,7 +636,7 @@ void PracticePage::paintLegend (juce::Graphics& g, juce::Rectangle<int> area) co
 {
     // 오른쪽 위의 범례 하나: 띠 = 가운데 80%, 눈금 = 가운뎃값, 점 = 타격, 옅은 칸 = 박에 맞음
     const auto& t = ui::theme();
-    const auto font = juce::Font (juce::FontOptions (ui::type::caption));
+    const auto font = ui::font (ui::type::caption);
     g.setFont (font);
 
     struct Entry
@@ -824,12 +824,12 @@ void PracticePage::paintListBoxItem (int rowNumber, juce::Graphics& g, int width
     const auto accuracy = area.removeFromRight (48);
 
     g.setColour (ui::theme().text);
-    g.setFont (juce::FontOptions (ui::type::body));
+    g.setFont (ui::font (ui::type::body));
     g.drawText (row.take.getTitle(), area.removeFromTop (area.getHeight() / 2).withTrimmedRight (ui::space::small), juce::Justification::centredLeft, true);
     g.drawText (row.hasTiming ? ui::formatPercent (row.report.all.withinPercent) : ui::dash(), accuracy, juce::Justification::centredRight);
 
     g.setColour (ui::theme().textMuted);
-    g.setFont (juce::FontOptions (ui::type::caption));
+    g.setFont (ui::font (ui::type::caption));
     g.drawText (ui::formatWhen (row.take.time, juce::Time::getCurrentTime()) + ui::separator() + ui::withCommas (row.take.numPlayed) + ko ("타"),
                 area, juce::Justification::centredLeft, true);
 }

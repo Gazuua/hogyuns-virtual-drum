@@ -144,15 +144,15 @@ public:
         {
             // 제목과 그 아래 줄은 오선의 폭 안에 적는다. 긴 제목은 글자를 줄이고, 그래도 넘치면 두 줄로 나눈다.
             const auto area = juce::Rectangle<float> (left, marginTop, static_cast<float> (sheetWidth), titleHeight).reduced (staffInset, 0.0f);
-            auto font = juce::FontOptions (titleSize, juce::Font::bold);
+            auto font = ui::fontOfHeight (titleSize, true);
 
-            if (const auto width = juce::GlyphArrangement::getStringWidth (juce::Font (font), title); width > area.getWidth())
+            if (const auto width = juce::GlyphArrangement::getStringWidth (font, title); width > area.getWidth())
                 font = font.withHeight (juce::jmax (smallestTitleSize, titleSize * area.getWidth() / width));
 
             g.setFont (font);
             g.drawFittedText (title, area.toNearestInt(), juce::Justification::centred, 2, 0.9f);
 
-            g.setFont (juce::FontOptions (infoSize));
+            g.setFont (ui::fontOfHeight (infoSize));
             g.drawText (info, area.translated (0.0f, titleHeight).withHeight (infoHeight), juce::Justification::centred, true);
         }
 
@@ -181,7 +181,7 @@ public:
         if (getNumPages() > 1)
         {
             g.setColour (juce::Colours::black);
-            g.setFont (juce::FontOptions (pageNumberSize));
+            g.setFont (ui::fontOfHeight (pageNumberSize));
             g.drawText (juce::String (page + 1) + " / " + juce::String (getNumPages()),
                         juce::Rectangle<float> (0.0f, pageHeight - pageNumberFromBottom - pageNumberSize, pageWidth, 2.0f * pageNumberSize),
                         juce::Justification::centred, false);

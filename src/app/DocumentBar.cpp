@@ -22,20 +22,7 @@ juce::String asObject (const juce::String& noun)
 MoreButton::MoreButton()
 {
     setTooltip (ko ("더 보기"));
-}
-
-void MoreButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
-{
-    juce::TextButton::paintButton (g, highlighted, down);
-
-    const auto& t = ui::theme();
-    const auto centre = getLocalBounds().toFloat().getCentre();
-    constexpr float radius = 1.8f, gap = 6.0f;
-
-    g.setColour (t.text.withMultipliedAlpha (isEnabled() ? 1.0f : 0.45f));
-
-    for (const auto offset : { -gap, 0.0f, gap })
-        g.fillEllipse (centre.x + offset - radius, centre.y - radius, radius * 2.0f, radius * 2.0f);
+    ui::setButtonIcon (*this, ui::Icon::more);
 }
 
 //==============================================================================

@@ -1,5 +1,7 @@
 #include "MouseRouter.h"
 
+#include "Toast.h"
+
 namespace
 {
 
@@ -251,8 +253,10 @@ juce::Rectangle<int> MouseRouter::visibleScreenArea (const juce::Component& comp
             auto clicksSelf = false, clicksChildren = false;
             cover->getInterceptsMouseClicks (clicksSelf, clicksChildren);
 
-            // 툴팁은 마우스가 다가가면 숨는다.
-            if (! cover->isVisible() || ! (clicksSelf || clicksChildren) || dynamic_cast<const juce::TooltipWindow*> (cover) != nullptr)
+            // 툴팁은 마우스가 다가가면 숨는다. 창 없는 알림(ui::notify)은 윗줄 아래에 잠깐 뜨고 드럼을 막지 않는다:
+            // 입력 스레드는 그 자리의 패드도 그대로 친다 (알림의 [자세히]를 패드 위에서 누르면 패드도 울린다).
+            if (! cover->isVisible() || ! (clicksSelf || clicksChildren) || dynamic_cast<const juce::TooltipWindow*> (cover) != nullptr
+                || dynamic_cast<const ui::ToastHost*> (cover) != nullptr)
                 continue;
 
             area = withoutCover (area, cover->getScreenBounds());

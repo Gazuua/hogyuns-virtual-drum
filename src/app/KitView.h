@@ -61,6 +61,9 @@ public:
         depth가 1보다 크면 앞뒤(y) 간격만 그만큼 벌린다. 악기 크기는 네모 높이를 depth로 나눈 것을 기준으로 잡는다. */
     void setLayoutArea (juce::Rectangle<float> area, float depth = 1.0f);
 
+    /** 둥근 모서리 바깥을 덮는 색. 기본은 창 바탕(theme().background)이고, 영상은 영상의 바탕색을 준다. */
+    void setBackdrop (juce::Colour colour)    { backdrop = colour; repaint(); }
+
     /** 모든 악기가 그려지는 곳을 감싼 네모 (지금의 자리 기준). */
     juce::Rectangle<float> getContentBounds() const;
 
@@ -197,7 +200,8 @@ private:
     juce::Image stageImage;        // 바닥 + 모든 악기의 그림자와 스탠드. 자리가 바뀔 때도
     juce::Image labelImage;        // 이름과 키 캡. 이름이 바뀔 때도
     bool stageDirty = true, labelImageDirty = true;
-    juce::Path corners;            // 둥근 모서리 바깥. 창 바탕색으로 덮는다
+    juce::Path corners;            // 둥근 모서리 바깥. 창 바탕색(또는 backdrop)으로 덮는다
+    juce::Colour backdrop;         // 투명이면 창 바탕색
 
     juce::Rectangle<float> layoutArea;    // 비어 있으면 부품 전체
     float layoutDepth = 1.0f;             // 앞뒤 간격을 벌린 배율 (setLayoutArea)
