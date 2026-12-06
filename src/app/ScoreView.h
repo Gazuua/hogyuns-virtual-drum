@@ -16,10 +16,11 @@ namespace ui { struct Theme; }    // Theme.h
     음표 길이·쉼표·꼬리는 hvd::layoutBars가 정한 대로 그린다. 그림은 이미지 없이 코드로 그리고, 색은 테마에서 읽는다
     (머리는 악기 색). 악보는 바뀔 때만 다시 그리고(버퍼에 그려 둔다), 재생선은 그 위에 따로 얹어 그 자리만 다시 그린다.
 
-    두 가지로 쓴다: 악보 화면(높이에 들어가는 만큼의 줄, 휠로 넘김)과 연주 화면의 악보 줄(setFixedRows (2): 지금 줄과 다음 줄).
+    두 가지로 쓴다: 악보 화면(높이에 다 들어가는 정수 줄, 휠로 넘김)과 연주 화면의 악보 줄(setFixedRows (2): 지금 줄과 다음 줄).
+    악보 화면에서는 줄 사이를 폭으로 정한 뒤(12px까지) 마지막 줄의 세기 띠까지 다 들어가게 줄인다. 잘린 줄은 그리지 않는다.
 
     고치기(setEditing): 빈 자리를 누르면 그 칸·그 자리를 알리고(onSpotClicked), 음표를 누르면 그 음표를 알린다(onNoteClicked).
-    음표 위에서 휠을 돌리거나 오른쪽 단추를 누른 것, 음표를 옆 칸으로 끌어 놓은 것도 알린다. 줄 위쪽의 마디 번호 띠를
+    음표 위에서 Alt를 누른 채 휠을 돌리거나 오른쪽 단추를 누른 것, 음표를 옆 칸으로 끌어 놓은 것도 알린다 (휠만 돌리면 넘긴다). 줄 위쪽의 마디 번호 띠를
     누르거나 끌면 마디를 고른다. 오선 아래의 세기 띠를 옆으로 끌면 크레센도(오른쪽으로)나 디크레센도(왼쪽으로)를 놓는다.
     악보를 바꾸는 일은 받는 쪽(악보 화면)이 한다: 여기서는 어디를 눌렀는지만 안다.
     마우스를 올린 자리에서 무엇을 할 수 있는지는 툴팁으로 알린다.
@@ -61,6 +62,16 @@ public:
     int getFirstRow() const noexcept                  { return firstRow; }
     void setFirstRow (int row);
 
+    /** 악보 전체의 줄 수와 한 번에 다 보이는 줄 수 (위치 막대가 쓴다). */
+    int getNumRows() const noexcept                   { return numRows(); }
+    int getNumVisibleRows() const noexcept            { return numVisibleRows(); }
+
+    /** 줄의 위치를 넘겼을 때 (휠, setFirstRow). */
+    std::function<void()> onRowsScrolled;
+
+    /** 줄 사이 (오선의 줄과 줄 사이, px). */
+    float getStaffSpace() const noexcept              { return metrics.space; }
+
     /** 그 마디가 온전히 보이지 않으면 그 줄이 맨 위에 오게 넘긴다. */
     void showBar (int bar);
 
@@ -87,18 +98,18 @@ public:
 
     std::function<void (int note)> onNoteClicked;                         // 음표를 눌렀다. note는 Score::notes의 번호
     std::function<void (std::int64_t tick, int step)> onSpotClicked;      // 빈 자리를 눌렀다: 찍는 칸의 틱과 오선의 자리
-    std::function<void (int note, int direction)> onNoteWheeled;          // 음표 위에서 휠을 돌렸다 (위로 +1, 아래로 -1)
+    std::function<void (int note, int direction)> onNoteWheeled;          // 음표 위에서 Alt+휠을 돌렸다 (위로 +1, 아래로 -1)
     std::function<void (int note)> onNoteRightClicked;                    // 음표를 오른쪽 단추로 눌렀다
     std::function<void (int note, std::int64_t toTick)> onNoteDragged;    // 음표를 옆 칸으로 끌어 놓았다
     std::function<void()> onSelectionChanged;                             // 고른 마디가 바뀌었다
-    std::function<void (int bar)> onBarsRightClicked;                     // 마디 번호 띠를 오른쪽 단추로 눌렀다 (그 마디가 골라져 있다)
+    std::function<void (int bar)> onBarsRightClicked;                     // 마디 번호 띠를 오른쪽 단추로 눌렀다 (그 마디가 골라져 있다. 편집 중이 아니어도)
 
     // 세기 띠(오선 아래): 끌어 놓은 구간과, 놓여 있는 쐐기를 누른 것. hairpin은 Score::hairpins의 번호
     std::function<void (std::int64_t fromTick, std::int64_t toTick, bool louder)> onHairpinDrawn;
     std::function<void (int hairpin)> onHairpinClicked;
     std::function<void (int hairpin)> onHairpinRightClicked;
 
-    /** 음표 하나(Score::notes의 번호)를 강조색 고리로 짚는다 (애매한 음표를 차례로 볼 때). 음수면 지운다.
+    /** 음표 하나(Score::notes의 번호)를 불티색 고리로 짚는다 (애매한 음표를 차례로 볼 때). 음수면 지운다.
         악보가 바뀌면 지워진다 (번호가 달라질 수 있다). */
     void setFocusNote (int note);
     int getFocusNote() const noexcept               { return focusNote; }
@@ -111,8 +122,12 @@ public:
         mouseMove가 부른다 (검사도 부른다). */
     void hoverAt (juce::Point<float> point)         { updateHover (point); }
 
-    /** 마우스를 올린 자리 곁에 적힌 악기 이름 (보이지 않으면 빈 글. 검사용). */
+    /** 마우스를 올린 자리 곁에 적힌 악기 이름 (보이지 않으면 빈 글. 검사용). 곁에 자리("2마디 3박")와 안내도 적힌다. */
     juce::String getHoverName() const               { return hoverName.isVisible() ? hoverName.text : juce::String(); }
+    juce::String getHoverHint() const               { return hoverName.isVisible() ? hoverName.hint : juce::String(); }
+
+    /** 재생선을 비켜 마디 번호를 옮긴 마디 (없으면 -1. 검사용). */
+    int getDodgedBar() const noexcept               { return dodgeBar; }
 
     /** 그 틱(from)에서 시작하는 세기 띠의 자리 (이 부품 안의 좌표: 쐐기가 그려지는 높이). */
     juce::Point<float> lanePoint (std::int64_t tick) const;
@@ -146,7 +161,7 @@ public:
     juce::String getTooltip() override;
 
 private:
-    /** 재생선: 세로줄 하나와 위의 세모. 악보 위에 얹어 자리만 옮긴다. */
+    /** 재생선: 세로줄 하나와 위의 세모 (불빛, 둘레에 어두운 테). 악보 위에 얹어 자리만 옮긴다. */
     class Playhead final : public juce::Component
     {
     public:
@@ -168,8 +183,20 @@ private:
     public:
         HoverName();
         void paint (juce::Graphics&) override;
+        int getIdealWidth() const;
 
-        juce::String text;
+        juce::String text, detail, hint;    // 악기 이름, 자리("2마디 3박"), 옅은 안내("Alt+휠 소리")
+
+    private:
+        juce::String mainText() const;
+    };
+
+    /** 마디 번호 띠에 마우스를 올린 마디를 옅게 밝힌다 (누르면 마디를 고르는 곳이라는 표시). */
+    class BandHover final : public juce::Component
+    {
+    public:
+        BandHover();
+        void paint (juce::Graphics&) override;
     };
 
     /** 한 줄의 치수. 오선 줄 사이(space)가 모든 크기의 기준이다. */
@@ -177,6 +204,7 @@ private:
     {
         float space = 10.0f;          // 오선의 줄과 줄 사이
         float rowHeight = 126.0f;
+        int visibleRows = 1;          // 다 보이는 줄 수
         float left = 0.0f;            // 줄의 왼쪽 끝 (오선이 시작하는 곳)
         float lead = 28.0f;           // 음자리표가 차지하는 폭
         float barWidth = 200.0f;
@@ -197,7 +225,11 @@ private:
     std::int64_t tickAt (juce::Point<float> point) const;      // 그 자리의 틱 (칸에 맞추지 않는다). 악보 밖이면 -1
     int noteAt (juce::Point<float> point, int& step) const;
     void showHoverAt (std::int64_t tick, int step);
-    void showNameAt (juce::Point<float> head, const std::string& pad);    // 그 머리의 오른쪽 위에 악기 이름을 적는다
+    void showNameAt (juce::Point<float> head, const std::string& pad, std::int64_t tick, const juce::String& hint);    // 그 머리의 오른쪽 위에 악기 이름을 적는다
+    void showBandAt (int bar);                                                // 마디 번호 띠를 밝힌다 (음수면 감춘다)
+    float numberWidth (int bar) const;                                        // 마디 번호 글의 폭
+    float labelsWidth (int bar) const;                                        // 마디 왼쪽 끝에서 이름표 · 템포 글의 끝까지 (없으면 0)
+    void repaintNumberBand (int bar);
     void hideHover();
     void updateHover (juce::Point<float> point);
 
@@ -220,6 +252,7 @@ private:
     std::vector<std::pair<int, double>> tempoMarks;    // 템포가 바뀌는 마디와 그 템포 (bar 순). 템포가 하나뿐이면 비어 있다
     std::vector<hvd::LaidBar> bars;       // 악보 전체의 조판
     std::vector<std::string> notePads;    // 음표마다의 패드 (Score::notes의 번호로)
+    std::vector<std::int64_t> noteTicks;  // 음표마다의 틱
 
     int barsPerRow = 4;
     int fixedRows = 0;
@@ -229,6 +262,7 @@ private:
     int loopFirst = -1, loopLast = -1;
     int focusNote = -1;                   // 고리로 짚은 음표
     double playheadTick = -1.0;
+    int dodgeBar = -1, dodgeLeft = 0;     // 재생선을 비켜 번호를 옮긴 마디와 그 번호의 왼쪽 끝
     Metrics metrics;
     Playhead playhead;
 
@@ -248,6 +282,7 @@ private:
     int pressedHairpin = -1;
     HoverMark hoverMark;
     HoverName hoverName;
+    BandHover bandHover;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ScoreView)
 };

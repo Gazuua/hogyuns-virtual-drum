@@ -13,18 +13,21 @@ namespace
 constexpr float rowSpaces = 13.4f;       // 한 줄의 높이
 constexpr float laneSpaces = 3.2f;       // 가운데 줄에서 아래로 이만큼부터 줄의 끝까지가 세기 띠
 constexpr float hairpinSpaces = 3.95f;   // 쐐기의 가운데
-constexpr float hairpinOpening = 0.9f;   // 쐐기가 벌어진 쪽의 폭
+constexpr float hairpinOpening = 1.7f;   // 쐐기가 벌어진 쪽의 폭
 constexpr float midSpaces = 8.7f;        // 줄의 위에서 오선 가운데 줄까지
 constexpr float beamSpaces = 5.6f;       // 가운데 줄에서 기둥 끝(꼬리)까지
 constexpr float leadSpaces = 2.8f;       // 음자리표 자리
 constexpr float sideMargin = 12.0f;      // 좌우 여백 (px)
 constexpr float numberBandSpaces = 2.7f; // 줄의 위에서 마디 번호 띠의 아래까지 (누르면 마디를 고른다)
 constexpr float secondShift = 1.06f;     // 2도로 붙은 머리를 기둥의 오른쪽에 놓을 때 옮기는 폭
+constexpr float bottomSpaces = 1.0f;     // 악보 화면: 마지막 줄의 세기 띠 아래 여백
+constexpr float pageMaxSpace = 12.0f;    // 악보 화면의 줄 사이 상한 (연주 화면 · 종이 · 영상은 10)
+constexpr float headHalf = 7.0f;         // 재생선 머리(세모)의 반 폭 (px)
 
-float spaceFor (int width, int barsPerRow)
+float spaceFor (int width, int barsPerRow, float maximum = 10.0f)
 {
     const auto rowWidth = juce::jmax (100.0f, static_cast<float> (width) - 2.0f * sideMargin);
-    return juce::jlimit (5.0f, 10.0f, rowWidth / static_cast<float> (juce::jmax (1, barsPerRow)) / 25.0f);
+    return juce::jlimit (5.0f, maximum, rowWidth / static_cast<float> (juce::jmax (1, barsPerRow)) / 25.0f);
 }
 
 /** 줄 수가 정해진 악보(연주 화면의 악보 줄)는 그 줄들이 높이에 다 들어가게 줄인다. */
@@ -38,6 +41,25 @@ float spaceFor (int width, int height, int barsPerRow, int fixedRows)
     return juce::jlimit (4.0f, space, static_cast<float> (height) / (static_cast<float> (fixedRows) * rowSpaces));
 }
 
+/** 악보 화면: 줄 사이를 폭으로 정한 뒤(12까지) 높이에 정수 줄이 쐐기 띠까지 다 들어가게 줄인다.
+    남는 높이에 한 줄을 더 넣되, 줄 사이가 폭으로 정한 것의 85%보다 작아지면 그 줄은 뺀다. */
+float fittedSpace (int width, int height, int barsPerRow, int& rows)
+{
+    const auto byWidth = spaceFor (width, barsPerRow, pageMaxSpace);
+    rows = 1;
+
+    if (height <= 0)
+        return byWidth;
+
+    const auto spaceForRows = [height] (int count) { return static_cast<float> (height) / (static_cast<float> (count) * rowSpaces + bottomSpaces); };
+    rows = juce::jmax (1, static_cast<int> (std::ceil ((static_cast<float> (height) / byWidth - bottomSpaces) / rowSpaces - 0.05f)));
+
+    while (rows > 1 && spaceForRows (rows) < 0.85f * byWidth)
+        --rows;
+
+    return juce::jlimit (4.0f, byWidth, spaceForRows (rows));
+}
+
 } // namespace
 
 //==============================================================================
@@ -48,14 +70,23 @@ ScoreView::Playhead::Playhead()
 
 void ScoreView::Playhead::paint (juce::Graphics& g)
 {
+    // 불빛 2px 줄에 양옆 1px 어두운 테: 음표 머리(특히 스네어의 주황) 위에서도 갈린다. 머리 세모도 어두운 테를 두른다.
+    const auto& t = ui::theme();
     const auto area = getLocalBounds().toFloat();
     const auto x = area.getCentreX();
+    const auto top = area.getY() + 1.0f;
 
-    g.setColour (ui::theme().accent);
-    g.fillRect (juce::Rectangle<float> (x - 1.0f, area.getY() + 6.0f, 2.0f, area.getHeight() - 6.0f));
+    g.setColour (t.background);
+    g.fillRect (juce::Rectangle<float> (x - 2.0f, top + 4.0f, 4.0f, area.getBottom() - top - 4.0f));
+    g.setColour (t.flame);
+    g.fillRect (juce::Rectangle<float> (x - 1.0f, top + 4.0f, 2.0f, area.getBottom() - top - 4.0f));
 
     juce::Path head;
-    head.addTriangle (x - 5.0f, area.getY(), x + 5.0f, area.getY(), x, area.getY() + 7.0f);
+    head.addTriangle (x - headHalf, top, x + headHalf, top, x, top + 1.2f * headHalf);
+    g.fillPath (head);
+    g.setColour (t.background);
+    g.strokePath (head, juce::PathStrokeType (1.2f, juce::PathStrokeType::mitered));
+    g.setColour (t.flame);
     g.fillPath (head);
 }
 
@@ -66,11 +97,18 @@ ScoreView::HoverMark::HoverMark()
 
 void ScoreView::HoverMark::paint (juce::Graphics& g)
 {
+    // 놓일 자리: 점선 고리 (불빛은 '지금'에만 쓴다)
+    const auto& t = ui::theme();
     const auto area = getLocalBounds().toFloat().reduced (1.5f);
-    g.setColour (ui::theme().accent.withAlpha (0.28f));
+    g.setColour (t.on.withAlpha (0.12f));
     g.fillEllipse (area);
-    g.setColour (ui::theme().accent.withAlpha (0.85f));
-    g.drawEllipse (area, 1.5f);
+
+    juce::Path ring, dashed;
+    ring.addEllipse (area);
+    const float dashes[] = { 3.0f, 2.5f };
+    juce::PathStrokeType (1.5f).createDashedStroke (dashed, ring, dashes, 2);
+    g.setColour (t.on.withAlpha (0.85f));
+    g.fillPath (dashed);
 }
 
 ScoreView::HoverName::HoverName()
@@ -78,17 +116,55 @@ ScoreView::HoverName::HoverName()
     setInterceptsMouseClicks (false, false);
 }
 
+juce::String ScoreView::HoverName::mainText() const
+{
+    return detail.isNotEmpty() ? text + ko (" · ") + detail : text;
+}
+
+int ScoreView::HoverName::getIdealWidth() const
+{
+    const auto font = ui::font (ui::type::caption);
+    return 8 + ui::textWidth (font, mainText()) + (hint.isNotEmpty() ? 8 + ui::textWidth (font, hint) : 0) + 8;
+}
+
 void ScoreView::HoverName::paint (juce::Graphics& g)
 {
+    // 악기 이름 · 자리, 그리고 옅은 안내 (음표 위: "Alt+휠 소리")
     const auto& t = ui::theme();
     const auto area = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (t.menu.withAlpha (0.94f));
-    g.fillRoundedRectangle (area, 4.0f);
-    g.setColour (t.border);
-    g.drawRoundedRectangle (area, 4.0f, 1.0f);
+    g.setColour (t.menu.withAlpha (0.96f));
+    g.fillRoundedRectangle (area, t.radius.control);
+    g.setColour (t.lineStrong);
+    g.drawRoundedRectangle (area, t.radius.control, 1.0f);
+
+    const auto font = ui::font (ui::type::caption);
+    auto inside = getLocalBounds().reduced (8, 0);
+    g.setFont (font);
     g.setColour (t.text);
-    g.setFont (ui::font (ui::type::caption));
-    g.drawText (text, getLocalBounds(), juce::Justification::centred, false);
+    g.drawText (mainText(), inside.removeFromLeft (ui::textWidth (font, mainText())), juce::Justification::centredLeft, false);
+
+    if (hint.isNotEmpty())
+    {
+        inside.removeFromLeft (8);
+        g.setColour (t.muted);
+        g.drawText (hint, inside, juce::Justification::centredLeft, false);
+    }
+}
+
+ScoreView::BandHover::BandHover()
+{
+    setInterceptsMouseClicks (false, false);
+}
+
+void ScoreView::BandHover::paint (juce::Graphics& g)
+{
+    // 마디 번호 띠에 마우스를 올린 마디: 눈금자처럼 옅게 밝힌다 (누르거나 끌면 마디를 고른다)
+    const auto& t = ui::theme();
+    const auto area = getLocalBounds().toFloat().reduced (1.0f, 0.5f);
+    g.setColour (t.on.withAlpha (0.07f));
+    g.fillRoundedRectangle (area, 3.0f);
+    g.setColour (t.on.withAlpha (0.22f));
+    g.fillRect (area.withTop (area.getBottom() - 1.0f));
 }
 
 //==============================================================================
@@ -96,6 +172,7 @@ ScoreView::ScoreView()
 {
     setOpaque (false);
     setBufferedToImage (true);    // 악보는 바뀔 때만 다시 그린다. 재생선이 움직일 때는 그 자리만 버퍼에서 다시 찍힌다
+    addChildComponent (bandHover);
     addChildComponent (hoverMark);
     addChildComponent (hoverName);
     addChildComponent (playhead);
@@ -115,6 +192,7 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
     hairpins.clear();
     tempoMarks.clear();
     notePads.clear();
+    noteTicks.clear();
 
     if (hasScore)
     {
@@ -123,9 +201,13 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
         marks = scoreToShow->marks;
         hairpins = scoreToShow->hairpins;
         notePads.reserve (scoreToShow->notes.size());
+        noteTicks.reserve (scoreToShow->notes.size());
 
         for (const auto& note : scoreToShow->notes)
+        {
             notePads.push_back (note.pad);
+            noteTicks.push_back (note.tick);
+        }
 
         // 템포가 바뀌는 악보: 기준점이 든 마디마다 그 템포를 적는다 (첫 마디에도).
         if (const auto& anchors = scoreToShow->tempo.getAnchors(); anchors.size() > 1)
@@ -143,6 +225,7 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
         selectionLast = juce::jmin (selectionLast, static_cast<int> (bars.size()) - 1);
 
     hideHover();
+    showBandAt (-1);
 
     // 음표나 쐐기를 끄는 중에 악보가 바뀌었으면 그 손짓은 버린다 (번호가 달라졌을 수 있다). 마디 고르기는 이어 간다.
     if (press == Press::note || press == Press::lane)
@@ -227,8 +310,12 @@ void ScoreView::setFirstRow (int row)
     if (const auto wanted = juce::jlimit (0, juce::jmax (0, numRows() - 1), row); wanted != firstRow)
     {
         firstRow = wanted;
+        showBandAt (-1);
         updatePlayhead();
         repaint();
+
+        if (onRowsScrolled != nullptr)
+            onRowsScrolled();
     }
 }
 
@@ -238,9 +325,7 @@ void ScoreView::showBar (int bar)
         return;
 
     const auto row = juce::jmin (bar, static_cast<int> (bars.size()) - 1) / barsPerRow;
-    const auto whole = fixedRows > 0 ? fixedRows : juce::jmax (1, static_cast<int> (std::floor (static_cast<float> (getHeight()) / metrics.rowHeight)));
-
-    if (row < firstRow || row >= firstRow + whole)
+    if (row < firstRow || row >= firstRow + numVisibleRows())
         setFirstRow (row);
 }
 
@@ -264,7 +349,17 @@ int ScoreView::rowHeightFor (int width, int barsPerRow)
 ScoreView::Metrics ScoreView::metricsFor (int width, int height) const
 {
     Metrics m;
-    m.space = spaceFor (width, height, barsPerRow, fixedRows);
+
+    if (fixedRows > 0)
+    {
+        m.space = spaceFor (width, height, barsPerRow, fixedRows);
+        m.visibleRows = fixedRows;
+    }
+    else
+    {
+        m.space = fittedSpace (width, height, barsPerRow, m.visibleRows);    // 악보 화면: 다 보이는 줄만
+    }
+
     m.rowHeight = rowSpaces * m.space;
     m.left = sideMargin;
     m.lead = leadSpaces * m.space;
@@ -281,10 +376,7 @@ int ScoreView::numRows() const noexcept
 
 int ScoreView::numVisibleRows() const noexcept
 {
-    if (fixedRows > 0)
-        return fixedRows;
-
-    return juce::jmax (1, static_cast<int> (std::ceil (static_cast<float> (getHeight()) / metrics.rowHeight)));
+    return juce::jmax (1, metrics.visibleRows);
 }
 
 float ScoreView::rowTop (int row) const noexcept
@@ -336,9 +428,77 @@ void ScoreView::updatePlayhead()
     const auto shown = getPlayheadArea (area);
 
     if (shown)
-        playhead.setBounds (area.toNearestInt());
+        playhead.setBounds (area.withSizeKeepingCentre (2.0f * headHalf + 4.0f, area.getHeight()).getSmallestIntegerContainer());
 
     playhead.setVisible (shown);
+
+    // 재생선 머리가 마디 번호 자리에 오면 번호를 재생선 오른쪽으로 비킨다. 화면에 놓인 악보만 (영상은 재생선을 따로 그린다).
+    auto bar = -1, left = 0;
+
+    if (shown && getParentComponent() != nullptr)
+    {
+        const auto at = juce::jlimit (0, static_cast<int> (bars.size()) - 1, static_cast<int> (std::floor (playheadTick / ticksPerBar)));
+        const auto x = area.getCentreX();
+        const auto numberLeft = barLeft (at % barsPerRow) + 0.3f * metrics.space;
+        const auto numberRight = numberLeft + numberWidth (at);
+        const auto bandRight = juce::jmax (numberRight, barLeft (at % barsPerRow) + labelsWidth (at));    // 이름표 · 템포까지
+
+        if (x + headHalf > numberLeft - 1.0f && x - headHalf < bandRight + 1.0f)
+        {
+            bar = at;
+            left = juce::roundToInt (x + headHalf + 4.0f);
+        }
+    }
+
+    if (bar != dodgeBar || left != dodgeLeft)
+    {
+        repaintNumberBand (dodgeBar);
+        dodgeBar = bar;
+        dodgeLeft = left;
+        repaintNumberBand (dodgeBar);
+    }
+}
+
+float ScoreView::labelsWidth (int bar) const
+{
+    // 마디 번호 뒤의 구간 이름표와 템포가 마디 왼쪽 끝에서 어디까지 오는지 (drawRow와 같은 셈, 번호가 제자리일 때)
+    const auto s = metrics.space;
+    auto right = 2.6f * s;
+    auto any = false;
+
+    for (const auto& mark : marks)
+    {
+        if (mark.bar == bar)
+        {
+            right += juce::GlyphArrangement::getStringWidth (ui::fontOfHeight (juce::jmax (11.0f, 1.1f * s), true), juce::String::fromUTF8 (mark.text.c_str())) + 1.2f * s + 0.8f * s;
+            any = true;
+        }
+    }
+
+    for (const auto& [tempoBar, bpm] : tempoMarks)
+    {
+        if (tempoBar == bar)
+        {
+            right += 6.0f * s;
+            any = true;
+        }
+    }
+
+    return any ? right : 0.0f;
+}
+
+float ScoreView::numberWidth (int bar) const
+{
+    return juce::GlyphArrangement::getStringWidth (ui::fontOfHeight (juce::jmax (11.0f, 1.05f * metrics.space)), juce::String (bar + 1));
+}
+
+void ScoreView::repaintNumberBand (int bar)
+{
+    if (bar < 0)
+        return;
+
+    const auto row = bar / barsPerRow;
+    repaint (juce::Rectangle<float> (barLeft (bar % barsPerRow), rowTop (row), metrics.barWidth, numberBandSpaces * metrics.space).getSmallestIntegerContainer());
 }
 
 //==============================================================================
@@ -544,7 +704,7 @@ void ScoreView::showHoverAt (std::int64_t tick, int step)
     hoverMark.setVisible (true);
 }
 
-void ScoreView::showNameAt (juce::Point<float> head, const std::string& pad)
+void ScoreView::showNameAt (juce::Point<float> head, const std::string& pad, std::int64_t tick, const juce::String& hint)
 {
     const auto name = onPadName != nullptr && ! pad.empty() ? onPadName (pad) : juce::String();
 
@@ -554,18 +714,45 @@ void ScoreView::showNameAt (juce::Point<float> head, const std::string& pad)
         return;
     }
 
+    // 자리: "2마디 3박" (박 안의 칸은 적지 않는다)
+    juce::String detail;
+
+    if (tick >= 0)
+    {
+        const auto bar = static_cast<int> (static_cast<double> (tick) / ticksPerBar);
+        const auto beat = static_cast<int> ((static_cast<double> (tick) - bar * ticksPerBar) / hvd::ticksPerBeat);
+        detail = juce::String (bar + 1) + ko ("마디 ") + juce::String (beat + 1) + ko ("박");
+    }
+
+    hoverName.text = name;
+    hoverName.detail = detail;
+    hoverName.hint = hint;
+
     // 머리의 오른쪽 위. 오른쪽 끝에서는 왼쪽 위로 넘긴다.
     const auto s = metrics.space;
-    const auto width = juce::roundToInt (juce::GlyphArrangement::getStringWidth (ui::font (ui::type::caption), name)) + 14;
+    const auto width = hoverName.getIdealWidth();
     auto x = juce::roundToInt (head.x + 1.1f * s);
 
     if (x + width > getWidth())
         x = juce::roundToInt (head.x - 1.1f * s) - width;
 
-    hoverName.text = name;
-    hoverName.setBounds (x, juce::roundToInt (head.y - 1.2f * s) - 20, width, 20);
+    hoverName.setBounds (x, juce::roundToInt (head.y - 1.2f * s) - 22, width, 22);
     hoverName.setVisible (true);
     hoverName.repaint();
+}
+
+void ScoreView::showBandAt (int bar)
+{
+    if (bar < 0 || bar >= static_cast<int> (bars.size()))
+    {
+        bandHover.setVisible (false);
+        return;
+    }
+
+    const auto row = bar / barsPerRow;
+    bandHover.setBounds (juce::Rectangle<float> (barLeft (bar % barsPerRow), rowTop (row), metrics.barWidth, numberBandSpaces * metrics.space)
+                             .getSmallestIntegerContainer());
+    bandHover.setVisible (true);
 }
 
 void ScoreView::hideHover()
@@ -579,6 +766,12 @@ void ScoreView::updateHover (juce::Point<float> point)
     std::int64_t tick = 0;
     auto step = 0;
 
+    // 마디 번호 띠: 눈금자처럼 그 마디의 띠를 밝히고 손 모양 커서 (누르거나 끌어 마디를 고른다)
+    const auto inBand = hasScore && fixedRows == 0 && isInNumberBand (point) && barAt (point) >= 0;
+    showBandAt (inBand ? barAt (point) : -1);
+    setMouseCursor (inBand ? juce::MouseCursor::PointingHandCursor
+                           : editing ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+
     // 마디 번호 띠와 세기 띠에서는 보이지 않는다 (거기는 누르면 다른 일을 한다).
     if (! editing || isInNumberBand (point) || isInLane (point))
     {
@@ -586,14 +779,16 @@ void ScoreView::updateHover (juce::Point<float> point)
         return;
     }
 
-    // 음표 위: 놓일 자리는 보이지 않고, 그 음표가 어느 악기인지만 적는다.
+    // 음표 위: 놓일 자리는 보이지 않고, 그 음표가 어느 악기인지와 휠 안내를 적는다.
     if (const auto note = noteAt (point, step); note >= 0)
     {
         hoverMark.setVisible (false);
         const auto bar = barAt (point);
         const auto mid = midOf (bar / barsPerRow);
+        const auto known = juce::isPositiveAndBelow (note, static_cast<int> (notePads.size()));
         showNameAt ({ point.x, mid - static_cast<float> (step) * metrics.space * 0.5f },
-                    juce::isPositiveAndBelow (note, static_cast<int> (notePads.size())) ? notePads[static_cast<std::size_t> (note)] : std::string());
+                    known ? notePads[static_cast<std::size_t> (note)] : std::string(),
+                    known ? noteTicks[static_cast<std::size_t> (note)] : -1, ko ("Alt+휠 소리"));
         return;
     }
 
@@ -606,7 +801,7 @@ void ScoreView::updateHover (juce::Point<float> point)
     // 빈 자리: 놓일 음표와 그 자리의 악기 이름
     showHoverAt (tick, step);
     const auto pads = hvd::padsAtStaffStep (step);
-    showNameAt (pointOf (tick, step), pads.empty() ? std::string() : std::string (pads.front()));
+    showNameAt (pointOf (tick, step), pads.empty() ? std::string() : std::string (pads.front()), tick, {});
 }
 
 void ScoreView::mouseMove (const juce::MouseEvent& event)
@@ -617,6 +812,7 @@ void ScoreView::mouseMove (const juce::MouseEvent& event)
 void ScoreView::mouseExit (const juce::MouseEvent&)
 {
     hideHover();
+    showBandAt (-1);
 }
 
 void ScoreView::mouseDown (const juce::MouseEvent& event)
@@ -631,24 +827,21 @@ void ScoreView::mouseDown (const juce::MouseEvent& event)
     hideHover();
 
     // 마디 번호 띠: 마디를 고른다 (편집 중이 아니어도). Shift를 누르고 있으면 고른 데서 잇는다.
-    // 편집 중에 오른쪽 단추로 누르면 그 마디를 고르고(고른 마디 안이면 그대로) 마디 메뉴를 청한다.
+    // 오른쪽 단추로 누르면 그 마디를 고르고(고른 마디 안이면 그대로) 마디 메뉴를 청한다.
     if (isInNumberBand (point))
     {
         const auto bar = barAt (point);
 
         if (bar >= 0 && event.mods.isPopupMenu())
         {
-            if (editing)
+            if (bar < selectionFirst || bar > selectionLast)
             {
-                if (bar < selectionFirst || bar > selectionLast)
-                {
-                    selectionAnchor = bar;
-                    selectBars (bar, bar);
-                }
-
-                if (onBarsRightClicked != nullptr)
-                    onBarsRightClicked (bar);
+                selectionAnchor = bar;
+                selectBars (bar, bar);
             }
+
+            if (onBarsRightClicked != nullptr)
+                onBarsRightClicked (bar);
         }
         else if (bar >= 0)
         {
@@ -802,14 +995,14 @@ void ScoreView::mouseWheelMove (const juce::MouseEvent& event, const juce::Mouse
         return;
     }
 
-    // 고치는 중에 음표 위에서 돌리면 그 음표의 소리를 바꾼다. 아니면 줄을 넘긴다.
-    if (editing && onNoteWheeled != nullptr)
+    // 휠은 늘 줄을 넘긴다. 고치는 중에 음표 위에서 Alt를 누른 채 돌리면 그 음표의 소리를 바꾼다
+    // (넘기다가 음표 위를 지나도 음표가 바뀌지 않게).
+    if (editing && event.mods.isAltDown() && onNoteWheeled != nullptr)
     {
         if (const auto note = noteAt (event.position); note >= 0)
-        {
             onNoteWheeled (note, wheel.deltaY > 0.0f ? 1 : -1);
-            return;
-        }
+
+        return;
     }
 
     hideHover();
@@ -828,7 +1021,7 @@ juce::String ScoreView::getTooltip()
         return {};
 
     if (isInNumberBand (point))
-        return editing ? ko ("끌어서 마디 고르기 · 오른쪽 단추: 마디 메뉴") : ko ("끌어서 마디 고르기");
+        return ko ("눌러서 · 끌어서 마디 고르기 · 오른쪽 단추: 마디 메뉴");
 
     if (! editing)
         return {};
@@ -838,7 +1031,7 @@ juce::String ScoreView::getTooltip()
                                       : ko ("오른쪽으로 끌면 크레센도 · 왼쪽으로 끌면 디크레센도");
 
     if (noteAt (point) >= 0)
-        return ko ("눌러서 지우기 · 휠: 다른 소리 · 오른쪽 단추: 악센트, 플램, 롤 · 끌기: 옆 칸으로");
+        return ko ("눌러서 지우기 · Alt+휠: 다른 소리 · 오른쪽 단추: 음표 메뉴 · 끌기: 옆 칸으로");
 
     return ko ("눌러서 음표 넣기");
 }
@@ -1028,11 +1221,14 @@ void ScoreView::drawBeat (juce::Graphics& g, const hvd::LaidBeat& beat, float be
 
             drawHead (g, head, headX, y);
 
-            // 짚은 음표: 강조색 고리
+            // 짚은 음표(애매한 음표를 차례로 볼 때): 불티 2px 고리에 안팎 1px 어두운 테 (주황 스네어 머리와 가른다)
             if (head.note == focusNote && focusNote >= 0)
             {
-                g.setColour (t.accent);
-                g.drawEllipse (headX - 1.25f * s, y - 1.05f * s, 2.5f * s, 2.1f * s, juce::jmax (1.5f, 0.2f * s));
+                const auto ring = juce::Rectangle<float> (headX - 1.3f * s, y - 1.1f * s, 2.6f * s, 2.2f * s);
+                g.setColour (t.background);
+                g.drawEllipse (ring, 4.0f);
+                g.setColour (t.dark ? t.spark : t.warning);    // 밝은 바탕에서는 불티가 옅어 주의 글자색으로
+                g.drawEllipse (ring, 2.0f);
             }
 
             if (y > lowestY)
@@ -1250,15 +1446,17 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
     const auto right = barLeft (numBars);
     const auto top = mid - 2.0f * s, height = 4.0f * s;
 
-    // 고른 마디: 옅은 바탕
-    for (int b = 0; b < numBars; ++b)
+    // 고른 마디: 이 줄에 걸친 만큼 옅은 중성 바탕과 테두리, 위쪽에 밝은 막대 (불빛은 '지금'에만 쓴다)
+    if (const auto from = juce::jmax (firstBar, selectionFirst), to = juce::jmin (firstBar + numBars - 1, selectionLast); selectionFirst >= 0 && from <= to)
     {
-        if (firstBar + b >= selectionFirst && firstBar + b <= selectionLast)
-        {
-            g.setColour (t.accent.withAlpha (0.13f));
-            g.fillRoundedRectangle (juce::Rectangle<float> (barLeft (b) + 1.0f, rowTop (row) + 0.2f * s, metrics.barWidth - 2.0f, metrics.rowHeight - 0.4f * s),
-                                    0.5f * s);
-        }
+        const auto box = juce::Rectangle<float> (barLeft (from - firstBar) + 1.0f, rowTop (row) + 0.2f * s,
+                                                 static_cast<float> (to - from + 1) * metrics.barWidth - 2.0f, metrics.rowHeight - 0.5f * s);
+        g.setColour (t.on.withAlpha (0.05f));
+        g.fillRoundedRectangle (box, 4.0f);
+        g.setColour (t.on.withAlpha (0.32f));
+        g.drawRoundedRectangle (box.reduced (0.5f), 4.0f, 1.0f);
+        g.setColour (t.on);
+        g.fillRoundedRectangle (box.withHeight (3.0f), 1.5f);
     }
 
     // 오선
@@ -1281,11 +1479,11 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
         const auto index = firstBar + b;
         const auto x = barLeft (b);
 
-        // 되풀이해 듣는 마디: 줄의 맨 위에 강조색 띠, 처음과 끝에 턱.
+        // 되풀이해 듣는 마디: 줄의 맨 위에 띠, 처음과 끝에 턱 (반주 줄의 구간과 같은 중성색)
         if (index >= loopFirst && index <= loopLast)
         {
             const auto y = mid - 8.66f * s, thick = juce::jmax (1.5f, 0.2f * s);
-            g.setColour (t.accent.withAlpha (0.9f));
+            g.setColour (t.quiet);
             g.fillRect (juce::Rectangle<float> (x, y, metrics.barWidth, thick));
 
             if (index == loopFirst)
@@ -1296,15 +1494,17 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
         }
 
         // 마디 번호와 구간 이름표
+        // 재생선 머리가 번호 자리에 있으면 번호는 재생선 오른쪽으로 비킨다 (updatePlayhead).
+        const auto numberX = index == dodgeBar ? static_cast<float> (dodgeLeft) : x + 0.3f * s;
         g.setColour (t.textFaint);
         g.setFont (ui::fontOfHeight (juce::jmax (11.0f, 1.05f * s)));
-        const auto numberArea = juce::Rectangle<float> (x + 0.3f * s, mid - 8.4f * s, 3.0f * s, 1.5f * s);
+        const auto numberArea = juce::Rectangle<float> (numberX, mid - 8.4f * s, 3.0f * s, 1.5f * s);
         g.drawText (juce::String (index + 1), numberArea, juce::Justification::centredLeft, false);
 
         while (mark < marks.size() && marks[mark].bar < index)
             ++mark;
 
-        auto labelX = x + 2.6f * s;    // 번호 뒤에 이름표, 그 뒤에 템포
+        auto labelX = juce::jmax (x + 2.6f * s, numberX + numberWidth (index) + 0.8f * s);    // 번호 뒤에 이름표, 그 뒤에 템포
 
         if (mark < marks.size() && marks[mark].bar == index)
         {
@@ -1361,7 +1561,7 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
 
     if (press == Press::lane && laneNow != laneStart)
         drawHairpin (g, row, juce::jmin (laneStart, laneNow), juce::jmax (laneStart, laneNow) + static_cast<std::int64_t> (hvd::ticksPerBeat / grid),
-                     laneNow > laneStart, t.accent);
+                     laneNow > laneStart, t.on);
 }
 
 void ScoreView::paint (juce::Graphics& g)
