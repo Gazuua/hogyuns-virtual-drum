@@ -1,0 +1,668 @@
+// 악보 검사(checkScores)의 한 부분: 5. 화면.
+
+#include "ScoreCheckSupport.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <string>
+
+#include "PlayPage.h"
+#include "ScoreControls.h"
+#include "ScoreDemo.h"
+#include "ScorePage.h"
+#include "ScoreSheet.h"
+#include "core/ScoreEdit.h"
+#include "core/ScoreLayout.h"
+#include "core/ScorePerform.h"
+
+namespace
+{
+
+/** 종이 악보 PDF를 읽어 본 것. ScoreSheet가 적는 꼴만 안다 (PDF를 두루 읽지는 못한다). */
+struct SheetPdf
+{
+    bool wellFormed = false;     // "%PDF-"로 시작해 "%%EOF"로 끝나고, 객체의 자리를 적은 표(xref)가 객체마다 제자리를 가리킨다
+    int numObjects = 0;
+    int numPages = 0;            // 쪽 묶음에 적힌 쪽 수
+    int numImages = 0;
+    int width = 0, height = 0;   // 첫 그림의 크기
+    int channels = 0;            // 1(DeviceGray) 또는 3(DeviceRGB)
+    juce::int64 unpacked = 0;    // 첫 그림의 화소를 풀었을 때의 바이트 수
+};
+
+SheetPdf readSheetPdf (const juce::File& file)
+{
+    SheetPdf pdf;
+    juce::MemoryBlock block;
+
+    if (! file.loadFileAsData (block))
+        return pdf;
+
+    const std::string data (static_cast<const char*> (block.getData()), block.getSize());
+
+    const auto isAt = [&data] (long long at, const std::string& text)
+    {
+        return at >= 0 && static_cast<std::size_t> (at) + text.size() <= data.size() && data.compare (static_cast<std::size_t> (at), text.size(), text) == 0;
+    };
+
+    const auto numberAfter = [&data] (const std::string& key, std::size_t from) -> long long
+    {
+        const auto at = data.find (key, from);
+        return at == std::string::npos ? -1 : std::atoll (data.c_str() + at + key.size());
+    };
+
+    // 꼬리말의 startxref가 표의 자리다. 표의 한 줄은 20바이트이고 맨 앞 열 자리가 그 객체의 자리다.
+    const auto tableAt = data.rfind ("startxref\n") != std::string::npos ? numberAfter ("startxref\n", data.rfind ("startxref\n")) : -1;
+    pdf.wellFormed = isAt (0, "%PDF-") && isAt (static_cast<long long> (data.size()) - 6, "%%EOF\n") && isAt (tableAt, "xref\n0 ");
+
+    if (pdf.wellFormed)
+    {
+        const auto count = static_cast<int> (numberAfter ("xref\n0 ", static_cast<std::size_t> (tableAt)));
+        const auto entries = static_cast<long long> (data.find ('\n', static_cast<std::size_t> (tableAt) + 5)) + 1;
+        pdf.numObjects = count - 1;
+        pdf.wellFormed = count > 1 && isAt (entries, "0000000000 65535 f \n") && isAt (entries + 20LL * count, "trailer\n");
+
+        for (int object = 1; object < count && pdf.wellFormed; ++object)
+        {
+            const auto entry = entries + 20LL * object;
+            pdf.wellFormed = isAt (entry + 10, " 00000 n \n") && isAt (std::atoll (data.c_str() + entry), std::to_string (object) + " 0 obj\n");
+        }
+    }
+
+    pdf.numPages = static_cast<int> (numberAfter ("/Type /Pages /Count ", 0));
+
+    for (auto at = data.find ("/Subtype /Image"); at != std::string::npos; at = data.find ("/Subtype /Image", at + 1))
+        ++pdf.numImages;
+
+    if (const auto image = data.find ("/Subtype /Image"); image != std::string::npos)
+    {
+        pdf.width = static_cast<int> (numberAfter ("/Width ", image));
+        pdf.height = static_cast<int> (numberAfter ("/Height ", image));
+
+        if (const auto space = data.find ("/ColorSpace ", image); space != std::string::npos)
+            pdf.channels = isAt (static_cast<long long> (space) + 12, "/DeviceGray") ? 1 : isAt (static_cast<long long> (space) + 12, "/DeviceRGB") ? 3 : 0;
+
+        const auto length = numberAfter ("/Length ", image);
+        const auto streamAt = data.find ("stream\n", image);
+
+        if (length > 0 && streamAt != std::string::npos && isAt (static_cast<long long> (streamAt) + 7 + length, "\nendstream"))
+        {
+            juce::MemoryInputStream packed (data.data() + streamAt + 7, static_cast<std::size_t> (length), false);
+            juce::GZIPDecompressorInputStream unpacker (&packed, false, juce::GZIPDecompressorInputStream::zlibFormat);
+            juce::MemoryOutputStream pixels;
+            pixels.writeFromInputStream (unpacker, -1);
+            pdf.unpacked = static_cast<juce::int64> (pixels.getDataSize());
+        }
+    }
+
+    return pdf;
+}
+
+} // namespace
+
+void checkScorePages (ScoreCheckContext& context)
+{
+    auto& report = context.report;
+    const auto expect = [&context] (bool condition, const juce::String& what) { context.expect (condition, what); };
+    const auto& root = context.root;
+    const auto& song = context.song;
+    const auto& other = context.other;
+    auto& session = *context.session;
+    const auto& scores = session.getScores();
+
+    //==============================================================================
+    // 5. 화면: 악보 화면이 악보를 그리고 박자 고치기 버튼이 악보를 고친다. 연주 화면은 그 곡을 틀면 악보 줄을 보인다.
+    {
+        session.addScore (makeDemoScore (song), "demo");
+        expect (session.loadTrack (song).isEmpty() && scores.getCurrentName() == "demo" && session.isTrackOfScore(),
+                "the newest score of a song is the one chosen when the song is opened");
+
+        ScorePage page (session);
+        page.setSize (1100, 640);
+        page.tick();
+        expect (page.findRecentTakes().size() == 1, "the score page finds the takes of the log folder to bring in");
+        const auto drawn = page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f);
+        expect (drawn.isValid() && page.getScoreView().isVisible(), "the score page draws a score");
+
+        // 조판: 마디마다 박 넷, 음표가 있는 박에는 기둥이 있고 없는 박에는 쉼표가 있다.
+        const auto bars = hvd::layoutBars (*scores.getCurrent(), 0, scores.getCurrent()->barCount());
+        auto laidOut = bars.size() == 48;
+        auto numHeads = 0;
+
+        for (const auto& bar : bars)
+        {
+            laidOut = laidOut && bar.beats.size() == 4;
+
+            for (const auto& beat : bar.beats)
+            {
+                laidOut = laidOut && (! beat.chords.empty() || ! beat.rests.empty());
+
+                for (const auto& chord : beat.chords)
+                    numHeads += static_cast<int> (chord.heads.size());
+            }
+        }
+
+        expect (laidOut && numHeads == static_cast<int> (scores.getCurrent()->notes.size()), "every note of the score is laid out, every beat has notes or a rest");
+
+        // 종이 악보 (⋯ 메뉴의 [내보내기]): 보기 악보를 A4 쪽들에 나눠 PDF와 그림으로 내보낸다.
+        {
+            // 쪽 나누기는 그리지 않고 셈한다. 48마디를 네 마디씩 놓으면 열두 줄이고, 첫 쪽에는 제목만큼 덜 들어가 두 쪽이 된다.
+            const auto layout = scoresheet::layoutFor (48, 4);
+            const auto paper = scoresheet::pageSize();
+            auto onPaper = layout.pages.size() == 2;
+
+            for (int p = 0; p < static_cast<int> (layout.pages.size()); ++p)
+            {
+                const auto tops = layout.rowTops (p);
+                onPaper = onPaper && ! tops.empty() && static_cast<int> (tops.size()) == layout.pages[static_cast<std::size_t> (p)].numRows
+                                  && tops.front() > 0.0f && tops.back() + layout.rowHeight < paper.y;
+
+                for (std::size_t i = 1; i < tops.size(); ++i)
+                    onPaper = onPaper && tops[i] - tops[i - 1] >= layout.rowHeight;
+            }
+
+            expect (layout.numRows == 12 && onPaper && layout.pages[0].numRows == layout.rowsOnFirstPage && layout.rowsOnFirstPage < layout.rowsOnOtherPages
+                        && layout.pages[1].firstRow == layout.pages[0].numRows && layout.pages[0].numRows + layout.pages[1].numRows == 12
+                        && layout.rowTops (0).front() > layout.rowTops (1).front(),
+                    "48 bars at four to a row are twelve rows on two pages of paper: fewer on the first (under the title), no row off the page");
+
+            const auto split = [] (int rows, int onFirst, int onOthers)
+            {
+                juce::StringArray pages;
+
+                for (const auto& page : scoresheet::splitRows (rows, onFirst, onOthers))
+                    pages.add (juce::String (page.firstRow) + "+" + juce::String (page.numRows));
+
+                return pages.joinIntoString (" ");
+            };
+
+            expect (split (12, 10, 11) == "0+10 10+2" && split (32, 10, 11) == "0+10 10+11 21+11" && split (10, 10, 11) == "0+10" && split (1, 10, 11) == "0+1",
+                    "rows fill the first page and then the others");
+            expect (split (11, 10, 11) == "0+9 9+2" && split (22, 10, 11) == "0+10 10+10 20+2" && split (3, 2, 2) == "0+2 2+1",
+                    "a last page of one row takes a row from the page before (when that page has three or more)");
+
+            const auto many = scoresheet::layoutFor (48, 8), few = scoresheet::layoutFor (48, 2);
+            expect (many.numRows == 6 && many.scale < 1.0f && many.rowHeight < layout.rowHeight && few.numRows == 24 && few.scale == 1.0f
+                        && few.rowHeight > layout.rowHeight && few.rowHeight < 1.2f * layout.rowHeight && scoresheet::layoutFor (1, 4).pages.size() == 1,
+                    "more bars to a row are drawn smaller; fewer bars get wider bars and notes only a little larger");
+
+            // PDF: 쪽마다 그 쪽의 그림 하나 (A4, 200dpi). 객체의 자리를 적은 표가 맞아야 읽힌다.
+            const auto pdfFile = root.getChildFile ("sheet.pdf");
+            scoresheet::Result made;
+            const auto began = juce::Time::getMillisecondCounterHiRes();
+            const auto pdfError = session.exportScoreAsPdf (pdfFile, &made);
+            const auto pdfMs = juce::Time::getMillisecondCounterHiRes() - began;
+            const auto pdf = readSheetPdf (pdfFile);
+
+            report << "a paper score as a PDF: " << (pdfError.isEmpty() ? juce::String ("written") : pdfError) << ", " << static_cast<int> (pdfFile.getSize() / 1024)
+                   << " KB, " << pdf.numPages << " pages, " << pdf.numObjects << " objects, pictures of " << pdf.width << " x " << pdf.height << " x " << pdf.channels
+                   << ", in " << juce::roundToInt (pdfMs) << " ms\n";
+            expect (pdfError.isEmpty() && made.numPages == 2 && made.numRows == 12 && made.files.size() == 1 && made.files[0] == pdfFile
+                        && pdf.wellFormed && pdf.numPages == 2 && pdf.numImages == 2,
+                    "the chosen score goes out as a PDF of two pages, its table of objects pointing at every object");
+            expect (pdf.width == 1654 && pdf.height == 2339 && pdf.channels == 3 && pdf.unpacked == 1654LL * 2339 * 3,
+                    "a page is a picture of A4 at 200 dpi: its pixels unpack to width x height x 3 (coloured heads)");
+
+            // 악보 화면에서 고른 것을 따른다: 한 줄의 마디 수, 음표 색 (색이 없으면 회색 한 채널로 적는다).
+            session.setSetting ("scoreColours", false);
+            session.setSetting ("scoreBarsPerRow", 2);
+            const auto plainError = session.exportScoreAsPdf (pdfFile, &made);
+            const auto plain = readSheetPdf (pdfFile);
+            session.setSetting ("scoreColours", true);
+            session.setSetting ("scoreBarsPerRow", 4);
+            expect (plainError.isEmpty() && made.numRows == 24 && made.numPages == static_cast<int> (few.pages.size()) && made.numPages > 2
+                        && plain.wellFormed && plain.numPages == made.numPages && plain.channels == 1 && plain.unpacked == 1654LL * 2339,
+                    "it follows the score page: two bars to a row make more pages, and with no coloured heads the pictures are grey");
+
+            // 그림: 쪽마다 PNG 한 장. 여러 쪽이면 이름에 쪽 번호가 붙고, 그 이름으로 전에 내보낸 한 장짜리는 치운다.
+            const auto pngFile = root.getChildFile ("sheet.png");
+            const auto firstPng = root.getChildFile ("sheet-1.png"), secondPng = root.getChildFile ("sheet-2.png");
+            pngFile.replaceWithText ("an older picture");
+            const auto pngError = session.exportScoreAsImages (pngFile, &made);
+            const auto picture = juce::ImageFileFormat::loadFrom (firstPng);
+            auto inked = 0;
+
+            for (int y = 0; y < picture.getHeight(); ++y)
+                inked += picture.getPixelAt (picture.getWidth() / 2, y).getBrightness() < 0.2f ? 1 : 0;
+
+            report << "a paper score as pictures: " << (pngError.isEmpty() ? juce::String ("written") : pngError) << ", " << made.files.size() << " files, "
+                   << picture.getWidth() << " x " << picture.getHeight() << ", " << inked << " dark pixels down the middle of the first page\n";
+            expect (pngError.isEmpty() && made.files.size() == 2 && made.files[0] == firstPng && made.files[1] == secondPng && ! pngFile.exists()
+                        && picture.isValid() && picture.getWidth() == 1240 && picture.getHeight() == 1754
+                        && juce::ImageFileFormat::loadFrom (secondPng).getBounds() == picture.getBounds(),
+                    "and as a PNG for each page (A4 at 150 dpi, 1240 x 1754), numbered when there are several");
+            expect (picture.isValid() && picture.getPixelAt (4, 4) == juce::Colours::white && inked >= 5 * layout.pages[0].numRows,
+                    "white paper, black ink: the five lines of every row cross the middle of the page");
+
+            // 한 마디짜리 악보: 한 쪽. 그림은 고른 이름 그대로 한 장이다.
+            hvd::Score oneBar;
+            oneBar.tempo = hvd::TempoMap (100.0, 0.0);
+            oneBar.numBars = 1;
+            oneBar.notes.push_back ({ 0, "kick", 1.0f, 0, {} });
+
+            scoresheet::Options sheetOptions;
+            sheetOptions.title = "one bar";
+            const auto onePdf = scoresheet::writePdf (oneBar, sheetOptions, root.getChildFile ("one bar.pdf"));
+            const auto onePng = scoresheet::writeImages (oneBar, sheetOptions, root.getChildFile ("one bar.png"));
+            const auto one = readSheetPdf (root.getChildFile ("one bar.pdf"));
+            expect (onePdf.error.isEmpty() && onePdf.numPages == 1 && onePdf.numRows == 1 && one.wellFormed && one.numPages == 1 && one.numImages == 1
+                        && onePng.error.isEmpty() && onePng.files.size() == 1 && juce::ImageFileFormat::loadFrom (root.getChildFile ("one bar.png")).getWidth() == 1240
+                        && ! root.getChildFile ("one bar-1.png").exists(),
+                    "a score of one bar is one page, and its picture keeps the name it was given");
+
+            // 쓸 수 없는 자리 (파일 아래)
+            const auto nowhere = pdfFile.getChildFile ("under a file.pdf");
+            expect (scoresheet::writePdf (oneBar, sheetOptions, nowhere).error.isNotEmpty()
+                        && scoresheet::writeImages (oneBar, sheetOptions, nowhere.withFileExtension ("png")).error.isNotEmpty() && pdfFile.existsAsFile(),
+                    "a place that cannot be written says so");
+        }
+
+        page.scaleTempo (2.0);
+        expect (std::abs (scores.getCurrent()->tempo.bpmAt (0.0) - 240.0) < 1.0e-6, "the double tempo button doubles the tempo of the score");
+        page.scaleTempo (0.5);
+        page.shiftBarLines (1);
+        expect (scores.getCurrent()->barCount() == 49, "the bar line button moves the bar lines");
+        page.shiftBarLines (-1);
+
+        // 편집: 악보를 눌러 고친다. 마우스가 하는 일을 그대로 부른다 (어디를 눌렀는지는 그림이 찾고, 고치는 것은 화면이 한다).
+        {
+            session.addScore (makeDemoScore (song), "edit");
+            page.tick();
+
+            auto& view = page.getScoreView();
+            const auto has = [&scores] (std::int64_t tick, const char* pad) { return hvd::findNote (*scores.getCurrent(), tick, pad) >= 0; };
+            const auto notesBefore = scores.getCurrent()->notes.size();
+
+            page.setEditing (true);
+            expect (page.isEditing() && view.isEditing(), "the edit button turns editing on");
+
+            // 그림의 자리: 음표가 그려진 곳은 그 음표, 빈 칸은 그 칸과 오선의 자리.
+            std::int64_t tick = -1;
+            auto step = 0;
+            const auto kick = hvd::findNote (*scores.getCurrent(), 0, "kick");
+            expect (kick >= 0 && view.noteAt (view.pointOf (0, -3)) == kick, "a point on a note finds that note");
+            expect (view.noteAt (view.pointOf (240, -3)) == -1 && view.spotAt (view.pointOf (240, -3), tick, step) && tick == 240 && step == -3,
+                    "a point on an empty cell finds the cell and the staff place");
+            view.setGrid (3);
+            expect (view.spotAt (view.pointOf (320, 1), tick, step) && tick == 320 && step == 1, "with the triplet grid the cells are thirds of a beat");
+            view.setGrid (4);
+            expect (view.spotAt (view.pointOf (3840 + 480, 0), tick, step) && tick == 3840 + 480 && std::abs (step) == 1,
+                    "the middle line is not a place for a note: the nearest place is taken");
+
+            // 마우스를 올린 자리 곁에 악기 이름이 뜬다: 빈 칸은 거기 놓일 악기, 음표 위는 그 음표의 악기. 세기 띠에서는 안 뜬다.
+            view.hoverAt (view.pointOf (240, 1));
+            const auto nameOnSpot = view.getHoverName();
+            view.hoverAt (view.pointOf (0, -3));
+            const auto nameOnNote = view.getHoverName();
+            view.hoverAt (view.lanePoint (3840 + 480));
+            expect (nameOnSpot == "Snare" && nameOnNote == "Kick" && view.getHoverName().isEmpty(),
+                    "the name of the instrument shows next to the place under the mouse");
+
+            // 넣기 → 되돌리기 → 다시 하기
+            view.onSpotClicked (240, -3);
+            expect (has (240, "kick") && scores.getCurrent()->notes.size() == notesBefore + 1 && scores.canUndo(), "clicking an empty cell puts a note there");
+            page.undo();
+            expect (! has (240, "kick") && scores.canRedo() && ! scores.canUndo(), "undo takes it out");
+            page.shortcutPressed (juce::KeyPress ('y', juce::ModifierKeys::ctrlModifier, 0));
+            expect (has (240, "kick") && ! scores.canRedo(), "Ctrl+Y puts it back");
+
+            // 빼기
+            view.onNoteClicked (hvd::findNote (*scores.getCurrent(), 240, "kick"));
+            expect (! has (240, "kick") && scores.getCurrent()->notes.size() == notesBefore, "clicking a note takes it out");
+
+            // 휠: 같은 자리의 다른 소리로. 오른쪽 단추: 세기 표시. 끌기: 옆 칸으로.
+            view.onNoteWheeled (hvd::findNote (*scores.getCurrent(), 480, "hihat_closed"), 1);
+            expect (has (480, "hihat_half") && ! has (480, "hihat_closed"), "the wheel over a note changes it to the next sound of its place");
+
+            // 음표 메뉴가 하는 일: 세기 표시, 꾸밈음, 나눠 치기, 같은 자리의 다른 소리 (메뉴는 띄우지 않고 그 일을 부른다)
+            const auto snare = hvd::findNote (*scores.getCurrent(), 960, "snare");
+            const auto flagsOf = [&scores] (int note) { return static_cast<int> (scores.getCurrent()->notes[static_cast<std::size_t> (note)].flags); };
+            constexpr auto marks = hvd::ScoreNote::accent | hvd::ScoreNote::flam | hvd::ScoreNote::roll;
+            page.setNoteDynamics (snare, hvd::NoteDynamics::accent);
+            expect (snare >= 0 && (flagsOf (snare) & hvd::ScoreNote::accent) != 0, "the note menu marks a note as an accent");
+            page.setNoteGrace (snare, hvd::NoteGrace::flam);
+            page.setNoteRoll (snare, hvd::NoteRoll::roll);
+            expect ((flagsOf (snare) & marks) == marks, "the note menu puts a flam and a roll on a note");
+
+            {
+                // 그 음표가 내는 타격: 꾸밈음 하나, 다음 음표까지를 잘게 나눈 롤. 악센트라 1보다 세다.
+                auto numStrokes = 0, numGrace = 0;
+                auto loudest = 0.0f;
+
+                for (const auto& stroke : hvd::strokesOf (*scores.getCurrent()))
+                {
+                    if (stroke.note == snare)
+                    {
+                        ++numStrokes;
+                        numGrace += stroke.grace ? 1 : 0;
+                        loudest = std::max (loudest, stroke.velocity);
+                    }
+                }
+
+                report << "a marked note: " << numStrokes << " strokes, " << numGrace << " grace, loudest " << juce::String (loudest, 3) << "\n";
+                expect (numStrokes >= 3 && numGrace == 1 && loudest > 1.0f, "a note with an accent, a flam and a roll plays a grace note and the roll, louder");
+            }
+
+            page.setNoteRoll (snare, hvd::NoteRoll::none);
+            page.setNoteGrace (snare, hvd::NoteGrace::none);
+            page.setNoteDynamics (snare, hvd::NoteDynamics::normal);
+            expect ((flagsOf (snare) & marks) == 0, "the note menu takes the marks off again");
+
+            page.setNotePad (hvd::findNote (*scores.getCurrent(), 480, "hihat_half"), "hihat_open");
+            expect (has (480, "hihat_open") && ! has (480, "hihat_half"), "the note menu picks another sound of the same place");
+            page.removeNote (hvd::findNote (*scores.getCurrent(), 480, "hihat_open"));
+            expect (! has (480, "hihat_open"), "the note menu deletes a note");
+            page.undo();
+
+            // 크레센도: 오선 아래의 세기 띠를 끌면 놓이고, 오른쪽 단추는 뒤집고, 누르면 지운다.
+            {
+                const auto hairpins = [&scores] { return scores.getCurrent()->hairpins; };
+                const auto before = hairpins().size();    // 보기 악보에 이미 놓인 것들 (뒤쪽 마디에 있다)
+                expect (view.hairpinAt (view.lanePoint (3840 + 480)) == -1 && view.noteAt (view.lanePoint (3840 + 480)) == -1,
+                        "the lane under the staff is not a place for notes");
+
+                view.onHairpinDrawn (3840, 3840 + 1920, true);
+                page.tick();
+                expect (hairpins().size() == before + 1 && hairpins()[0].from == 3840 && hairpins()[0].to == 5760 && hairpins()[0].louder
+                            && view.hairpinAt (view.lanePoint (3840 + 480)) == 0 && view.hairpinAt (view.lanePoint (5760 + 480)) == -1
+                            && view.hairpinAt (view.pointOf (3840 + 480, 1)) == -1,
+                        "dragging along the lane puts a crescendo there, and the view finds it under the mouse");
+
+                // 그 구간의 타격은 여리게 시작한다
+                auto softest = 2.0f;
+
+                for (const auto& stroke : hvd::strokesOf (*scores.getCurrent()))
+                    if (const auto at = scores.getCurrent()->notes[static_cast<std::size_t> (stroke.note)].tick; at >= 3840 && at < 5760)
+                        softest = std::min (softest, stroke.velocity / std::max (0.01f, scores.getCurrent()->notes[static_cast<std::size_t> (stroke.note)].velocity));
+
+                expect (softest < 0.5f, "notes under a crescendo start softer");
+
+                view.onHairpinRightClicked (0);
+                expect (hairpins().size() == before + 1 && ! hairpins()[0].louder, "the right button turns it into a decrescendo");
+                page.tick();
+                expect (page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid(), "the score page draws a hairpin");
+                view.onHairpinClicked (0);
+                expect (hairpins().size() == before, "clicking a hairpin takes it away");
+            }
+
+            // 여섯잇단 칸
+            view.setGrid (6);
+            expect (view.spotAt (view.pointOf (160, 1), tick, step) && tick == 160 && step == 1, "with the sextuplet grid the cells are sixths of a beat");
+            view.setGrid (4);
+
+            view.onNoteDragged (hvd::findNote (*scores.getCurrent(), 960, "snare"), 1200);
+            expect (has (1200, "snare") && ! has (960, "snare"), "dragging a note sideways moves it to that cell");
+
+            // 애매한 음표를 차례로 본다: 보기 악보에는 셋이 있다 (서른두째 마디). 짚은 음표가 차례로 바뀌고 끝에서 처음으로 돈다.
+            {
+                const auto isUncertain = [&scores] (int note)
+                {
+                    return note >= 0 && (scores.getCurrent()->notes[static_cast<std::size_t> (note)].flags & hvd::ScoreNote::uncertain) != 0;
+                };
+
+                page.tick();
+                page.goToNextUncertain();
+                const auto one = view.getFocusNote();
+                page.goToNextUncertain();
+                const auto two = view.getFocusNote();
+                page.goToNextUncertain();
+                const auto three = view.getFocusNote();
+                page.goToNextUncertain();
+                expect (isUncertain (one) && isUncertain (two) && isUncertain (three) && one < two && two < three
+                            && view.getFocusNote() == one && view.getFirstRow() == 7,
+                        "the uncertain notes are visited one after another, and the view goes to their bar");
+
+                // 이 칸이 맞다고 못박으면 애매한 음표가 아니다
+                page.confirmNote (one);
+                page.tick();
+                expect (! isUncertain (one) && view.getFocusNote() == -1, "an uncertain note can be confirmed where it is");
+                page.undo();
+                page.tick();
+            }
+
+            // 마디: 고르기 → 복사 → 붙이기 → 되풀이 → 비우기
+            const auto sameBars = [&scores] (int a, int b, int count)
+            {
+                const auto one = hvd::copyBars (*scores.getCurrent(), a, count), other = hvd::copyBars (*scores.getCurrent(), b, count);
+                auto same = one.notes.size() == other.notes.size() && ! one.notes.empty();
+
+                for (std::size_t i = 0; i < one.notes.size() && same; ++i)
+                    same = one.notes[i].tick == other.notes[i].tick && one.notes[i].pad == other.notes[i].pad && one.notes[i].flags == other.notes[i].flags;
+
+                return same;
+            };
+
+            auto firstBar = -1, lastBar = -1;
+            view.selectBars (0, 1);
+            page.copyBars();
+            view.selectBars (4, 4);
+            page.pasteBars();
+            expect (sameBars (0, 4, 2) && view.getSelectedBars (firstBar, lastBar) && firstBar == 4 && lastBar == 5,
+                    "copied bars are pasted from the chosen bar on, and the pasted bars are chosen");
+            page.repeatBars();
+            expect (sameBars (4, 6, 2) && view.getSelectedBars (firstBar, lastBar) && firstBar == 6 && lastBar == 7, "repeat puts the chosen bars once more right after them");
+            page.clearBars();
+            expect (hvd::copyBars (*scores.getCurrent(), 6, 2).notes.empty() && scores.getCurrent()->barCount() == 48, "clear empties the chosen bars");
+            page.shortcutPressed (juce::KeyPress ('z', juce::ModifierKeys::ctrlModifier, 0));
+            expect (sameBars (4, 6, 2), "Ctrl+Z brings them back");
+
+            // 마디 넣기: 고른 마디 앞에 그만큼의 빈 마디가 생기고 뒤의 것들이 밀린다. 고른 자리(새 빈 마디)는 그대로다.
+            {
+                const auto barsBefore = scores.getCurrent()->barCount();
+                const auto moved = hvd::copyBars (*scores.getCurrent(), 2, 2);
+                const auto sameAs = [&scores, &moved] (int bar)
+                {
+                    const auto now = hvd::copyBars (*scores.getCurrent(), bar, 2);
+                    auto same = now.notes.size() == moved.notes.size() && ! now.notes.empty();
+
+                    for (std::size_t i = 0; i < now.notes.size() && same; ++i)
+                        same = now.notes[i].tick == moved.notes[i].tick && now.notes[i].pad == moved.notes[i].pad;
+
+                    return same;
+                };
+
+                view.selectBars (2, 3);
+                page.insertBars();
+                expect (scores.getCurrent()->barCount() == barsBefore + 2 && hvd::copyBars (*scores.getCurrent(), 2, 2).notes.empty() && sameAs (4)
+                            && view.getSelectedBars (firstBar, lastBar) && firstBar == 2 && lastBar == 3,
+                        "insert puts empty bars before the chosen bars and keeps them chosen");
+
+                page.removeBars();
+                expect (scores.getCurrent()->barCount() == barsBefore && sameAs (2) && ! view.getSelectedBars (firstBar, lastBar),
+                        "remove takes the chosen bars out and the later bars move up");
+                view.selectBars (6, 7);
+            }
+
+            // 아무것도 바꾸지 않는 고치기는 저장하지 않는다
+            const auto serial = scores.getSerial();
+            session.changeScore ([] (hvd::Score&) {});
+            view.onSpotClicked (240, 0);    // 찍을 수 없는 자리
+            expect (scores.getSerial() == serial, "an edit that changes nothing is not saved");
+
+            // 편집 중의 그림 (고른 마디의 바탕, 테두리)
+            expect (page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid(), "the score page draws while editing");
+
+            // Esc: 고른 마디를 풀고, 한 번 더 누르면 편집을 마친다
+            expect (page.escapePressed() && ! view.getSelectedBars (firstBar, lastBar) && page.isEditing(), "Esc lets go of the chosen bars");
+            expect (page.escapePressed() && ! page.isEditing() && ! page.escapePressed(), "Esc again ends editing");
+
+            // 템포가 중간에 바뀌는 곡: 고른 마디부터의 템포를 정한다. 그 앞은 그대로다. 구간 이름표도 고른 마디에 단다.
+            {
+                const auto barSeconds = [&scores] (int bar) { return scores.getCurrent()->secondsOfTick (static_cast<double> (bar) * 3840.0); };
+                const auto markAt = [&scores] (int bar)
+                {
+                    for (const auto& mark : scores.getCurrent()->marks)
+                        if (mark.bar == bar)
+                            return juce::String::fromUTF8 (mark.text.c_str());
+
+                    return juce::String();
+                };
+
+                view.selectBars (10, 11);
+                const auto eleventh = barSeconds (10);
+                page.setTempoFromSelection (90.0);
+                expect (scores.getCurrent()->tempo.getAnchors().size() == 2 && std::abs (barSeconds (10) - eleventh) < 1.0e-9
+                            && std::abs (barSeconds (11) - (eleventh + 4.0 * 60.0 / 90.0)) < 1.0e-9,
+                        "a tempo set from the chosen bar changes the tempo from there on and leaves the bars before it alone");
+
+                const auto bridge = juce::String::fromUTF8 ("다리");
+                page.setMarkOfSelection (bridge);
+                page.tick();
+                expect (markAt (10) == bridge && page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid(),
+                        "a section name is put on the chosen bar, and the page draws it with the tempo change");
+
+                page.setTempoFromSelection (0.0);
+                page.setMarkOfSelection ({});
+                expect (scores.getCurrent()->tempo.getAnchors().size() == 1 && markAt (10).isEmpty() && std::abs (barSeconds (11) - (eleventh + 2.0)) < 1.0e-9,
+                        "an empty tempo or name takes it away again");
+
+                // 박자표: 마디만 다시 센다 (48마디 × 4박 = 192박 → 3박씩 64마디).
+                page.setBeatsPerBar (3);
+                page.tick();
+                auto a = -1, b = -1;
+                const auto regrouped = scores.getCurrent()->beatsPerBar() == 3 && scores.getCurrent()->barCount() == 64 && ! view.getSelectedBars (a, b);
+                page.setBeatsPerBar (4);
+                page.tick();
+                expect (regrouped && scores.getCurrent()->beatsPerBar() == 4 && scores.getCurrent()->barCount() == 48,
+                        "the time signature regroups the bars, the notes stay where they sound");
+
+                // 겹박자: 6/8로 바꾸면 한 마디가 두 박(점4분음표)이고, 찍는 칸의 8분은 박의 3분의 1, 16분은 6분의 1이 된다.
+                page.setTimeSignature (2, true);
+                page.tick();
+                const auto sixEight = scores.getCurrent()->compound && scores.getCurrent()->beatsPerBar() == 2 && scores.getCurrent()->barCount() == 96
+                                   && view.getGrid() == 6 && page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid();
+                page.setTimeSignature (4, false);
+                page.tick();
+                expect (sixEight && ! scores.getCurrent()->compound && scores.getCurrent()->barCount() == 48 && view.getGrid() == 4,
+                        "a compound time signature (6/8) regroups the bars and changes the cells to write in");
+
+                // 한 줄의 마디 수: 줄이면 한 줄에 그만큼만 놓인다 (설정에 남는다). 한 줄 밖의 마디는 그 줄에서 찾아지지 않는다.
+                page.setBarsPerRow (2);
+                const auto twoBars = view.getBarsPerRow() == 2 && static_cast<int> (session.getSetting ("scoreBarsPerRow", 4)) == 2
+                                  && view.pointOf (2 * 3840, 1).y > view.pointOf (3840, 1).y + 20.0f
+                                  && page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid();
+                page.setBarsPerRow (4);
+                expect (twoBars && view.getBarsPerRow() == 4 && std::abs (view.pointOf (2 * 3840, 1).y - view.pointOf (3840, 1).y) < 0.5f,
+                        "the number of bars in a row can be changed");
+            }
+
+            // 새 악보: 곡 없는 빈 악보, 프로그램 템포, 여덟 마디
+            session.getEngine().setTempo (97.0f);
+            expect (session.newScore ("blank").isEmpty() && scores.getCurrentName() == "blank" && ! scores.getCurrent()->hasSong()
+                        && scores.getCurrent()->notes.empty() && scores.getCurrent()->barCount() == 8
+                        && std::abs (scores.getCurrent()->tempo.bpmAt (0.0) - 97.0) < 0.01 && ! session.isTrackOfScore(),
+                    "a new score is empty, has no song, and takes the program tempo");
+
+            // 좌우 방향키: 악보의 곡이 열려 있지 않으면 [자동연주]가 시작할 자리만 옮겨 간다 (그 마디가 보이게 줄도 넘어간다)
+            page.tick();
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::rightKey));
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::rightKey));
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::leftKey));
+            page.tick();
+            expect (view.getFirstRow() == 0 && session.stepScoreBar (1) == -1 && std::abs (page.getStartTick() - 3840.0) < 0.5,
+                    "the arrow keys move a bar at a time (with no song: the place to play from)");
+
+            // PageDown / PageUp: 구간 하나씩. 이름표가 없는 악보에서는 네 마디씩 간다.
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::pageDownKey));
+            const auto fifthBar = std::abs (page.getStartTick() - 4.0 * 3840.0) < 0.5;
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::pageUpKey));
+            expect (fifthBar && std::abs (page.getStartTick()) < 0.5 && session.stepScoreSection (1) == -1,
+                    "Page Down and Page Up move a section at a time (four bars with no section names)");
+
+            // Enter: 자동연주를 켜고 끈다 (스페이스는 드럼 키다).
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::returnKey));
+            const auto startedByEnter = session.isScoreAutoplaying();
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::returnKey));
+            expect (startedByEnter && ! session.isScoreAutoplaying(), "Enter starts and stops autoplay");
+        }
+
+        session.selectScore ({});
+        page.tick();
+        expect (page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid() && ! page.getScoreView().isVisible(),
+                "the score page draws with no score chosen");
+        expect (session.exportScoreAsPdf (root.getChildFile ("none.pdf")).isNotEmpty() && session.exportScoreAsImages (root.getChildFile ("none.png")).isNotEmpty()
+                    && ! root.getChildFile ("none.pdf").exists() && ! root.getChildFile ("none.png").exists(),
+                "with no score chosen there is nothing to put on paper, and it says so");
+        session.selectScore ("demo");
+
+        PlayPage play (session);
+        play.setSize (1100, 700);
+        play.tick();
+        expect (play.isScoreStripShown() && play.createComponentSnapshot (play.getLocalBounds(), true, 1.0f).isValid(),
+                "the play page shows two lines of the score while its song is open");
+        session.loadTrack (other);
+        play.tick();
+        expect (! play.isScoreStripShown(), "and hides them for another song");
+
+        // 받아 적기 버튼: 두 화면에 있다. 열린 곡이 고른 악보의 곡이 아니면 그 곡의 새 악보를 받아 적고,
+        // 그동안 악보 화면은 고른 악보(다른 곡의 것)를 감춘다. 어느 화면에서 눌러도 같은 받아 적기다.
+        const auto findButton = [] (juce::Component& parent, const juce::String& text) -> juce::TextButton*
+        {
+            for (auto* child : parent.getChildren())
+                if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->isVisible() && button->getButtonText() == text)
+                    return button;
+
+            return nullptr;
+        };
+
+        const auto recordText = juce::String::fromUTF8 ("받아 적기"), finishText = juce::String::fromUTF8 ("마치기");
+        auto* onPlay = findButton (play, recordText);
+        expect (onPlay != nullptr && onPlay->isEnabled() && findButton (page, recordText) != nullptr, "the play page and the score page have the button to write down");
+
+        if (onPlay != nullptr)
+        {
+            onPlay->onClick();
+            play.tick();
+
+            for (int i = 0; i < 12; ++i)
+                page.tick();
+
+            expect (session.getScoreRecordingKind() == Session::ScoreRecording::newForSong && session.getTrack().isPlaying()
+                        && findButton (play, finishText) == onPlay && findButton (page, finishText) != nullptr && ! page.getScoreView().isVisible()
+                        && page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid(),
+                    "pressed on the play page with another song open, it writes down a new score of that song; the score page hides the other score");
+
+            page.toggleRecording();
+            play.tick();
+            expect (! session.isScoreRecording() && ! session.getTrack().isPlaying() && findButton (play, recordText) == onPlay
+                        && page.getScoreView().isVisible() && scores.getCurrentName() == "demo",
+                    "pressed again on the score page it finishes; with nothing played no score is made");
+        }
+
+        session.loadTrack (song);
+
+        // 연주 화면의 [자동연주]: 악보의 곡이 열려 있으면 켜지고, 누르면 지금 자리부터 친다. 다른 곡이 열려 있으면 꺼진다.
+        play.tick();
+        const auto autoplayText = juce::String::fromUTF8 ("자동연주"), stopText = juce::String::fromUTF8 ("멈춤");
+        auto* autoplay = findButton (play, autoplayText);
+        expect (autoplay != nullptr && autoplay->isEnabled() && session.isTrackOfScore(),
+                "the play page has the autoplay button, enabled while the song of the score is open");
+
+        if (autoplay != nullptr)
+        {
+            autoplay->onClick();
+            play.tick();
+            const auto started = session.isScoreAutoplaying() && autoplay->getButtonText() == stopText;
+            autoplay->onClick();
+            play.tick();
+            expect (started && ! session.isScoreAutoplaying() && autoplay->getButtonText() == autoplayText, "it starts and stops autoplay");
+
+            session.loadTrack (other);
+            play.tick();
+            expect (! autoplay->isEnabled(), "and is disabled while another song is open");
+            session.loadTrack (song);
+        }
+
+        // 대신 칠 악기: 처음에는 전부. 화면에는 짧은 이름으로 보인다.
+        const auto kickAndSnare = hvd::voiceBit (hvd::ScoreVoice::kick) | hvd::voiceBit (hvd::ScoreVoice::snare);
+        expect (session.getAutoplayVoices() == hvd::allVoices
+                    && scorecontrols::voicesText (hvd::allVoices) == juce::String::fromUTF8 ("전부")
+                    && scorecontrols::voicesText (hvd::feetVoices) == juce::String::fromUTF8 ("발만")
+                    && scorecontrols::voicesText (hvd::handVoices) == juce::String::fromUTF8 ("손만")
+                    && scorecontrols::voicesText (hvd::voiceBit (hvd::ScoreVoice::kick)) == juce::String::fromUTF8 ("킥")
+                    && scorecontrols::voicesText (kickAndSnare) == juce::String::fromUTF8 ("악기 2")
+                    && scorecontrols::voicesText (0) == juce::String::fromUTF8 ("없음"),
+                "the instruments autoplay plays for you are all of them to begin with, and are named shortly");
+    }
+}
