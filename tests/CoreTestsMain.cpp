@@ -13,7 +13,8 @@
 // --quantize는 정박 보정(hvd::quantizeHits)의 결과를 글 악보로 본다. 타격 파일은 한 줄에 "초 패드 세기 [gen]"
 // (gen은 이어서 낸 타격)이고, "tempo <BPM> <첫 박의 초>" 줄이 없으면 사람이 친 타격에서 템포를 찾는다.
 // "division <칸 수>" 줄로 박의 칸 수(기본 4)를 정한다.
-// 첫 줄: bpm firstBeat notes uncertain merged leanMs
+// 첫 줄: bpm firstBeat notes uncertain merged leanMs, 이어서 division과 다른 칸 수로 놓은 박의 수
+//   (3칸, 4칸, 3칸 가운데 이어진 줄을 보고 바꾼 것, 8칸, 6칸)
 // 이어서 마디마다 악기 묶음별 한 줄. 박 사이는 빈칸이고 박은 조판과 같은 칸 수(16분음표 넷, 셋잇단이면 셋)로 적는다:
 //   x 음표, o 고스트, f 플램, r 뒤따르는 타격이 있는 음표, ? 애매한 음표, . 없음
 
@@ -123,8 +124,9 @@ int quantizeFile (const std::filesystem::path& path)
     }
 
     const auto result = hvd::quantizeHits (hits, tempo, options);
-    std::printf ("%.4f %.4f %d %d %d %.2f\n", tempo.bpmAt (0.0), tempo.secondsAt (0.0), static_cast<int> (result.notes.size()),
-                 result.numUncertain, result.numMerged, result.leanMs);
+    std::printf ("%.4f %.4f %d %d %d %.2f  %d %d %d %d %d\n", tempo.bpmAt (0.0), tempo.secondsAt (0.0), static_cast<int> (result.notes.size()),
+                 result.numUncertain, result.numMerged, result.leanMs,
+                 result.numTripletBeats, result.numStraightBeats, result.numRunBeats, result.numThirtySecondBeats, result.numSextupletBeats);
 
     if (result.notes.empty())
         return 0;

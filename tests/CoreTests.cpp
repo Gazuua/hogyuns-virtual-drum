@@ -5397,7 +5397,7 @@ struct JitteredPlaying
     std::vector<hvd::ScoreNote> expected;    // 틱과 패드만 쓴다
 };
 
-/** 정박 보정: 박마다 다른 칸 수로 놓기 (셋잇단 느낌 곡의 곧은 박, 촘촘한 줄). */
+/** 정박 보정: 박마다 다른 칸 수로 놓기 (셋잇단 느낌 곡의 곧은 박, 촘촘한 줄, 이어진 셋잇단 줄). */
 void testQuantizeBeatCells()
 {
     // 그 박을 조판이 몇 칸으로 그리는지
@@ -5503,6 +5503,7 @@ void testQuantizeBeatCells()
 
     // 새 규칙을 모두 끈 것: 박의 칸 수는 전처럼 곧은 곡의 셋잇단 박만 박마다 가린다.
     hvd::QuantizeOptions before;
+    before.allowTripletRuns = false;
     before.allowStraight = false;
     before.allowFinerCells = false;
 
@@ -5520,7 +5521,7 @@ void testQuantizeBeatCells()
     // 새 규칙이 칸 수를 바꾼 박
     const auto numChanged = [] (const hvd::QuantizeResult& result)
     {
-        return result.numStraightBeats + result.numThirtySecondBeats + result.numSextupletBeats;
+        return result.numRunBeats + result.numStraightBeats + result.numThirtySecondBeats + result.numSextupletBeats;
     };
 
     // 평범한 한 마디: 하이햇은 짝수 마디에 8분음표, 홀수 마디에 16분음표. 킥과 스네어, 스네어 고스트, 16분음표 엇박의 킥,
@@ -5785,6 +5786,61 @@ void testQuantizeBeatCells()
 
         // 55% 늦으면 가장 가까운 칸은 하나 뒤지만, 처음과 끝이 바탕 칸에 오는 쪽으로 놓고 애매한 음표로 표시한다.
         CHECK (onTheCells (rollAt (0.55)) && rollAt (0.55).numUncertain == 4);
+    }
+    // 10. 빠른 곡의 셋잇단 필인 (185 BPM: 박의 1/3 자리와 16분음표 자리가 27ms 사이, 흔들림 10ms). 두 박(음표 여섯)씩 이어진다.
+    //    박마다 보면 3칸으로 못 가는 박이 남지만, 줄로 이어 보면 더 많이 3칸으로 간다.
+    {
+        JitteredPlaying played (185.0, 0.5, 0.010, 9001u);
+
+        for (int bar = 0; bar < 16; ++bar)
+        {
+            played.addGroove (bar, 2);
+
+            for (int i = 0; i < 6; ++i)
+                played.add (static_cast<std::int64_t> (bar) * 3840 + 1920 + i * 320, i < 3 ? "snare" : i < 5 ? "tom_high" : "tom_floor");
+        }
+
+        played.addGroove (16);
+
+        auto byBeat = hvd::QuantizeOptions();
+        byBeat.allowTripletRuns = false;
+
+        const auto result = hvd::quantizeHits (played.hits, played.tempo);
+        const auto old = hvd::quantizeHits (played.hits, played.tempo, byBeat);
+
+        std::printf ("  two-beat triplet fills at 185 BPM: %d of 32 beats in three cells looking at each beat, %d with runs (%d by runs); notes in place %d -> %d of %d\n",
+                     old.numTripletBeats, result.numTripletBeats, result.numRunBeats, played.numInPlace (old), played.numInPlace (result),
+                     static_cast<int> (played.expected.size()));
+        CHECK (old.numRunBeats == 0 && old.numTripletBeats < 32 && result.numTripletBeats > old.numTripletBeats
+                   && result.numRunBeats == result.numTripletBeats - old.numTripletBeats);
+        CHECK (played.numInPlace (result) > played.numInPlace (old));
+        CHECK (result.numThirtySecondBeats == 0 && result.numSextupletBeats == 0);
+    }
+
+    // 빠른 곡에서 16분음표 엇박(e, a)만 치는 박은 셋잇단 자리와 가장 헷갈린다: 흔들림 10ms에서는 줄로도 셋잇단으로 가지 않는다.
+    for (const auto bpm : { 170.0, 190.0, 205.0 })
+    {
+        JitteredPlaying played (bpm, 0.3, 0.010, 104729u);
+
+        for (int bar = 0; bar < 32; ++bar)
+        {
+            const auto start = static_cast<std::int64_t> (bar) * 3840;
+
+            for (int i = 0; i < 4; ++i)
+                played.add (start + i * 240, "hihat_closed", 0.9f);
+
+            played.add (start, "kick");
+
+            for (int beat = 1; beat < 4; ++beat)
+            {
+                played.add (start + beat * 960, beat == 2 ? "kick" : "snare");
+                played.add (start + beat * 960 + 240, beat == 3 ? "tom_high" : "kick");
+                played.add (start + beat * 960 + 720, beat == 3 ? "tom_floor" : "kick");
+            }
+        }
+
+        const auto result = hvd::quantizeHits (played.hits, played.tempo);
+        CHECK (result.numRunBeats == 0 && result.numThirtySecondBeats == 0 && result.numSextupletBeats == 0);
     }
 }
 

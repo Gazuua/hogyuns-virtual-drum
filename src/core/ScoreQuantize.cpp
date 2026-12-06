@@ -348,7 +348,9 @@ struct RunKind
     bool finer = false;                  // 바탕 칸보다 촘촘한 칸 (32분음표, 여섯잇단): 지금 놓인 칸으로는 담기지 않을 때만 놓는다
 };
 
-// 촘촘한 줄
+// 곧은 곡(division 4)의 셋잇단 줄과 촘촘한 줄.
+// 셋잇단 줄은 16분음표의 간격(셋잇단 칸의 75%)과 8분음표의 간격(150%)이 끼지 않게 좁게 본다.
+constexpr RunKind tripletRun { 3, 6, 0.8, 1.25, 0.15, false };
 constexpr RunKind finerRun (int cells) noexcept    { return { cells, 4, 0.6, 1.4, 0.2, true }; }
 
 /** 찾은 줄 하나. */
@@ -462,7 +464,7 @@ bool overflows (const std::vector<Stroke>& strokes, std::span<const Event> event
     return false;
 }
 
-/** 줄로 볼 만한지 (ScoreQuantize.h의 2-2, 2-3). 볼 만하면 run의 middle과 off를 채운다.
+/** 줄로 볼 만한지 (ScoreQuantize.h의 2-2 ~ 2-4). 볼 만하면 run의 middle과 off를 채운다.
     줄의 끝 사건이 나머지가 정하는 자리에서 칸의 30% 넘게 벗어나 있으면 그 사건은 줄에서 뺀다
     (줄이 내려앉는 박에 함께 친 심벌이 어긋난 것처럼, 줄의 다음 칸이 아니라 따로 놓일 타격이다). */
 bool fits (const std::vector<Stroke>& strokes, Run& run, const RunKind& kind, int division)
@@ -889,9 +891,20 @@ QuantizeResult quantizeHits (const std::vector<PlayedHit>& hits, const TempoMap&
     {
         std::vector<Run> runs;
 
+        // 곧은 곡의 셋잇단 줄
+        if (division == 4 && options.allowTriplets && options.allowTripletRuns)
+        {
+            findRuns (strokes, tripletRun, division, runs);
+            result.numRunBeats = placeRuns (strokes, runs, division, cellsOfBeats);
+        }
+
+        for (auto& stroke : strokes)
+            stroke.followCells = stroke.cells;
+
         // 촘촘한 줄: 32분음표와 여섯잇단
         if (options.allowFinerCells)
         {
+            runs.clear();
             findRuns (strokes, finerRun (8), division, runs);
             findRuns (strokes, finerRun (6), division, runs);
             placeRuns (strokes, runs, division, cellsOfBeats);
