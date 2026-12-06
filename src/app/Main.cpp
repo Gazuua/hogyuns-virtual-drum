@@ -323,7 +323,8 @@ void DrumApplication::initialise (const juce::String&)
     // hover(악보를 고치는 중에 마우스를 빈 칸에 올린 모습), loop(--track의 곡에 구간 반복), toast(창 없는 알림 하나), lamp(윗줄 상태 등: 받아 적는 중과 하나 더), countin(상태 등: 한 마디 세는 중), making(상태 등: 영상 만드는 중),
     // metronome(메트로놈 켬), settings · shortcuts(메인 화면 대신 설정 창의 소리 장치 칸 · 단축키 칸),
     // effects(믹서의 이펙트 칸 펼침), pick(연습 기록의 흐름 그래프에서 구간 고름), samples(킷 화면 샘플 카드의 파일 목록 펼침),
-    // pedal(풋스위치를 등록해 둔 모습. 설정은 남지 않는다).
+    // pedal(풋스위치를 등록해 둔 모습. 설정은 남지 않는다),
+    // 악보 화면의 bars(다섯째 · 여섯째 마디를 고름), uncertain(첫 애매한 음표를 짚음), tempofix([박자 고치기] 작은 창), record(받아 적는 중).
     // --page components는 무대 2 부품 모음이다 (세션 없이 그린다).
     // --score <demo|악보 파일>은 그 악보를 고른다. demo는 보기 악보이고 --track의 곡에 이어진다. 악보 파일은 사본을 쓰고,
     // --track을 주지 않으면 그 악보의 곡을 연다. 주지 않으면 악보가 없는 화면이다 (사용자의 악보 폴더는 읽지 않는다).

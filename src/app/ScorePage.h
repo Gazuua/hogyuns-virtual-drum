@@ -14,7 +14,8 @@
 #include "Ui.h"
 #include "core/ScoreEdit.h"
 
-/** 악보 화면. 위에서부터 악보 고르기(목록, 복제, 되돌리기), 도구 줄, 오선 악보, 반주 줄이다.
+/** 악보 화면. 위에서부터 문서 줄(악보 목록 · 복제 · 백업 · ⋯, 템포 · 박자표 · 마디 · 음표, [애매한 음표 n ‹ ›], [영상 만들기 | 가로 ▾]),
+    보면대(위에 도구 줄이나 편집 막대, 아래에 오선 악보와 오른쪽의 위치 막대), 반주 줄이다.
 
     악보는 곡을 틀고 친 연주에서 만든다 ([연주 가져오기] → importTakeAsScore). [자동연주]를 누르면 드럼이 악보대로 치고
     (Session::playScore), 반주 줄의 [재생]은 곡만 틀어 재생선만 간다. 악보의 마디를 누르면 그 마디로 간다.
@@ -23,9 +24,11 @@
     열린 곡이 고른 악보의 곡이 아니면 그 곡의 새 악보를, 곡 없는 빈 악보면 친 것에서 박자를 찾아 그 악보를 만든다
     (Session::getScoreRecordingTarget). 연주 화면에도 같은 버튼이 있다 (ScoreControls).
 
+    [박자 고치기]는 작은 창이다: 템포 절반 · 두 배, 마디줄 한 박 일찍 · 늦게, 되돌리기 (가져온 악보의 박이 어긋났을 때).
+
     [편집]을 켜면 도구 줄이 편집 막대로 바뀌고 악보를 눌러 고친다: 빈 자리를 누르면 음표가 들어가고(소리가 난다),
-    음표를 누르면 빠진다. 음표 위에서 휠을 돌리면 같은 자리의 다른 소리로, 오른쪽 단추는 음표 메뉴를 연다
-    (소리, 보통·악센트·고스트, 플램·드래그, 더블·롤, 삭제). 음표를 옆으로 끌면 옆 칸으로 옮겨진다.
+    음표를 누르면 빠진다. 음표 위에서 Alt+휠을 돌리면 같은 자리의 다른 소리로(휠만 돌리면 넘긴다), 오른쪽 단추는 음표 메뉴를 연다
+    ([이 칸이 맞음], 소리, 보통·악센트·고스트, 플램·드래그, 더블·롤, 삭제). 음표를 옆으로 끌면 옆 칸으로 옮겨진다.
     오선 아래의 세기 띠를 옆으로 끌면 크레센도·디크레센도가 놓인다. 줄 위쪽의 마디 번호 띠를 누르거나 끌어 마디를 고르고
     복사·붙이기·되풀이·비우기, 마디 넣기·빼기를 한다 (오른쪽 단추나 [마디]의 메뉴). Ctrl+Z / Ctrl+Y로 되돌리고 다시 한다.
 */
@@ -56,6 +59,7 @@ public:
 
     /** [자동연주] / [멈춤]. */
     void togglePlay();
+    void togglePlayFromSelection();    // 고른 마디부터 자동연주 (보기 중 마디 메뉴의 [여기부터 자동연주])
 
     /** [받아 적기] / [마치기]. 악보에 더할 때는 고른 마디(없으면 재생선)부터 튼다. */
     void toggleRecording();
@@ -98,6 +102,14 @@ public:
     /** 다음 애매한 음표로 간다: 그 마디가 보이게 넘기고 음표를 고리로 짚는다 (끝까지 갔으면 처음부터).
         애매한 음표는 칸의 경계 가까이에서 쳐서 옆 칸일 수 있는 것이다. 옆 칸으로 끌거나 confirmNote로 못박는다. */
     void goToNextUncertain();
+    void goToPreviousUncertain();    // 앞의 애매한 음표로 (처음에서는 끝으로)
+
+    /** 곡 없는 빈 악보를 이름을 묻지 않고 만들고 편집을 켠다 ("새 악보", 겹치면 "새 악보 2"). */
+    void createNewScore();
+
+    /** [박자 고치기] 작은 창을 연다 / 열려 있는지. */
+    void openTempoFix();
+    bool isTempoFixOpen() const;
 
     /** 애매한 음표를 이 칸이 맞다고 못박는다 (음표 메뉴의 [이 칸이 맞음]). */
     void confirmNote (int note);
@@ -124,7 +136,16 @@ public:
     void undo();
     void redo();
 
+    /** 음표 메뉴 (편집 중 음표의 오른쪽 단추): [이 칸이 맞음](애매한 음표만, 맨 위), 소리 ▸, 보통 · 악센트 · 고스트, 플램 · 드래그 · 더블 · 롤, 삭제.
+        마디 메뉴 (번호 띠의 오른쪽 단추, [마디 ▾]): 편집 중이면 고치기, 아니면 여기부터 자동연주 · 구간 반복 · 구간 영상 · 복사. 검사가 항목을 본다. */
+    juce::PopupMenu makeNoteMenu (int note);
+    juce::PopupMenu makeBarMenu();
+
     ScoreView& getScoreView() noexcept    { return scoreView; }
+    void updateButtonsForCheck()          { updateButtons(); }    // 검사: tick을 기다리지 않고 버튼을 지금 상태로
+    ScoreToolbar& getToolbar() noexcept   { return toolbar; }
+    ScoreEditBar& getEditBar() noexcept   { return editBar; }
+    scorecontrols::AutoplayButton& getAutoplayButton() noexcept    { return playButton; }
 
     /** 악보의 곡이 열려 있지 않을 때 [자동연주]가 시작할 자리(틱): 누른 마디, 방향키로 옮긴 마디. */
     double getStartTick() const noexcept  { return cursorTick; }
@@ -132,17 +153,46 @@ public:
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override    { refresh(); }
 
+    /** 위치 막대: 악보 칸 오른쪽의 얇은 세로 막대. 악보 전체에서 보이는 줄, 구간 이름표, 재생선의 자리를 보이고 끌어서 넘긴다. */
+    class RowScroller final : public juce::Component,
+                              public juce::SettableTooltipClient
+    {
+    public:
+        explicit RowScroller (ScoreView& viewToFollow);
+
+        void setMarks (std::vector<int> rowsWithNames);    // 구간 이름표가 있는 줄
+        void setPlayheadRow (double row);                  // 재생선이 있는 줄 (음수면 없음)
+        bool isNeeded() const;                             // 한 번에 다 보이지 않을 때만
+
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+
+    private:
+        void scrollTo (float y);
+
+        ScoreView& view;
+        std::vector<int> marks;
+        double playheadRow = -1.0;
+    };
+
     DocumentBar::Source makeDocumentSource();
     void refresh();
     void updateButtons();
     void showTakeMenu();
-    void promptNewScore();
     void toggleLoop();
     void promptTempo();
     void promptMark();
     void showNoteMenu (int note);
     void applyGrid();    // 고른 칸 버튼을 악보의 박자(홑박자·겹박자)에 맞는 칸 수로 그림에 알린다
     void showBarMenu (bool atMouse);
+    void showVideoMenu();
+    void focusUncertain (int note);     // 그 애매한 음표의 마디로 가서 짚는다
+    void updateRowMarks();
+    void layoutDocumentRow (juce::Rectangle<int> row);
+    void layoutStand();
+    int startBarForTools() const;    // 자동연주 · 받아 적기가 시작할 마디: 고른 마디, 없으면 재생선 (악보의 곡이 열려 있지 않으면 누른 마디)
+    double startTickForTools() const;
 
     /** 패드가 메뉴에 보일 이름: 지금 킷의 이름, 킷에 없으면 id. */
     juce::String padLabel (const std::string& pad) const;
@@ -163,21 +213,29 @@ private:
     Session& session;
     std::unique_ptr<DocumentBar> documents;
 
-    // 윗줄: [영상 만들기] [세로] ... 템포 · 마디 수 · 음표 수 [애매한 음표 n]
-    juce::TextButton videoButton;
-    juce::ToggleButton portraitToggle;
-    juce::Label infoLabel, emptyLabel;
-    juce::TextButton uncertainButton;   // "애매한 음표 3": 누르면 다음 애매한 음표로 간다
-    int numUncertain = 0;
+    // 문서 줄: 악보 목록 · 복제 · 백업 · ⋯ | 템포 · 박자표 · 마디 · 음표  [⚠ 애매한 음표 n | ‹ ›] ... [영상 만들기 | 가로 ▾]
+    juce::Label infoLabel;
+    juce::String infoFull, infoShort;    // 정보 글: 다 적은 것, 음표 수를 뺀 것 (좁을 때)
+    juce::Rectangle<int> documentRow;
+    ui::Chip uncertainChip { ui::Chip::Kind::warning };    // 누르면 다음 애매한 음표로, ‹ ›로 앞뒤
+    int numUncertain = -1;
+    ui::SplitButton videoButton;
+    int infoDivider = -1;           // 문서 줄의 나눔선 x (paint)
 
-    // 도구 줄: 왼쪽에 [자동연주] [대신 칠 악기], 나머지는 편집 중이 아니면 도구 줄, 편집 중이면 편집 막대
-    juce::TextButton playButton, voicesButton;
+    // 보면대: 위에 [자동연주 | 악기 ▾]와 도구 줄(편집 중이면 편집 막대), 아래에 악보와 위치 막대
+    scorecontrols::AutoplayButton playButton { session };
     ScoreToolbar toolbar { session };
     ScoreEditBar editBar;
+    juce::Component::SafePointer<juce::CallOutBox> tempoFixBox;    // [박자 고치기] 작은 창 (열려 있는 동안)
+
+    // 악보가 없을 때: 보면대 가운데에 할 일과 [새 악보] · [연주 가져오기]
+    juce::Label emptyTitle, emptyLabel;
+    juce::TextButton newScoreButton, emptyImportButton;
 
     ScoreView scoreView;
+    RowScroller rowScroller { scoreView };
     TrackStrip trackStrip { session };
-    juce::Rectangle<int> sheet;             // 악보를 놓은 칸
+    juce::Rectangle<int> stand, standHead, sheet;    // 보면대, 그 위의 도구 줄 띠, 악보를 놓은 칸
 
     std::vector<PracticeTake> menuTakes;    // [연주 가져오기] 메뉴에 올린 연주들
     hvd::ScoreClip clip;                    // 복사해 둔 마디들
@@ -188,6 +246,10 @@ private:
     double cursorTick = 0.0;                // 악보의 곡이 열려 있지 않을 때 [자동연주]가 시작할 자리 (누른 마디)
     double shownTick = -1.0e9;              // 지난 tick에 보인 재생선의 자리
     int tickCount = 0;
+    bool videoStartedHere = false;          // 이 화면에서 시작한 영상 (다 되면 알린다)
+    int videoPortraitShown = -1;            // [영상 만들기 | ▾]에 보인 방향 (1 세로, 0 가로, -1 아직)
+    bool tempoFixShown = false;             // 지난 tick에 [박자 고치기] 창이 열려 있었는지
+    int layoutKey = -1;                     // 지난번 배치 때 보이던 부품들 (바뀌면 다시 놓는다)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ScorePage)
 };

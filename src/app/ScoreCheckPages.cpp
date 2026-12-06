@@ -266,6 +266,83 @@ void checkScorePages (ScoreCheckContext& context)
         expect (scores.getCurrent()->barCount() == 49, "the bar line button moves the bar lines");
         page.shiftBarLines (-1);
 
+        // 버튼은 화면 바로 아래에 있지 않을 수 있다 (도구 줄 · 작은 창의 부품 안). 보이는 것만 찾는다.
+        const std::function<juce::TextButton* (juce::Component&, const juce::String&)> findButton = [&findButton] (juce::Component& parent, const juce::String& text) -> juce::TextButton*
+        {
+            for (auto* child : parent.getChildren())
+            {
+                if (! child->isVisible())
+                    continue;
+
+                if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->getButtonText() == text)
+                    return button;
+
+                if (auto* inside = findButton (*child, text))
+                    return inside;
+            }
+
+            return nullptr;
+        };
+
+        const auto press = [&findButton] (juce::Component& parent, const char* text)
+        {
+            auto* button = findButton (parent, juce::String::fromUTF8 (text));
+
+            if (button == nullptr || ! button->isEnabled() || button->onClick == nullptr)
+                return false;
+
+            button->onClick();
+            return true;
+        };
+
+        // [박자 고치기] 작은 창: 템포 두 배 · 절반, 마디줄 한 박 늦게 · 일찍, 되돌리기. 누를 때마다 머리 글이 바뀌고 창은 그대로다.
+        {
+            TempoFixPanel fix (session);
+            fix.setSize (fix.getWidth(), fix.getHeight());
+            fix.onScaleTempo = [&page] (double factor) { page.scaleTempo (factor); };
+            fix.onShiftBarLines = [&page] (int beats) { page.shiftBarLines (beats); };
+            fix.onUndo = [&page] { page.undo(); };
+
+            const auto firstSummary = fix.getSummary();
+            const auto doubled = press (fix, "두 배") && std::abs (scores.getCurrent()->tempo.bpmAt (0.0) - 240.0) < 1.0e-6 && fix.getSummary().startsWith ("240 BPM");
+            const auto undone = press (fix, "되돌리기") && std::abs (scores.getCurrent()->tempo.bpmAt (0.0) - 120.0) < 1.0e-6 && fix.getSummary() == firstSummary;
+            const auto firstDownbeat = [&scores]
+            {
+                // 곡의 처음(0초) 뒤 첫 마디줄의 자리 (작은 창의 "첫 박"과 같은 셈)
+                const auto* now = scores.getCurrent();
+                const auto bar = std::max (0.0, std::ceil (now->tickOfSeconds (0.0) / now->ticksPerBar() - 1.0e-9));
+                return now->secondsOfTick (bar * now->ticksPerBar());
+            };
+            const auto firstBeat = firstDownbeat();
+            const auto barsBefore = scores.getCurrent()->barCount();
+            const auto later = press (fix, "한 박 늦게");
+            const auto movedLater = firstDownbeat() > firstBeat + 0.4;
+            press (fix, "되돌리기");
+            report << "the tempo fix panel: " << firstSummary << ", first beat " << juce::String (firstBeat, 2) << " s, doubled " << (int) doubled
+                   << ", undone " << (int) undone << ", later " << (int) later << " (" << juce::String (firstDownbeat(), 2) << " s), moved " << (int) movedLater << ", bars "
+                   << scores.getCurrent()->barCount() << " \n";
+            expect (firstSummary.startsWith ("120 BPM") && firstSummary.contains (juce::String::fromUTF8 ("첫 박")) && doubled && undone && later && movedLater
+                        && scores.getCurrent()->barCount() == barsBefore && std::abs (firstDownbeat() - firstBeat) < 1.0e-9,
+                    "the tempo fix panel doubles the tempo, moves the bar lines a beat later, and undoes, telling the tempo and the first beat");
+        }
+
+        // 악보 화면은 다 보이는 줄만 그린다: 줄 수 × 줄 높이 + 아래 여백이 악보 칸에 들어간다 (잘린 줄이 없다).
+        {
+            auto& view = page.getScoreView();
+            const auto space = view.getStaffSpace();
+            const auto rows = view.getNumVisibleRows();
+            report << "the score page shows " << rows << " whole rows at a staff space of " << juce::String (space, 2) << " px in " << view.getHeight() << " px\n";
+            expect (rows >= 2 && space <= 12.0f && static_cast<float> (rows) * 13.4f * space + space <= static_cast<float> (view.getHeight()) + 0.5f,
+                    "the score page draws only rows that fit whole, down to the hairpin lane");
+
+            // 재생선이 마디의 첫머리에 있으면 그 마디 번호는 재생선 오른쪽으로 비킨다.
+            view.setPlayhead (3840.0, false);
+            const auto dodged = view.getDodgedBar();
+            view.setPlayhead (3840.0 + 1920.0, false);
+            expect (dodged == 1 && view.getDodgedBar() == -1, "the bar number moves aside while the playhead is on it");
+            page.tick();
+        }
+
         // 편집: 악보를 눌러 고친다. 마우스가 하는 일을 그대로 부른다 (어디를 눌렀는지는 그림이 찾고, 고치는 것은 화면이 한다).
         {
             session.addScore (makeDemoScore (song), "edit");
@@ -296,9 +373,33 @@ void checkScorePages (ScoreCheckContext& context)
             const auto nameOnSpot = view.getHoverName();
             view.hoverAt (view.pointOf (0, -3));
             const auto nameOnNote = view.getHoverName();
+            view.hoverAt (view.pointOf (0, -3));
+            const auto hintOnNote = view.getHoverHint();
             view.hoverAt (view.lanePoint (3840 + 480));
             expect (nameOnSpot == "Snare" && nameOnNote == "Kick" && view.getHoverName().isEmpty(),
                     "the name of the instrument shows next to the place under the mouse");
+            expect (hintOnNote == juce::String::fromUTF8 ("Alt+휠 소리"), "over a note it tells that Alt and the wheel change the sound");
+
+            // 휠은 늘 줄을 넘긴다 (편집 중 음표 위에서도). Alt를 누른 채 돌리면 그 음표의 소리를 바꾼다.
+            {
+                const auto wheelAt = [&view] (juce::Point<float> at, bool alt, float delta)
+                {
+                    const auto now = juce::Time::getCurrentTime();
+                    const juce::MouseEvent event (juce::Desktop::getInstance().getMainMouseSource(), at,
+                                                  alt ? juce::ModifierKeys (juce::ModifierKeys::altModifier) : juce::ModifierKeys(),
+                                                  0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &view, &view, now, at, now, 1, false);
+                    view.mouseWheelMove (event, juce::MouseWheelDetails { 0.0f, delta, false, false, false });
+                };
+
+                const auto hihat = view.pointOf (480, hvd::staffPlaceOf ("hihat_closed").step);
+                wheelAt (hihat, false, -0.5f);
+                const auto scrolled = view.getFirstRow() == 1 && has (480, "hihat_closed");
+                view.setFirstRow (0);
+                wheelAt (hihat, true, 0.5f);
+                expect (scrolled && view.getFirstRow() == 0 && has (480, "hihat_half") && ! has (480, "hihat_closed"),
+                        "while editing the wheel scrolls even over a note, and Alt with the wheel changes the note's sound");
+                page.undo();
+            }
 
             // 넣기 → 되돌리기 → 다시 하기
             view.onSpotClicked (240, -3);
@@ -414,6 +515,31 @@ void checkScorePages (ScoreCheckContext& context)
                             && view.getFocusNote() == one && view.getFirstRow() == 7,
                         "the uncertain notes are visited one after another, and the view goes to their bar");
 
+                // ‹: 앞의 것으로 (처음에서는 끝으로)
+                page.goToPreviousUncertain();
+                const auto wrapped = view.getFocusNote();
+                page.goToPreviousUncertain();
+                expect (wrapped == three && view.getFocusNote() == two, "and back the other way, the first going round to the last");
+                page.goToNextUncertain();
+
+                // 음표 메뉴: 애매한 음표는 [이 칸이 맞음]이 맨 위다 (머리 줄 다음). 보통 음표에는 없다. 맨 끝은 [삭제].
+                const auto itemsOf = [] (const juce::PopupMenu& menu)
+                {
+                    juce::StringArray texts;
+
+                    for (juce::PopupMenu::MenuItemIterator item (menu); item.next();)
+                        if (! item.getItem().isSeparator && ! item.getItem().isSectionHeader)
+                            texts.add (item.getItem().text);
+
+                    return texts;
+                };
+
+                const auto uncertainItems = itemsOf (page.makeNoteMenu (three));
+                const auto plainItems = itemsOf (page.makeNoteMenu (hvd::findNote (*scores.getCurrent(), 0, "kick")));
+                expect (uncertainItems[0] == juce::String::fromUTF8 ("이 칸이 맞음") && uncertainItems[uncertainItems.size() - 1] == juce::String::fromUTF8 ("삭제")
+                            && ! plainItems.contains (juce::String::fromUTF8 ("이 칸이 맞음")) && plainItems.contains (juce::String::fromUTF8 ("악센트")),
+                        "the note menu puts [this cell is right] first for an uncertain note, and delete last");
+
                 // 이 칸이 맞다고 못박으면 애매한 음표가 아니다
                 page.confirmNote (one);
                 page.tick();
@@ -472,6 +598,25 @@ void checkScorePages (ScoreCheckContext& context)
                 page.removeBars();
                 expect (scores.getCurrent()->barCount() == barsBefore && sameAs (2) && ! view.getSelectedBars (firstBar, lastBar),
                         "remove takes the chosen bars out and the later bars move up");
+                view.selectBars (6, 7);
+            }
+
+            // 편집 막대의 고른 마디 칩: [×]는 고른 것을 풀고, 고른 것이 없을 때 누르면 지금 마디를 고른다.
+            {
+                auto& bar = page.getEditBar();
+                bar.onUnselect();
+                const auto unselected = ! view.getSelectedBars (firstBar, lastBar);
+                bar.onPickBars();
+                expect (unselected && view.getSelectedBars (firstBar, lastBar) && firstBar == lastBar, "the chosen-bars chip lets go of the bars, and picks the bar of the playhead");
+
+                // 편집 막대: 넓은 창은 글자, 좁은 창(1200px 아래)은 아이콘만과 칸 목록
+                page.setSize (1440 - 32, 640);
+                const auto wide = ! bar.isNarrow();
+                page.setSize (1000 - 32, 640);
+                const auto narrow = bar.isNarrow();
+                report << "the edit bar: " << (wide ? "wide" : "narrow") << " at 1440, " << (narrow ? "narrow" : "wide") << " at 1000, " << bar.getWidth() << " px\n";
+                expect (wide && narrow, "the edit bar folds to icons and a cell list in a narrow window");
+                page.setSize (1100, 640);
                 view.selectBars (6, 7);
             }
 
@@ -548,12 +693,44 @@ void checkScorePages (ScoreCheckContext& context)
                         "the number of bars in a row can be changed");
             }
 
+            // 보기 중의 마디 메뉴: 듣기 · 되풀이 · 영상 · 복사 (고치기는 편집에서)
+            {
+                view.selectBars (2, 3);
+                juce::StringArray texts;
+                const auto barMenu = page.makeBarMenu();
+
+                for (juce::PopupMenu::MenuItemIterator item (barMenu); item.next();)
+                    texts.add (item.getItem().text);
+
+                report << "the bar menu out of editing: " << texts.joinIntoString (", ") << "\n";
+                expect (texts.contains (juce::String::fromUTF8 ("여기부터 자동연주")) && texts.contains (juce::String::fromUTF8 ("구간 반복"))
+                            && ! texts.contains (juce::String::fromUTF8 ("마디 빼기")),
+                        "out of editing, the bar menu plays, loops, makes a video of or copies the chosen bars");
+                view.selectBars (-1, -1);
+            }
+
             // 새 악보: 곡 없는 빈 악보, 프로그램 템포, 여덟 마디
             session.getEngine().setTempo (97.0f);
             expect (session.newScore ("blank").isEmpty() && scores.getCurrentName() == "blank" && ! scores.getCurrent()->hasSong()
                         && scores.getCurrent()->notes.empty() && scores.getCurrent()->barCount() == 8
                         && std::abs (scores.getCurrent()->tempo.bpmAt (0.0) - 97.0) < 0.01 && ! session.isTrackOfScore(),
                     "a new score is empty, has no song, and takes the program tempo");
+
+            // 빈 화면 · ⋯의 [새 악보]: 이름을 묻지 않고 만들어 편집을 켠다. 같은 이름이 있으면 번호를 붙인다.
+            {
+                const auto before = scores.getNames().size();
+                page.createNewScore();
+                const auto firstLabel = scores.labelOf (scores.getCurrentName());
+                const auto firstEditing = page.isEditing();
+                page.createNewScore();
+                const auto secondLabel = scores.labelOf (scores.getCurrentName());
+                expect (scores.getNames().size() == before + 2 && firstLabel == juce::String::fromUTF8 ("새 악보") && firstEditing
+                            && secondLabel == juce::String::fromUTF8 ("새 악보 2") && page.isEditing(),
+                        "a new score is made without asking for a name, numbered when the name is taken, and editing starts");
+                page.setEditing (false);
+                session.selectScore ("blank");
+                page.tick();
+            }
 
             // 좌우 방향키: 악보의 곡이 열려 있지 않으면 [자동연주]가 시작할 자리만 옮겨 간다 (그 마디가 보이게 줄도 넘어간다)
             page.tick();
@@ -598,25 +775,35 @@ void checkScorePages (ScoreCheckContext& context)
 
         // 받아 적기 버튼: 두 화면에 있다. 열린 곡이 고른 악보의 곡이 아니면 그 곡의 새 악보를 받아 적고,
         // 그동안 악보 화면은 고른 악보(다른 곡의 것)를 감춘다. 어느 화면에서 눌러도 같은 받아 적기다.
-        // 버튼은 화면 바로 아래에 있지 않을 수 있다 (악보 화면의 도구 줄 부품 안). 보이는 것만 찾는다.
-        const std::function<juce::TextButton* (juce::Component&, const juce::String&)> findButton = [&findButton] (juce::Component& parent, const juce::String& text) -> juce::TextButton*
-        {
-            for (auto* child : parent.getChildren())
-            {
-                if (! child->isVisible())
-                    continue;
-
-                if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->getButtonText() == text)
-                    return button;
-
-                if (auto* inside = findButton (*child, text))
-                    return inside;
-            }
-
-            return nullptr;
-        };
-
         const auto recordText = juce::String::fromUTF8 ("받아 적기"), finishText = juce::String::fromUTF8 ("마치기");
+
+        // 받아 적는 곳: 고른 악보의 곡이 열려 있으면 "이 악보에 더하기 · n마디부터". 덮어쓰기를 켜면 꼬리표.
+        {
+            session.loadTrack (song);
+            page.tick();
+            const auto& target = page.getToolbar().getRecordTarget();
+            const auto adds = target.getText();
+            session.setSetting ("recordReplace", true);
+            page.updateButtonsForCheck();
+            const auto overwriting = target.isOverwriting();
+            session.setSetting ("recordReplace", false);
+            page.updateButtonsForCheck();
+            report << "where it writes down: " << adds << "\n";
+            expect (adds.startsWith (juce::String::fromUTF8 ("이 악보에 더하기")) && adds.contains (juce::String::fromUTF8 ("마디부터")) && overwriting && ! target.isOverwriting(),
+                    "the toolbar tells where playing is written down, and shows when overwriting is on");
+
+            // [자동연주 | 악기 ▾]: 누르면 [멈춤]이 된다. 오른쪽에는 대신 칠 악기 ("악기 전부")
+            auto& autoplay = page.getAutoplayButton();
+            page.togglePlay();
+            page.updateButtonsForCheck();
+            const auto stopping = autoplay.getMainButton().getButtonText() == juce::String::fromUTF8 ("멈춤");
+            page.togglePlay();
+            page.updateButtonsForCheck();
+            expect (stopping && autoplay.getMainButton().getButtonText() == juce::String::fromUTF8 ("자동연주"), "the score page's autoplay button turns into stop while playing");
+            session.loadTrack (other);
+            session.selectScore ("demo");    // 곡을 열면 그 곡의 가장 최근 악보("edit")가 골라졌다
+            page.tick();
+        }
         auto* onPlay = findButton (play, recordText);
         expect (onPlay != nullptr && onPlay->isEnabled() && findButton (page, recordText) != nullptr, "the play page and the score page have the button to write down");
 
@@ -635,6 +822,9 @@ void checkScorePages (ScoreCheckContext& context)
 
             page.toggleRecording();
             play.tick();
+            report << "finished: recording " << (int) session.isScoreRecording() << ", playing " << (int) session.getTrack().isPlaying()
+                   << ", play button " << (int) (findButton (play, recordText) == onPlay) << ", view " << (int) page.getScoreView().isVisible()
+                   << ", score " << scores.getCurrentName() << "\n";
             expect (! session.isScoreRecording() && ! session.getTrack().isPlaying() && findButton (play, recordText) == onPlay
                         && page.getScoreView().isVisible() && scores.getCurrentName() == "demo",
                     "pressed again on the score page it finishes; with nothing played no score is made");

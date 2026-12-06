@@ -342,6 +342,14 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
                 practice.selectSections (1, 2, from, to);
                 practice.tick();
             });
+        else if (auto* scorePage = dynamic_cast<ScorePage*> (&page); scorePage != nullptr && state == "bars")
+            done = (scorePage->getScoreView().selectBars (4, 5), true);    // 악보 화면: 다섯째 · 여섯째 마디를 고른 모습
+        else if (scorePage != nullptr && state == "uncertain")
+            done = (scorePage->goToNextUncertain(), scorePage->getScoreView().getFocusNote() >= 0);    // 첫 애매한 음표를 짚은 모습
+        else if (scorePage != nullptr && state == "tempofix")
+            done = (scorePage->openTempoFix(), scorePage->isTempoFixOpen());    // [박자 고치기] 작은 창을 연 모습
+        else if (scorePage != nullptr && state == "record")
+            done = (scorePage->toggleRecording(), headless->getSession().isScoreRecording());    // 악보 화면에서 받아 적는 중
         else if (auto& track = headless->getSession().getTrack(); state == "loop" && track.getLength() > 0.0)
             done = (track.setLoop (track.getLength() * 0.25, track.getLength() * 0.45, true), true);    // 찍는 자리(3분의 1)를 걸친 구간을 반복한다
 

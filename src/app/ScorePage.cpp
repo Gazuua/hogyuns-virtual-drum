@@ -25,16 +25,24 @@ juce::String formatBpm (double bpm)
 ScorePage::ScorePage (Session& sessionToUse)
     : session (sessionToUse)
 {
+    // ⋯ 메뉴: 문서(새 악보, MIDI 가져오기, 내보내기 한 곳), 악보(박자표), 보기, 받아 적기 설정, 삭제.
+    // DocumentBar가 앞에 이름 바꾸기, 뒤에 폴더 열기를 둔다.
     documents = std::make_unique<DocumentBar> (makeDocumentSource());
-    documents->addMenuItem (ko ("새 악보"), [this] { promptNewScore(); });
+    documents->addMenuItem (ko ("새 악보"), [this] { createNewScore(); }, true);
     documents->addMenuItem (ko ("MIDI 가져오기"), [this] { importMidi(); });
     documents->addSubmenu (ko ("내보내기"), [this]
     {
+        // 내보내기는 모두 여기에: 영상(방향을 골라), 종이 악보(PDF, 그림), MIDI
         juce::PopupMenu menu;
-        const auto has = session.getScores().getCurrent() != nullptr;
-        menu.addItem ("MIDI", has, false, [this] { exportMidi(); });
+        const auto has = session.getScores().getCurrent() != nullptr && ! session.isScoreRecording();
+        const auto making = session.isMakingVideo();
+        menu.addSectionHeader (ko ("영상"));
+        menu.addItem (ko ("가로 (1920 x 1080)"), has && ! making, false, [this] { session.setSetting ("videoPortrait", false); toggleVideo(); });
+        menu.addItem (ko ("세로 (1080 x 1920)"), has && ! making, false, [this] { session.setSetting ("videoPortrait", true); toggleVideo(); });
+        menu.addSectionHeader (ko ("파일"));
         menu.addItem ("PDF", has, false, [this] { exportSheet (true); });
-        menu.addItem (ko ("그림"), has, false, [this] { exportSheet (false); });
+        menu.addItem (ko ("그림 (PNG)"), has, false, [this] { exportSheet (false); });
+        menu.addItem ("MIDI", has, false, [this] { exportMidi(); });
         return menu;
     });
     documents->addSubmenu (ko ("박자표"), [this]
@@ -55,9 +63,27 @@ ScorePage::ScorePage (Session& sessionToUse)
 
         return menu;
     });
+    documents->addSubmenu (ko ("보기"), [this]
+    {
+        // 악보를 어떻게 보이는지: 한 줄의 마디 수, 머리를 악기 색으로
+        juce::PopupMenu menu;
+        menu.addSectionHeader (ko ("한 줄 마디 수"));
+
+        for (const auto bars : { 2, 3, 4, 6, 8 })
+            menu.addItem (juce::String (bars) + ko ("마디"), true, scoreView.getBarsPerRow() == bars, [this, bars] { setBarsPerRow (bars); });
+
+        menu.addSeparator();
+        const auto coloured = static_cast<bool> (session.getSetting ("scoreColours", true));
+        menu.addItem (ko ("음표 색"), true, coloured, [this, coloured]
+        {
+            session.setSetting ("scoreColours", ! coloured);
+            scoreView.setColoured (! coloured);
+        });
+        return menu;
+    });
     documents->addSubmenu (ko ("받아 적기"), [this]
     {
-        // 켜고 끄는 것 둘: 한 마디 세고 시작하기, 친 악기의 옛 음표를 지우고 적기
+        // [받아 적기 ▾]의 메뉴와 같은 설정: 한 마디 세고 시작하기, 친 악기의 옛 음표를 지우고 적기
         juce::PopupMenu menu;
         const auto countIn = static_cast<bool> (session.getSetting ("countIn", true));
         const auto replace = static_cast<bool> (session.getSetting ("recordReplace", false));
@@ -65,46 +91,39 @@ ScorePage::ScorePage (Session& sessionToUse)
         menu.addItem (ko ("덮어쓰기"), true, replace, [this, replace] { session.setSetting ("recordReplace", ! replace); });
         return menu;
     });
-    documents->addSubmenu (ko ("한 줄 마디 수"), [this]
-    {
-        juce::PopupMenu menu;
-
-        for (const auto bars : { 2, 3, 4, 6, 8 })
-            menu.addItem (juce::String (bars), true, scoreView.getBarsPerRow() == bars, [this, bars] { setBarsPerRow (bars); });
-
-        return menu;
-    });
-    documents->addToggleItem (ko ("음표 색"), [this] { return static_cast<bool> (session.getSetting ("scoreColours", true)); }, [this]
-    {
-        session.setSetting ("scoreColours", ! static_cast<bool> (session.getSetting ("scoreColours", true)));
-        scoreView.setColoured (static_cast<bool> (session.getSetting ("scoreColours", true)));
-    });
     documents->addMenuItem (ko ("삭제"), [this] { confirmRemove(); }, true);
     addAndMakeVisible (*documents);
 
-    ui::setupButton (*this, playButton, ko ("자동연주"), [this] { togglePlay(); });
-    ui::setButtonKind (playButton, ui::ButtonKind::primary);
-    playButton.setTooltip (ko ("드럼이 악보대로 칩니다 (Enter). 마디를 누르면 거기서부터 칩니다"));
+    ui::setupLabel (*this, infoLabel, {}, ui::Text::caption);
+    infoLabel.setTooltip (ko ("템포 · 박자표 · 마디 수 · 음표 수"));
 
-    ui::setupButton (*this, voicesButton, {}, [this] { scorecontrols::showVoicesMenu (session, voicesButton); });
-    voicesButton.setTooltip (ko ("자동연주가 대신 칠 악기. 킥만 고르면 킥은 드럼이 치고 나머지는 직접 칩니다"));
+    uncertainChip.setIcon (ui::Icon::warning);
+    uncertainChip.setNavigation (true);
+    uncertainChip.onClick = [this] { goToNextUncertain(); };
+    uncertainChip.onNext = [this] { goToNextUncertain(); };
+    uncertainChip.onPrevious = [this] { goToPreviousUncertain(); };
+    uncertainChip.setTooltip (ko ("칸의 경계 가까이에서 쳐서 옆 칸일 수 있는 음표. 누르면 다음 것으로 갑니다 (‹ › 앞뒤). "
+                                  "옆 칸이 맞으면 끌어 옮기고, 이 칸이 맞으면 편집 중 음표 메뉴의 맨 위에서"));
+    addChildComponent (uncertainChip);
 
-    // 도구 줄 (편집 중이 아닐 때)
+    // [영상 만들기 | 가로 ▾]: 드럼이 악보대로 치는 영상. ▾는 방향 (가로 · 세로)
+    videoButton.setIcon (ui::Icon::video);
+    videoButton.setText (ko ("영상 만들기"));
+    videoButton.onClick = [this] { toggleVideo(); };
+    videoButton.onMenu = [this] { showVideoMenu(); };
+    addAndMakeVisible (videoButton);
+
+    // 보면대의 도구 줄: [자동연주 | 악기 ▾]는 편집 막대에서도 그대로다.
+    playButton.onPlay = [this] { togglePlay(); };
+    addAndMakeVisible (playButton);
+
     addAndMakeVisible (toolbar);
     toolbar.onLoop = [this] { toggleLoop(); };
     toolbar.onRecord = [this] { toggleRecording(); };
     toolbar.onImport = [this] { showTakeMenu(); };
     toolbar.onEdit = [this] { setEditing (true); };
-    toolbar.onScaleTempo = [this] (double factor) { scaleTempo (factor); };
-    toolbar.onShiftBarLines = [this] (int beats) { shiftBarLines (beats); };
+    toolbar.onTempoFix = [this] { openTempoFix(); };
 
-    ui::setupButton (*this, videoButton, ko ("영상 만들기"), [this] { toggleVideo(); });
-    videoButton.setTooltip (ko ("드럼이 악보대로 치는 영상을 악보와 함께 녹음 폴더에 MP4로 저장. 줄 위쪽의 마디 번호를 끌어 고르면 그 마디만"));
-    ui::setupToggle (*this, portraitToggle, ko ("세로"), [this] { session.setSetting ("videoPortrait", portraitToggle.getToggleState()); },
-                     static_cast<bool> (session.getSetting ("videoPortrait", false)));
-    portraitToggle.setTooltip (ko ("세로로 긴 영상(1080 x 1920)으로 만든다"));
-
-    // 편집 막대
     addChildComponent (editBar);
     editBar.onGridChanged = [this] { applyGrid(); };
     editBar.onUndo = [this] { undo(); };
@@ -115,17 +134,25 @@ ScorePage::ScorePage (Session& sessionToUse)
     editBar.onClear = [this] { clearBars(); };
     editBar.onBars = [this] { showBarMenu (false); };
     editBar.onDone = [this] { setEditing (false); };
+    editBar.onUnselect = [this] { scoreView.selectBars (-1, -1); };
+    editBar.onPickBars = [this]
+    {
+        if (const auto bar = startBarForTools(); bar >= 0)
+            scoreView.selectBars (bar, bar);
+    };
 
-    ui::setupLabel (*this, infoLabel, {}, ui::Text::caption);
-    infoLabel.setJustificationType (juce::Justification::centredRight);
-
-    ui::setupButton (*this, uncertainButton, {}, [this] { goToNextUncertain(); });
-    ui::setButtonKind (uncertainButton, ui::ButtonKind::quiet);
-    uncertainButton.setTooltip (ko ("다음 애매한 음표로 갑니다. 칸의 경계 가까이에서 쳐서 옆 칸일 수 있는 음표입니다 (옅게 그립니다). "
-                                    "옆 칸이 맞으면 끌어 옮기고, 이 칸이 맞으면 오른쪽 단추 메뉴에서 못박습니다"));
-
+    // 악보가 없을 때의 빈 화면
+    ui::setupLabel (*this, emptyTitle, {}, ui::Text::section);
+    emptyTitle.setJustificationType (juce::Justification::centred);
     ui::setupLabel (*this, emptyLabel, {}, ui::Text::hint);
-    emptyLabel.setJustificationType (juce::Justification::centred);
+    emptyLabel.setJustificationType (juce::Justification::centredTop);
+    ui::setupButton (*this, newScoreButton, ko ("새 악보"), [this] { createNewScore(); });
+    ui::setButtonIcon (newScoreButton, ui::Icon::plus);
+    newScoreButton.setTooltip (ko ("곡 없는 빈 악보를 만들고 편집을 켭니다 (템포는 지금 프로그램 템포)"));
+    ui::setupButton (*this, emptyImportButton, ko ("연주 가져오기"), [this] { showTakeMenu(); });
+    ui::setButtonIcon (emptyImportButton, ui::Icon::importIn);
+    ui::setButtonKind (emptyImportButton, ui::ButtonKind::primary);
+    emptyImportButton.setTooltip (ko ("곡을 틀고 친 연주를 박자에 맞춰 악보로 만듭니다"));
 
     addAndMakeVisible (scoreView);
     scoreView.setColoured (static_cast<bool> (session.getSetting ("scoreColours", true)));
@@ -153,7 +180,7 @@ ScorePage::ScorePage (Session& sessionToUse)
         });
     };
 
-    // 휠: 같은 자리의 다른 소리로. 바뀐 소리를 들려준다.
+    // Alt+휠: 같은 자리의 다른 소리로. 바뀐 소리를 들려준다.
     scoreView.onNoteWheeled = [this] (int note, int direction)
     {
         std::string pad;
@@ -172,7 +199,7 @@ ScorePage::ScorePage (Session& sessionToUse)
             audition (pad, velocity);
     };
 
-    // 오른쪽 단추: 음표 메뉴 (소리, 세기 표시, 꾸밈음, 나눠 치기, 삭제)
+    // 오른쪽 단추: 음표 메뉴 ([이 칸이 맞음], 소리, 세기 표시, 꾸밈음, 나눠 치기, 삭제)
     scoreView.onNoteRightClicked = [this] (int note) { showNoteMenu (note); };
 
     // 세기 띠: 끌어서 크레센도·디크레센도를 놓고, 눌러서 지우고, 오른쪽 단추로 뒤집는다
@@ -186,6 +213,8 @@ ScorePage::ScorePage (Session& sessionToUse)
         edit ([note, toTick] (hvd::Score& score) { hvd::moveNote (score, note, toTick); });
     };
 
+    addAndMakeVisible (rowScroller);
+    scoreView.onRowsScrolled = [this] { rowScroller.repaint(); };
     addAndMakeVisible (trackStrip);
 
     session.addChangeListener (this);
@@ -246,6 +275,10 @@ void ScorePage::pageHidden()
 {
     // 다른 화면에서는 Ctrl을 누른 채 친 키도 평소처럼 연주된다.
     session.setControlShortcuts (false);
+
+    // 박자 고치기 작은 창은 이 화면의 것이다.
+    if (isTempoFixOpen())
+        tempoFixBox->dismiss();
 }
 
 void ScorePage::refresh()
@@ -274,7 +307,10 @@ void ScorePage::refresh()
 
         scoreView.setScore (score, shownSerial);
         applyGrid();    // 박자표가 겹박자로(홑박자로) 바뀌었으면 칸 버튼도 바꾼다
+        updateRowMarks();
+        layoutStand();  // 줄 수가 바뀌면 위치 막대가 생기거나 없어진다
 
+        // 문서 줄의 정보: 템포 · 박자표 · 마디 수 · 음표 수
         juce::String info;
 
         if (score != nullptr)
@@ -291,17 +327,21 @@ void ScorePage::refresh()
             const auto tempoText = fastest - slowest < 0.05 ? formatBpm (slowest)
                                                              : formatBpm (slowest).upToLastOccurrenceOf (" BPM", false, false) + " ~ " + formatBpm (fastest);
 
-            if (score->beatsPerBar() != 4 || score->compound)
-                info = juce::String (score->signatureTop()) + "/" + juce::String (score->signatureBottom()) + ui::separator();
-
-            info << tempoText + ui::separator() + juce::String (score->barCount()) + ko ("마디")
-                 + ui::separator() + ko ("음표 ") + ui::withCommas (static_cast<int> (score->notes.size()));
-
+            info << tempoText << ui::separator() << juce::String (score->signatureTop()) + "/" + juce::String (score->signatureBottom())
+                 << ui::separator() << juce::String (score->barCount()) + ko ("마디");
+            infoShort = info;
+            info << ui::separator() << ko ("음표 ") + ui::withCommas (static_cast<int> (score->notes.size()));
+        }
+        else
+        {
+            infoShort = {};
         }
 
+        infoFull = info;
         infoLabel.setText (info, juce::dontSendNotification);
+        layoutDocumentRow (documentRow);
 
-        // 애매한 음표의 수는 버튼으로 보인다 (누르면 차례로 찾아간다).
+        // 애매한 음표: 노란 칩 [⚠ 애매한 음표 n | ‹ ›] (누르면 차례로 찾아간다)
         const auto uncertain = score == nullptr ? 0
                              : static_cast<int> (std::count_if (score->notes.begin(), score->notes.end(),
                                                                 [] (const hvd::ScoreNote& note) { return (note.flags & hvd::ScoreNote::uncertain) != 0; }));
@@ -309,8 +349,8 @@ void ScorePage::refresh()
         if (uncertain != numUncertain)
         {
             numUncertain = uncertain;
-            uncertainButton.setButtonText (ko ("애매한 음표 ") + ui::withCommas (uncertain));
-            uncertainButton.setVisible (uncertain > 0);
+            uncertainChip.setText (ko ("애매한 음표 ") + ui::withCommas (uncertain));
+            uncertainChip.setVisible (uncertain > 0);
             resized();
         }
 
@@ -326,7 +366,6 @@ void ScorePage::updateButtons()
     const auto& scores = session.getScores();
     const auto* score = scores.getCurrent();
     const auto has = score != nullptr;
-    const auto bpm = has ? score->tempo.bpmAt (0.0) : 0.0;
     const auto editing = isEditing();
 
     auto first = -1, last = -1;
@@ -336,15 +375,20 @@ void ScorePage::updateButtons()
 
     // 열린 곡의 새 악보를 받아 적는 동안에는 고른 악보(다른 곡의 것)를 감춘다.
     const auto fresh = recording && session.getScoreRecordingKind() == Session::ScoreRecording::newForSong;
-    scoreView.setVisible (has && ! fresh);
-    emptyLabel.setVisible (! has || fresh);
-    emptyLabel.setText (fresh ? ko ("받아 적는 중입니다. 마치면 이 곡의 새 악보가 됩니다.")
-                              : ko ("악보가 없습니다. 곡을 열고 받아 적거나, 친 연주를 가져와 만듭니다."),
+    const auto empty = ! has || fresh;
+    scoreView.setVisible (! empty);
+    emptyTitle.setVisible (empty);
+    emptyLabel.setVisible (empty);
+    emptyTitle.setText (fresh ? ko ("받아 적는 중") : ko ("악보가 없습니다"), juce::dontSendNotification);
+    emptyLabel.setText (fresh ? ko ("마치면 이 곡의 새 악보가 됩니다.")
+                              : ko ("친 연주를 가져오거나 빈 악보에 찍어 만듭니다."),
                         juce::dontSendNotification);
+    newScoreButton.setVisible (! has && ! recording);
+    emptyImportButton.setVisible (! has && ! recording);
 
-    playButton.setButtonText (session.isScoreAutoplaying() && ! recording ? ko ("멈춤") : ko ("자동연주"));
-    playButton.setEnabled (has && ! recording);
-    voicesButton.setButtonText (scorecontrols::voicesText (session.getAutoplayVoices()));
+    // [자동연주 | 악기 ▾]: 악보가 있으면 (곡이 열려 있지 않으면 드럼만 친다). 받아 적는 동안에는 악기 목록.
+    playButton.update (has && ! recording, ko ("악보가 없습니다"));
+    playButton.setVisible (has || recording);
 
     // 구간 반복: 고른 마디가 있거나 이미 되풀이하는 중일 때. 곡이 이어진 악보는 그 곡이 열려 있어야 한다.
     auto loopFirst = -1, loopLast = -1;
@@ -356,22 +400,45 @@ void ScorePage::updateButtons()
     tools.recording = recording;
     tools.looping = looping;
     tools.canLoop = has && (looping || selected) && (! score->hasSong() || session.isTrackOfScore());
-    tools.canHalve = has && ! recording && bpm * 0.5 >= slowestBpm;
-    tools.canDouble = has && ! recording && bpm * 2.0 <= fastestBpm;
-
-    // 도구 줄의 남는 자리: 받아 적는 중인지, 영상의 진행과 결과
-    tools.status = recording ? scorecontrols::recordingText (session)
-                 : making ? ko ("영상 만드는 중 ") + juce::String (juce::roundToInt (session.getVideoProgress() * 100.0f)) + "%"
-                          : session.getVideoMessage();
+    tools.tempoFixOpen = isTempoFixOpen();
+    tools.recordFromTick = startTickForTools();
     toolbar.update (tools);
 
-    videoButton.setButtonText (making ? ko ("취소") : selected ? ko ("구간 영상") : ko ("영상 만들기"));
+    // [영상 만들기 | 가로 ▾]: 마디를 골라 두었으면 그 마디만, 만드는 중이면 [취소]
+    const auto videoText = making ? ko ("취소") : selected ? ko ("구간 영상") : ko ("영상 만들기");
+
+    if (videoButton.getMainButton().getButtonText() != videoText)
+    {
+        videoButton.setText (videoText);
+        videoButton.setIcon (making ? ui::Icon::stop : ui::Icon::video);
+        layoutKey = -1;    // 폭이 바뀐다
+    }
+
+    const auto portrait = static_cast<bool> (session.getSetting ("videoPortrait", false));
+
+    if ((portrait ? 1 : 0) != videoPortraitShown)
+    {
+        videoPortraitShown = portrait ? 1 : 0;
+        videoButton.setMenuText ({}, portrait ? ko ("세로") : ko ("가로"));
+    }
+
     videoButton.setEnabled ((has && ! recording) || making);
+    videoButton.setTooltips (making ? ko ("영상 만들기 취소")
+                                    : ko ("드럼이 악보대로 치는 영상을 악보와 함께 녹음 폴더에 MP4로 저장. 줄 위쪽의 마디 번호를 끌어 고르면 그 마디만"),
+                             ko ("영상 방향: 가로 (1920 x 1080) · 세로 (1080 x 1920)"));
 
     // 편집 막대와 평소의 도구 줄은 같은 자리를 나눠 쓴다.
     toolbar.setVisible (! editing);
     editBar.setVisible (editing);
-    editBar.setState (selected, ! clip.isEmpty(), scores.canUndo(), scores.canRedo());
+    editBar.setState (selected ? first : -1, selected ? last : -1, ! clip.isEmpty(), scores.canUndo(), scores.canRedo());
+
+    // 보이는 부품이 바뀌면 다시 놓는다.
+    if (const auto key = (has ? 1 : 0) | (empty ? 2 : 0) | (editing ? 4 : 0) | (recording ? 8 : 0); key != layoutKey)
+    {
+        layoutKey = key;
+        resized();
+        repaint();
+    }
 }
 
 void ScorePage::tick()
@@ -382,15 +449,24 @@ void ScorePage::tick()
     if (! hasShown || shownSerial != session.getScores().getSerial())
         refresh();
 
-    // 받아 적은 타격 수, 영상의 진행률, 다른 화면에서 바꾼 [세로]와 구간 반복
-    if (++tickCount % 12 == 0)
+    // 받아 적는 곳(재생선의 마디), 다른 화면에서 바꾼 설정과 구간 반복, 박자 고치기 창
+    if (++tickCount % 12 == 0 || isTempoFixOpen() != tempoFixShown)
     {
-        auto loopFirst = -1, loopLast = -1;
+        tempoFixShown = isTempoFixOpen();
+        updateButtons();
+    }
 
-        if (session.isMakingVideo() || session.isScoreRecording() || session.getScoreLoop (loopFirst, loopLast) != toolbar.isLoopOn())
-            updateButtons();
+    // 이 화면에서 시작한 영상이 다 되면 알린다 (진행은 윗줄의 상태 등이 보인다).
+    if (videoStartedHere && ! session.isMakingVideo())
+    {
+        videoStartedHere = false;
+        updateButtons();
 
-        portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
+        if (const auto message = session.getVideoMessage(); message.isNotEmpty() && session.didVideoFail())
+            ui::showMessage (ko ("영상을 만들지 못했습니다"), message, ui::NoticeKind::warning);
+        else if (message.isNotEmpty())
+            ui::notify (ko ("영상을 만들었습니다 · ") + session.getVideoFile().getFileName(), ui::NoticeKind::done, ko ("폴더 열기"),
+                        [file = session.getVideoFile()] { file.revealToUser(); });
     }
 
     const auto* score = session.getScores().getCurrent();
@@ -404,7 +480,33 @@ void ScorePage::tick()
     const auto live = session.getScorePlayer().isFree() || session.isTrackOfScore();
     const auto tick = live ? session.getScoreTick() : cursorTick;
     scoreView.setPlayhead (tick, tick != shownTick && ! isEditing());
+
+    if (tick != shownTick)
+        rowScroller.setPlayheadRow (tick >= 0.0 ? tick / static_cast<double> (score->ticksPerBar()) / scoreView.getBarsPerRow() : -1.0);
+
     shownTick = tick;
+}
+
+double ScorePage::startTickForTools() const
+{
+    // 지금 재생선부터. 악보의 곡이 열려 있지 않으면 누른 마디부터. 마디를 골라 두었으면 그 마디부터 (고친 것을 바로 들어 본다).
+    auto from = session.isTrackOfScore() ? session.getScoreTick() : cursorTick;
+
+    if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
+        if (const auto* score = session.getScores().getCurrent())
+            from = static_cast<double> (first) * static_cast<double> (score->ticksPerBar());
+
+    return from;
+}
+
+int ScorePage::startBarForTools() const
+{
+    const auto* score = session.getScores().getCurrent();
+
+    if (score == nullptr || score->barCount() <= 0)
+        return -1;
+
+    return juce::jlimit (0, score->barCount() - 1, static_cast<int> (std::floor (juce::jmax (0.0, startTickForTools()) / score->ticksPerBar() + 1.0e-6)));
 }
 
 //==============================================================================
@@ -416,29 +518,27 @@ void ScorePage::togglePlay()
         return;
     }
 
-    // 지금 재생선부터. 악보의 곡이 열려 있지 않으면 누른 마디부터.
-    // 마디를 골라 두었으면 그 마디부터 (고친 것을 바로 들어 본다).
-    auto from = session.isTrackOfScore() ? session.getScoreTick() : cursorTick;
-
-    if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
-        if (const auto* score = session.getScores().getCurrent())
-            from = static_cast<double> (first) * static_cast<double> (score->ticksPerBar());
-
-    if (const auto error = session.playScore (from); error.isNotEmpty())
+    if (const auto error = session.playScore (startTickForTools()); error.isNotEmpty())
         ui::showMessage (ko ("자동연주를 시작하지 못했습니다"), error, ui::NoticeKind::warning);
+}
+
+void ScorePage::togglePlayFromSelection()
+{
+    // 듣던 것이 있으면 멈추고 고른 마디부터 다시 (startTickForTools가 고른 마디를 따른다).
+    session.stopScore();
+    togglePlay();
 }
 
 void ScorePage::toggleRecording()
 {
     // 자리는 [자동연주]와 같다: 고른 마디, 없으면 지금 재생선 (악보의 곡이 열려 있지 않으면 누른 마디).
-    auto from = session.isTrackOfScore() ? session.getScoreTick() : cursorTick;
-
-    if (auto first = -1, last = -1; scoreView.getSelectedBars (first, last))
-        if (const auto* score = session.getScores().getCurrent())
-            from = static_cast<double> (first) * static_cast<double> (score->ticksPerBar());
+    const auto from = startTickForTools();
 
     if (! session.isScoreRecording())
+    {
         setEditing (false);
+        updateButtons();    // 받아 적는 곳 글이 시작하는 마디를 지금 자리로 잡아 둔다 (받아 적는 동안은 그대로 적는다)
+    }
 
     scorecontrols::toggleRecording (session, from);
     updateButtons();
@@ -532,6 +632,8 @@ void ScorePage::toggleVideo()
 
     if (const auto error = session.startScoreVideo (first, count); error.isNotEmpty())
         ui::showMessage (ko ("영상을 만들지 못했습니다"), error, ui::NoticeKind::warning);
+    else
+        videoStartedHere = true;
 
     updateButtons();
 }
@@ -578,6 +680,7 @@ void ScorePage::setEditing (bool shouldEdit)
     session.setControlShortcuts (shouldEdit && isShowing());
     updateButtons();
     resized();
+    repaint();    // 보면대 테두리
 }
 
 bool ScorePage::escapePressed()
@@ -781,9 +884,37 @@ void ScorePage::goToNextUncertain()
     if (score == nullptr)
         return;
 
-    const auto note = hvd::nextUncertainNote (*score, scoreView.getFocusNote());
+    focusUncertain (hvd::nextUncertainNote (*score, scoreView.getFocusNote()));
+}
 
-    if (note < 0)
+void ScorePage::goToPreviousUncertain()
+{
+    const auto* score = session.getScores().getCurrent();
+
+    if (score == nullptr || score->notes.empty())
+        return;
+
+    // 짚은 음표 앞에서부터 거꾸로 (처음에서는 끝으로 돈다).
+    const auto count = static_cast<int> (score->notes.size());
+    const auto from = scoreView.getFocusNote() >= 0 ? scoreView.getFocusNote() : count;
+
+    for (int step = 1; step <= count; ++step)
+    {
+        const auto index = ((from - step) % count + count) % count;
+
+        if ((score->notes[static_cast<std::size_t> (index)].flags & hvd::ScoreNote::uncertain) != 0)
+        {
+            focusUncertain (index);
+            return;
+        }
+    }
+}
+
+void ScorePage::focusUncertain (int note)
+{
+    const auto* score = session.getScores().getCurrent();
+
+    if (score == nullptr || ! juce::isPositiveAndBelow (note, static_cast<int> (score->notes.size())))
         return;
 
     // 그 마디로 가서(곡도 그리로, Enter를 누르면 거기서부터 들린다) 음표를 짚는다.
@@ -850,6 +981,20 @@ void ScorePage::setBarsPerRow (int bars)
 {
     scoreView.setBarsPerRow (bars);
     session.setSetting ("scoreBarsPerRow", scoreView.getBarsPerRow());
+    updateRowMarks();
+    layoutStand();
+}
+
+void ScorePage::updateRowMarks()
+{
+    // 위치 막대의 눈금: 구간 이름표가 달린 마디의 줄
+    std::vector<int> rows;
+
+    if (const auto* score = session.getScores().getCurrent())
+        for (const auto& mark : score->marks)
+            rows.push_back (mark.bar / scoreView.getBarsPerRow());
+
+    rowScroller.setMarks (std::move (rows));
 }
 
 void ScorePage::setBeatsPerBar (int beats)
@@ -873,58 +1018,262 @@ void ScorePage::applyGrid()
 }
 
 //==============================================================================
+void ScorePage::createNewScore()
+{
+    // 이름을 묻지 않는다 (이름은 ⋯의 이름 바꾸기로). 목록에 같은 이름이 있으면 번호를 붙인다.
+    const auto& scores = session.getScores();
+    juce::StringArray labels;
+
+    for (const auto& name : scores.getNames())
+        labels.add (scores.labelOf (name));
+
+    auto name = ko ("새 악보");
+
+    for (int number = 2; labels.contains (name); ++number)
+        name = ko ("새 악보 ") + juce::String (number);
+
+    if (const auto error = session.newScore (name); error.isNotEmpty())
+        ui::showMessage (ko ("악보를 만들지 못했습니다"), error, ui::NoticeKind::warning);
+    else
+        setEditing (true);
+}
+
+void ScorePage::showVideoMenu()
+{
+    const auto portrait = static_cast<bool> (session.getSetting ("videoPortrait", false));
+    juce::PopupMenu menu;
+    menu.addSectionHeader (ko ("영상 방향"));
+    menu.addItem (ko ("가로 (1920 x 1080)"), true, ! portrait, [this] { session.setSetting ("videoPortrait", false); updateButtons(); });
+    menu.addItem (ko ("세로 (1080 x 1920)"), true, portrait, [this] { session.setSetting ("videoPortrait", true); updateButtons(); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (videoButton.getMenuTarget()));
+}
+
+//==============================================================================
+ScorePage::RowScroller::RowScroller (ScoreView& viewToFollow)
+    : view (viewToFollow)
+{
+    setWantsKeyboardFocus (false);
+    setMouseClickGrabsKeyboardFocus (false);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setRepaintsOnMouseActivity (true);
+    setTooltip (ko ("악보의 어디를 보고 있는지. 눌러서 · 끌어서 넘깁니다 (눈금은 구간 이름표)"));
+}
+
+void ScorePage::RowScroller::setMarks (std::vector<int> rowsWithNames)
+{
+    if (rowsWithNames != marks)
+    {
+        marks = std::move (rowsWithNames);
+        repaint();
+    }
+}
+
+void ScorePage::RowScroller::setPlayheadRow (double row)
+{
+    if (std::abs (row - playheadRow) * static_cast<double> (getHeight()) / juce::jmax (1, view.getNumRows()) >= 0.5)
+    {
+        playheadRow = row;
+        repaint();
+    }
+}
+
+bool ScorePage::RowScroller::isNeeded() const
+{
+    return view.getNumRows() > view.getNumVisibleRows();
+}
+
+void ScorePage::RowScroller::paint (juce::Graphics& g)
+{
+    const auto& t = ui::theme();
+    const auto rows = juce::jmax (1, view.getNumRows());
+    const auto height = static_cast<float> (getHeight());
+    const auto yOf = [rows, height] (double row) { return static_cast<float> (row / rows) * height; };
+    const auto centre = static_cast<float> (getWidth()) * 0.5f;
+
+    // 홈과 보이는 줄(손잡이)
+    g.setColour (t.line);
+    g.fillRoundedRectangle (juce::Rectangle<float> (centre - 2.0f, 0.0f, 4.0f, height), 2.0f);
+
+    const auto top = yOf (view.getFirstRow());
+    const auto bottom = juce::jmin (height, yOf (view.getFirstRow() + view.getNumVisibleRows()));
+    g.setColour (isMouseOverOrDragging() ? t.onLine : t.lineStrong);
+    g.fillRoundedRectangle (juce::Rectangle<float> (centre - 3.0f, top, 6.0f, juce::jmax (8.0f, bottom - top)), 3.0f);
+
+    // 구간 이름표가 있는 줄: 옅은 눈금
+    g.setColour (t.muted);
+
+    for (const auto row : marks)
+        g.fillRect (juce::Rectangle<float> (0.0f, yOf (row) - 0.5f, static_cast<float> (getWidth()), 1.0f));
+
+    // 재생선이 있는 줄
+    if (playheadRow >= 0.0)
+    {
+        g.setColour (t.flame);
+        g.fillRect (juce::Rectangle<float> (0.0f, yOf (playheadRow) - 1.0f, static_cast<float> (getWidth()), 2.0f));
+    }
+}
+
+void ScorePage::RowScroller::scrollTo (float y)
+{
+    // 누른 자리가 보이는 줄들의 가운데에 오게
+    const auto rows = juce::jmax (1, view.getNumRows());
+    const auto row = y / static_cast<float> (juce::jmax (1, getHeight())) * static_cast<float> (rows) - static_cast<float> (view.getNumVisibleRows()) * 0.5f;
+    view.setFirstRow (juce::jlimit (0, juce::jmax (0, rows - view.getNumVisibleRows()), juce::roundToInt (row)));
+    repaint();
+}
+
+void ScorePage::RowScroller::mouseDown (const juce::MouseEvent& event)
+{
+    scrollTo (event.position.y);
+}
+
+void ScorePage::RowScroller::mouseDrag (const juce::MouseEvent& event)
+{
+    scrollTo (event.position.y);
+}
+
+//==============================================================================
 void ScorePage::paint (juce::Graphics& g)
 {
-    // 악보를 놓은 칸: 보면대 면. 고치는 중에는 강조색 테두리.
     const auto& t = ui::theme();
-    g.setColour (t.stand);
-    g.fillRoundedRectangle (sheet.toFloat(), t.panelRadius);
 
-    if (isEditing())
+    // 문서 줄의 나눔선
+    if (infoDivider >= 0)
     {
-        g.setColour (t.accent.withAlpha (0.7f));
-        g.drawRoundedRectangle (sheet.toFloat().reduced (0.75f), t.panelRadius, 1.5f);
+        g.setColour (t.line);
+        g.fillRect (infoDivider, ui::size::control / 2 - 10 + 3, 1, 20);
     }
+
+    if (stand.isEmpty())
+        return;
+
+    // 보면대: 떠 있는 판 (그림자), 위에 도구 줄 띠, 아래에 턱. 고치는 중에는 테두리를 밝힌다.
+    const auto box = stand.toFloat();
+    juce::Path shape;
+    shape.addRoundedRectangle (box, t.radius.panel);
+    t.elevation.floating.drawForPath (g, shape);
+
+    g.setColour (t.stand);
+    g.fillPath (shape);
+
+    {
+        juce::Graphics::ScopedSaveState saved (g);
+        g.reduceClipRegion (shape);
+        g.setColour (t.line);
+        g.fillRect (stand.getX(), standHead.getBottom(), stand.getWidth(), 1);
+        g.setColour (t.lip);
+        g.fillRect (stand.withTop (stand.getBottom() - ui::size::lip));
+        g.setColour (t.line);
+        g.fillRect (stand.getX(), stand.getBottom() - ui::size::lip, stand.getWidth(), 1);
+    }
+
+    g.setColour (isEditing() ? t.onLine : t.line);
+    g.drawRoundedRectangle (box.reduced (0.5f), t.radius.panel, 1.0f);
 }
 
 void ScorePage::resized()
 {
     auto area = getLocalBounds();
 
-    // 윗줄: 악보 고르기, 영상 만들기, 오른쪽에 템포 · 마디 수
-    auto top = area.removeFromTop (ui::space::control);
-    documents->setBounds (top.removeFromLeft (juce::jmin (documents->getIdealWidth(), top.getWidth())));
-    top.removeFromLeft (ui::space::large);
-    videoButton.setBounds (top.removeFromLeft (104));
-    top.removeFromLeft (ui::space::small);
-    portraitToggle.setBounds (top.removeFromLeft (64));
-    top.removeFromLeft (ui::space::large);
-
-    if (uncertainButton.isVisible())
-    {
-        uncertainButton.setBounds (top.removeFromRight (uncertainButton.getBestWidthForHeight (top.getHeight())));
-        top.removeFromRight (ui::space::tight);
-    }
-
-    infoLabel.setBounds (top);
-
-    // 도구 줄. 평소의 부품과 편집 막대의 부품이 같은 줄을 나눠 쓰고, 한쪽만 보인다.
-    area.removeFromTop (ui::space::small);
-    auto row = area.removeFromTop (ui::space::control);
-    playButton.setBounds (row.removeFromLeft (92));
-    row.removeFromLeft (ui::space::tight);
-    voicesButton.setBounds (row.removeFromLeft (68));
-    row.removeFromLeft (ui::space::small);
-
-    toolbar.setBounds (row);
-    editBar.setBounds (row);
+    // 문서 줄
+    layoutDocumentRow (area.removeFromTop (36));
+    area.removeFromTop (ui::space::small + 2);
 
     // 아래 줄: 반주 (연주 화면과 같은 자리)
     trackStrip.setBounds (area.removeFromBottom (48).removeFromTop (ui::space::control));
+    area.removeFromBottom (ui::space::tight);
 
-    area.removeFromTop (ui::space::small);
-    area.removeFromBottom (ui::space::small);
-    sheet = area;
-    scoreView.setBounds (area.reduced (ui::space::small, ui::space::small));
-    emptyLabel.setBounds (area);
+    stand = area;
+    layoutStand();
+}
+
+void ScorePage::layoutDocumentRow (juce::Rectangle<int> row)
+{
+    // 왼쪽: 목록 · 복제 · 백업 · ⋯ | 정보 [애매한 음표]   오른쪽: [영상 만들기 | 가로 ▾]
+    documentRow = row;
+    const auto centred = [&row] (int width, int height) { return juce::Rectangle<int> (width, height).withCentre ({ 0, row.getCentreY() }); };
+
+    const auto videoWidth = videoButton.getIdealWidth();
+    videoButton.setBounds (centred (videoWidth, ui::size::control).withRightX (row.getRight()));
+    row.removeFromRight (videoWidth + ui::space::large);
+
+    documents->setBounds (centred (juce::jmin (documents->getIdealWidth(), row.getWidth()), ui::size::control).withX (row.getX()));
+    row.removeFromLeft (documents->getWidth());
+
+    infoDivider = infoFull.isNotEmpty() ? row.getX() + 12 : -1;
+    row.removeFromLeft (25);
+
+    // 자리가 모자라면 음표 수를 뺀다 (템포 · 박자표 · 마디는 남긴다).
+    {
+        const auto chipWidth = uncertainChip.isVisible() ? uncertainChip.getIdealWidth() + ui::space::medium : 0;
+        infoLabel.setText (infoFull, juce::dontSendNotification);
+
+        if (ui::textWidth (infoLabel) + chipWidth > row.getWidth())
+            infoLabel.setText (infoShort, juce::dontSendNotification);
+    }
+
+    if (uncertainChip.isVisible())
+    {
+        const auto chipWidth = uncertainChip.getIdealWidth();
+        const auto infoWidth = juce::jmin (ui::textWidth (infoLabel), juce::jmax (0, row.getWidth() - chipWidth - ui::space::medium));
+        infoLabel.setBounds (centred (infoWidth, ui::size::control).withX (row.getX()));
+        row.removeFromLeft (infoWidth + (infoWidth > 0 ? ui::space::medium : 0));
+        uncertainChip.setBounds (centred (juce::jmin (chipWidth, row.getWidth()), ui::size::control).withX (row.getX()));
+    }
+    else
+    {
+        infoLabel.setBounds (centred (juce::jmin (ui::textWidth (infoLabel), row.getWidth()), ui::size::control).withX (row.getX()));
+    }
+}
+
+void ScorePage::layoutStand()
+{
+    // 보면대 위의 도구 줄 띠: 1200px보다 좁은 창에서는 44, 아니면 48
+    const auto narrow = getWidth() + 2 * ui::space::large < 1200;
+    auto inside = stand.reduced (1);
+    standHead = inside.removeFromTop (narrow ? 44 : 48);
+
+    auto head = standHead.reduced (10, 0);
+    const auto centred = [&head] (int width) { return juce::Rectangle<int> (width, ui::size::control).withCentre ({ 0, head.getCentreY() }); };
+
+    if (playButton.isVisible())
+    {
+        const auto width = playButton.getIdealWidth();
+        playButton.setBounds (centred (width).withX (head.getX()));
+        head.removeFromLeft (width + ui::space::small);
+    }
+
+    toolbar.setBounds (head);
+    editBar.setBounds (head);
+
+    // 악보: 턱 위까지. 오른쪽에 위치 막대 (넘길 줄이 있을 때만)
+    inside.removeFromTop (1);
+    inside.removeFromBottom (ui::size::lip);
+    sheet = inside;
+
+    auto score = inside.reduced (ui::space::small, ui::space::small);
+    scoreView.setBounds (score);
+
+    const auto scrolls = scoreView.isVisible() && rowScroller.isNeeded();
+    rowScroller.setVisible (scrolls);
+
+    if (scrolls)
+    {
+        rowScroller.setBounds (score.removeFromRight (10).reduced (0, ui::space::small));
+        score.removeFromRight (ui::space::tight);
+        scoreView.setBounds (score);
+    }
+
+    // 빈 화면: 가운데에 제목, 설명, [새 악보] [연주 가져오기]
+    auto middle = sheet.withSizeKeepingCentre (sheet.getWidth() - 32, 24 + 8 + 40 + 16 + ui::size::control);
+    emptyTitle.setBounds (middle.removeFromTop (24));
+    middle.removeFromTop (8);
+    emptyLabel.setBounds (middle.removeFromTop (40).withSizeKeepingCentre (juce::jmin (sheet.getWidth() - 32, ui::textWidth (emptyLabel)), 40));
+    middle.removeFromTop (16);
+
+    const auto newWidth = ui::idealButtonWidth (newScoreButton), importWidth = ui::idealButtonWidth (emptyImportButton);
+    auto buttons = middle.removeFromTop (ui::size::control).withSizeKeepingCentre (newWidth + ui::space::small + importWidth, ui::size::control);
+    newScoreButton.setBounds (buttons.removeFromLeft (newWidth));
+    buttons.removeFromLeft (ui::space::small);
+    emptyImportButton.setBounds (buttons);
 }
