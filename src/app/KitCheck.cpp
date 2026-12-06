@@ -496,7 +496,7 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
             "a kit is copied whole under its name, and a half-done copy is not listed");
 
     // 화면의 [복제]는 다른 스레드에서 복사한다 (화면이 멈추지 않는다). poll()이 마무리하고 알림을 한 번 내준다.
-    // 킷은 바꾸지 않는다 (그동안 연주하고 있을 수 있다). 바꾸기는 알림을 받은 화면이 정한다 (MainComponent::takesCopiedKitNow).
+    // 킷은 바꾸지 않는다 (그동안 연주하고 있을 수 있다). 바꾸기는 알림을 받은 화면이 정한다 (MainComponent::copiedKitStepOf).
     const auto source = session.getKitFolderName();
     const auto started = session.startKitCopy ("small copy two").isEmpty() && session.isCopyingKit();
     const auto secondRefused = session.startKitCopy ("small copy three").isNotEmpty();
