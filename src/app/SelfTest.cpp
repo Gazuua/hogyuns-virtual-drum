@@ -2,6 +2,7 @@
 
 #include "DrumApplication.h"
 
+#include "AppMark.h"
 #include "CommandLine.h"
 #include "MouseRouter.h"
 #include "MusicFile.h"
@@ -134,6 +135,7 @@ void DrumApplication::runSelfTest (const juce::String& reportPath, bool pretendN
     test->ok = checkQuietPads (test->temp, test->report) && test->ok;
     test->ok = checkDocuments (options.dataRoot, test->temp, test->report) && test->ok;
     test->ok = checkBackups (test->temp, test->report) && test->ok;
+    test->ok = ui::checkAppMark (options.dataRoot.getChildFile ("assets").getChildFile ("icon-mark.svg"), test->report) && test->ok;
     test->ok = checkBackingLibrary (test->temp, test->report) && test->ok;
     test->ok = checkDrumless (test->temp, test->report) && test->ok;
     test->ok = checkTrackWaveform (test->temp, test->report) && test->ok;

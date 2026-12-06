@@ -154,6 +154,7 @@ set(HVD_PRODUCT_NAME "HogyunsVirtualDrum" CACHE STRING "Name of the executable")
 
 add_executable(HogyunsVirtualDrum WIN32
     src/app/AccessibilityKeys.cpp
+    src/app/AppMark.cpp
     src/app/AppSettings.cpp
     src/app/AudioHost.cpp
     src/app/BackingLibrary.cpp
