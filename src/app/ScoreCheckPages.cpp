@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "PlayPage.h"
@@ -340,6 +341,90 @@ void checkScorePages (ScoreCheckContext& context)
             const auto dodged = view.getDodgedBar();
             view.setPlayhead (3840.0 + 1920.0, false);
             expect (dodged == 1 && view.getDodgedBar() == -1, "the bar number moves aside while the playhead is on it");
+            page.tick();
+
+            // 위치 막대: 넘길 줄이 있으면 보이고, 누른 자리로 넘긴다 (아래 끝 → 마지막 줄들, 위 끝 → 처음).
+            const auto firstBefore = view.getFirstRow();
+            const auto scrollerShown = page.isRowScrollerShown();
+            page.pressRowScroller (1.0e6f);
+            const auto atEnd = view.getFirstRow();
+            page.pressRowScroller (0.0f);
+            const auto atStart = view.getFirstRow();
+            view.setFirstRow (firstBefore);
+            report << "the row scroller: shown " << (int) scrollerShown << ", " << view.getNumRows() << " rows, pressed at the end " << atEnd << ", at the start " << atStart << "\n";
+            expect (scrollerShown && atEnd > 0 && atEnd == view.getNumRows() - view.getNumVisibleRows() && atStart == 0,
+                    "the row scroller beside the score shows when not every row fits, and pressing it scrolls there");
+        }
+
+        // 박자 고치기 창의 첫 박은 옮긴 마디줄을 따라간다. 보기 악보는 첫 박이 곡의 2초이고 첫 박에 음표가 있어서,
+        // 마디줄을 한 박 늦추면 앞에 마디가 하나 생긴다 (그래도 첫 박은 0.5초 늦어진 것으로 보여야 한다).
+        {
+            session.addScore (makeDemoScore (song), "first beat");
+            page.tick();
+            auto memory = std::make_shared<FirstBeatMemory>();
+            std::unique_ptr<TempoFixPanel> fix;
+
+            const auto open = [&]
+            {
+                fix = std::make_unique<TempoFixPanel> (session, memory);
+                fix->setSize (fix->getWidth(), fix->getHeight());
+                fix->onScaleTempo = [&page] (double factor) { page.scaleTempo (factor); };
+                fix->onShiftBarLines = [&page] (int beats) { page.shiftBarLines (beats); };
+                fix->onUndo = [&page] { page.undo(); };
+            };
+
+            const auto at = [&fix] { return fix->getFirstBeat().value_or (-99.0); };
+            const auto near = [] (double a, double b) { return std::abs (a - b) < 1.0e-6; };
+
+            open();
+            const auto start = at();
+            const auto barsBefore = scores.getCurrent()->barCount();
+            press (*fix, "한 박 늦게");
+            const auto later = at();
+            const auto laterSummary = fix->getSummary();
+            const auto barsLater = scores.getCurrent()->barCount();
+            press (*fix, "한 박 늦게");
+            const auto later2 = at();
+
+            for (int i = 0; i < 3; ++i)
+                press (*fix, "한 박 일찍");
+
+            const auto earlier = at();
+            press (*fix, "두 배");
+            const auto doubled = at();
+            press (*fix, "되돌리기");
+            const auto undoneDouble = at();
+            press (*fix, "되돌리기");
+            const auto undone = at();
+            open();    // 창을 닫았다 다시 열어도 같은 첫 박
+            const auto reopened = at();
+
+            report << "the first beat of the tempo fix panel: " << juce::String (start, 2) << " s, later " << juce::String (later, 2) << " (" << laterSummary << ", bars "
+                   << barsBefore << " -> " << barsLater << "), later again " << juce::String (later2, 2) << ", three earlier " << juce::String (earlier, 2)
+                   << ", doubled " << juce::String (doubled, 2) << ", undone " << juce::String (undoneDouble, 2) << " and " << juce::String (undone, 2)
+                   << ", opened again " << juce::String (reopened, 2) << "\n";
+            expect (near (start, 2.0) && near (later, 2.5) && laterSummary.contains (juce::String::fromUTF8 ("첫 박 2.50초")) && barsLater == barsBefore + 1
+                        && near (later2, 3.0) && near (earlier, 1.5),
+                    "a beat later moves the first beat half a second later even when a bar is put in front; a beat earlier, earlier");
+            expect (near (doubled, 1.5) && near (undoneDouble, 1.5) && near (undone, 2.0) && near (reopened, 2.0),
+                    "doubling the tempo keeps the first beat, undoing goes back to the first beat shown before, and it is the same when opened again");
+
+            // 첫 박이 곡의 0.3초: 한 박 일찍이면 곡의 처음보다 앞 (-0.20초), 다시 늦추면 0.30초.
+            session.changeScore ([] (hvd::Score& score) { score.tempo = hvd::TempoMap (120.0, 0.3); });
+            memory = std::make_shared<FirstBeatMemory>();
+            open();
+            const auto nearZero = at();
+            press (*fix, "한 박 일찍");
+            const auto beforeSong = at();
+            const auto beforeSummary = fix->getSummary();
+            press (*fix, "한 박 늦게");
+            const auto back = at();
+            report << "near the start of the song: " << juce::String (nearZero, 2) << " s, earlier " << beforeSummary << ", later again " << juce::String (back, 2) << "\n";
+            expect (near (nearZero, 0.3) && near (beforeSong, -0.2) && beforeSummary.contains (juce::String::fromUTF8 ("첫 박 -0.20초")) && near (back, 0.3),
+                    "a beat earlier from near the start of the song goes before it, not a bar later");
+
+            fix.reset();
+            session.removeScore();
             page.tick();
         }
 
@@ -759,6 +844,27 @@ void checkScorePages (ScoreCheckContext& context)
         page.tick();
         expect (page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid() && ! page.getScoreView().isVisible(),
                 "the score page draws with no score chosen");
+
+        // 빈 화면: [새 악보] · [연주 가져오기]가 가운데에. 곡도 없으면 도구 줄 띠에 놓을 것이 없어 접힌다.
+        {
+            const auto openSong = session.getSongFile();
+            const auto emptyShown = page.isEmptyShown();
+            const auto headWithSong = page.getStandHeadHeight();
+            session.unloadTrack();
+            page.updateButtonsForCheck();
+            const auto headWithout = page.getStandHeadHeight();
+            const auto stillEmpty = page.isEmptyShown();
+
+            if (openSong.existsAsFile())
+                session.loadTrack (openSong);
+
+            session.selectScore ({});
+            page.updateButtonsForCheck();
+            report << "the empty score page: buttons " << (int) emptyShown << ", toolbar band " << headWithSong << " px with a song, " << headWithout << " px without\n";
+            expect (emptyShown && stillEmpty && headWithSong > 0 && headWithout == 0,
+                    "with no score the page offers a new score and importing a take; with no song either, the empty toolbar band folds away");
+        }
+
         expect (session.exportScoreAsPdf (root.getChildFile ("none.pdf")).isNotEmpty() && session.exportScoreAsImages (root.getChildFile ("none.png")).isNotEmpty()
                     && ! root.getChildFile ("none.pdf").exists() && ! root.getChildFile ("none.png").exists(),
                 "with no score chosen there is nothing to put on paper, and it says so");
@@ -792,6 +898,76 @@ void checkScorePages (ScoreCheckContext& context)
             expect (adds.startsWith (juce::String::fromUTF8 ("이 악보에 더하기")) && adds.contains (juce::String::fromUTF8 ("마디부터")) && overwriting && ! target.isOverwriting(),
                     "the toolbar tells where playing is written down, and shows when overwriting is on");
 
+            // 메뉴 항목 하나: 있으면 켜졌는지(1, 0), 없으면 -1. invoke면 그 항목을 누른다.
+            const auto menuItem = [] (const juce::PopupMenu& menu, const char* text, bool invoke)
+            {
+                for (juce::PopupMenu::MenuItemIterator item (menu); item.next();)
+                {
+                    if (const auto& found = item.getItem(); found.text.startsWith (juce::String::fromUTF8 (text)))
+                    {
+                        if (invoke && found.action != nullptr)
+                            found.action();
+
+                        return found.isTicked ? 1 : 0;
+                    }
+                }
+
+                return -1;
+            };
+
+            // [받아 적기 ▾]: 카운트인 · 덮어쓰기를 켜고 끈다. 덮어쓰기를 켜면 받아 적는 곳에 꼬리표.
+            {
+                const auto countInBefore = static_cast<bool> (session.getSetting ("countIn", true));
+                const auto shownBefore = menuItem (scorecontrols::makeRecordMenu (session), "카운트인", false);
+                menuItem (scorecontrols::makeRecordMenu (session), "카운트인", true);
+                const auto countToggled = static_cast<bool> (session.getSetting ("countIn", true)) != countInBefore;
+                menuItem (scorecontrols::makeRecordMenu (session), "카운트인", true);
+                menuItem (scorecontrols::makeRecordMenu (session), "덮어쓰기", true);
+                page.updateButtonsForCheck();
+                const auto replacing = static_cast<bool> (session.getSetting ("recordReplace", false)) && target.isOverwriting()
+                                    && menuItem (scorecontrols::makeRecordMenu (session), "덮어쓰기", false) == 1;
+                menuItem (scorecontrols::makeRecordMenu (session), "덮어쓰기", true);
+                page.updateButtonsForCheck();
+                expect (shownBefore == (countInBefore ? 1 : 0) && countToggled && static_cast<bool> (session.getSetting ("countIn", true)) == countInBefore
+                            && replacing && ! static_cast<bool> (session.getSetting ("recordReplace", false)) && ! target.isOverwriting(),
+                        "the menu of [write down] turns the count-in and overwriting on and off, ticked as they are");
+            }
+
+            // [영상 만들기 | ▾]: 방향을 고른다 (설정의 videoPortrait). 고른 쪽에 표시.
+            {
+                const auto portraitBefore = static_cast<bool> (session.getSetting ("videoPortrait", false));
+                menuItem (page.makeVideoMenu(), "세로", true);
+                const auto portrait = static_cast<bool> (session.getSetting ("videoPortrait", false)) && menuItem (page.makeVideoMenu(), "세로", false) == 1
+                                   && menuItem (page.makeVideoMenu(), "가로", false) == 0;
+                menuItem (page.makeVideoMenu(), "가로", true);
+                const auto landscape = ! static_cast<bool> (session.getSetting ("videoPortrait", false)) && menuItem (page.makeVideoMenu(), "가로", false) == 1;
+                session.setSetting ("videoPortrait", portraitBefore);
+                page.updateButtonsForCheck();
+                expect (portrait && landscape, "the menu beside [make a video] chooses portrait or landscape");
+            }
+
+            // 악보에 더하며 받아 적는 동안: [자동연주 | 악기]는 ▶ 없이 켜진 목록 한 덩어리.
+            // 받아 적는 곳은 Session이 시작한 마디를 적는다 (고른 셋째 마디부터).
+            {
+                auto& lit = page.getAutoplayButton();
+                page.getScoreView().selectBars (2, 2);
+                page.toggleRecording();
+                page.updateButtonsForCheck();
+                const auto recordingOverdub = session.getScoreRecordingKind() == Session::ScoreRecording::overdub;
+                const auto started = session.getScoreRecordingStartTick().value_or (-1.0);
+                const auto writes = target.getText();
+                const auto oneLitPiece = lit.getListButton().isVisible() && lit.getListButton().getToggleState() && ! lit.getMainButton().isVisible()
+                                      && lit.getListButton().getButtonText().endsWith (scorecontrols::voicesText (session.getAutoplayVoices()));
+                page.toggleRecording();
+                page.getScoreView().selectBars (-1, -1);
+                page.updateButtonsForCheck();
+                report << "writing down from the third bar: start tick " << juce::String (started, 1) << ", " << writes << "\n";
+                expect (recordingOverdub && std::abs (started - 2.0 * scores.getCurrent()->ticksPerBar()) < 1.0 && writes.contains (juce::String::fromUTF8 ("3마디부터")),
+                        "while writing down, where it writes tells the bar the recording started from");
+                expect (oneLitPiece && lit.getMainButton().isVisible() && ! lit.getListButton().isVisible() && ! session.isScoreRecording(),
+                        "and the autoplay button is one lit list of instruments, back to play and its menu when finished");
+            }
+
             // [자동연주 | 악기 ▾]: 누르면 [멈춤]이 된다. 오른쪽에는 대신 칠 악기 ("악기 전부")
             auto& autoplay = page.getAutoplayButton();
             page.togglePlay();
@@ -819,6 +995,7 @@ void checkScorePages (ScoreCheckContext& context)
                         && findButton (play, finishText) == onPlay && findButton (page, finishText) != nullptr && ! page.getScoreView().isVisible()
                         && page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid(),
                     "pressed on the play page with another song open, it writes down a new score of that song; the score page hides the other score");
+            expect (! page.getAutoplayButton().isVisible(), "while writing down a new score there is nothing for autoplay, so its button hides");
 
             page.toggleRecording();
             play.tick();

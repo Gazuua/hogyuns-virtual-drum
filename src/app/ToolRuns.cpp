@@ -74,14 +74,22 @@ void DrumApplication::saveScreenshot (const juce::String& path, int page, int af
         if (headless == nullptr)
             return;
 
+        auto& session = headless->getSession();
+
+        // 반주는 재생기가 곡을 받은 뒤에 옮긴다. 화면 상태(받아 적기, 애매한 음표 짚기 등)는 옮긴 자리에서 만든다.
+        if (session.getTrack().getLength() > 0.0)
+        {
+            const auto target = session.getTrack().getLength() / 3.0;
+            session.getTrack().seek (target);
+
+            // 오디오 스레드가 옮긴 자리를 받을 때까지 조금 기다린다 (소리 장치가 열려 있으면 한두 블록, 길어야 0.1초).
+            for (int i = 0; i < 20 && std::abs (session.getTrack().getPosition() - target) > 0.05; ++i)
+                juce::Thread::sleep (5);
+        }
+
         applyScreenshotStates (page);
 
         // 패드가 켜진 모습도 보이도록 키 몇 개를 누른 뒤에 찍는다. 기본은 Space, J, D.
-        auto& session = headless->getSession();
-
-        // 반주는 재생기가 곡을 받은 뒤에 옮긴다.
-        if (session.getTrack().getLength() > 0.0)
-            session.getTrack().seek (session.getTrack().getLength() / 3.0);
 
         for (const auto key : pressKeys.empty() ? std::vector<hvd::KeyCode> { 0x39, 0x24, 0x20 } : pressKeys)
             session.handleKey (key, true);

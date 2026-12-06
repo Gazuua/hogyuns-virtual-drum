@@ -1,6 +1,8 @@
 #include "ScoreControls.h"
 
 #include <cmath>
+#include <optional>
+#include <utility>
 
 #include "Format.h"
 #include "Text.h"
@@ -94,6 +96,11 @@ void showVoicesMenu (Session& session, juce::Component& target)
 
 void showRecordMenu (Session& session, juce::Component& target)
 {
+    makeRecordMenu (session).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target));
+}
+
+juce::PopupMenu makeRecordMenu (Session& session)
+{
     juce::PopupMenu menu;
     const auto name = targetName (targetOf (session));
     menu.addSectionHeader (name.isNotEmpty() ? ko ("받아 적기 · ") + name : ko ("받아 적기"));
@@ -109,8 +116,7 @@ void showRecordMenu (Session& session, juce::Component& target)
     replaceItem.setTicked (replace).setAction ([&session, replace] { session.setSetting ("recordReplace", ! replace); });
     replaceItem.shortcutKeyDescription = ko ("친 악기의 옛 음표 지움");
     menu.addItem (std::move (replaceItem));
-
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target));
+    return menu;
 }
 
 void updatePlayButton (juce::TextButton& button, Session& session)
@@ -189,18 +195,30 @@ AutoplayButton::AutoplayButton (Session& sessionToUse)
 
     onClick = [this]
     {
-        if (recording)
-            showVoicesMenu (session, *getMenuTarget());
-        else if (onPlay != nullptr)
+        if (! recording && onPlay != nullptr)
             onPlay();
     };
 
     onMenu = [this] { showVoicesMenu (session, *getMenuTarget()); };
+
+    // 받아 적는 동안 대신 보이는 목록 버튼 하나: [▶ 자동연주(옅게) 악기 전부 ▾], 켜진 모양
+    ui::setButtonIcon (listButton, ui::Icon::play);
+    listButton.setPrefix (ko ("자동연주"));
+    listButton.setToggleState (true, juce::dontSendNotification);
+    listButton.setTooltip (ko ("받아 적는 동안 드럼이 칠 악기"));
+    listButton.onClick = [this] { showVoicesMenu (session, listButton); };
+    addChildComponent (listButton);
+}
+
+int AutoplayButton::getIdealWidth() const
+{
+    // 받아 적기를 시작하고 마쳐도 폭이 같다 (도구 줄이 움직이지 않게).
+    return juce::jmax (SplitButton::getIdealWidth(), listButton.getIdealWidth());
 }
 
 void AutoplayButton::update (bool canPlay, const juce::String& disabledReason)
 {
-    recording = session.isScoreRecording();
+    const auto wasRecording = std::exchange (recording, session.isScoreRecording());
     const auto playing = session.isScoreAutoplaying() && ! recording;
 
     if (getMainButton().getButtonText() != (playing ? ko ("멈춤") : ko ("자동연주")))
@@ -213,19 +231,35 @@ void AutoplayButton::update (bool canPlay, const juce::String& disabledReason)
     {
         shownVoices = voices;
         setMenuText (ko ("악기"), voices);
+        listButton.setButtonText (voices.startsWith (ko ("악기")) ? voices : ko ("악기 ") + voices);
     }
 
-    // 받아 적는 동안: 켜진 모양의 악기 목록 (자동연주는 함께 돈다)
-    getMainButton().setToggleState (recording, juce::dontSendNotification);
-
-    if (auto* menuButton = dynamic_cast<juce::Button*> (getMenuTarget()))
-        menuButton->setToggleState (recording, juce::dontSendNotification);
+    // 받아 적는 동안에는 자동연주가 함께 돌므로 재생 · 멈춤 버튼이 아니라 켜진 악기 목록 하나만 보인다.
+    if (wasRecording != recording)
+    {
+        getMainButton().setVisible (! recording);
+        getMenuTarget()->setVisible (! recording);
+        listButton.setVisible (recording);
+        repaint();
+    }
 
     setEnabled (recording || canPlay);
-    setTooltips (recording ? ko ("받아 적는 동안 드럼이 칠 악기")
-                 : canPlay ? (playing ? ko ("자동연주 멈춤 (Enter)") : ko ("드럼이 악보대로 칩니다 (Enter). 마디를 누르면 거기서부터 칩니다"))
-                           : disabledReason,
+    setTooltips (canPlay ? (playing ? ko ("자동연주 멈춤 (Enter)") : ko ("드럼이 악보대로 칩니다 (Enter). 마디를 누르면 거기서부터 칩니다"))
+                         : disabledReason,
                  ko ("자동연주가 대신 칠 악기. 킥만 고르면 킥은 드럼이 치고 나머지는 직접 칩니다"));
+}
+
+void AutoplayButton::resized()
+{
+    SplitButton::resized();
+    listButton.setBounds (getLocalBounds());
+}
+
+void AutoplayButton::paintOverChildren (juce::Graphics& g)
+{
+    // 두 칸 사이 나눔선은 두 칸이 보일 때만
+    if (! recording)
+        SplitButton::paintOverChildren (g);
 }
 
 //==============================================================================
@@ -275,11 +309,12 @@ void RecordButton::resized()
 RecordTarget::RecordTarget (Session& sessionToUse)
     : session (sessionToUse)
 {
-    setInterceptsMouseClicks (false, false);
-    setTooltip (ko ("받아 적는 곳"));
+    // 누르기는 받지 않지만 마우스는 받는다 (툴팁이 뜨게).
+    setInterceptsMouseClicks (true, false);
+    setTooltip (ko ("친 것이 적힐 곳. 카운트인 · 덮어쓰기는 [받아 적기 ▾]에서"));
 }
 
-void RecordTarget::update (double fromTick)
+bool RecordTarget::update (double fromTick)
 {
     using Kind = Session::ScoreRecording;
 
@@ -287,8 +322,12 @@ void RecordTarget::update (double fromTick)
     auto kind = targetOf (session);
     const auto* score = session.getScores().getCurrent();
 
-    // 받아 적는 동안에는 시작한 마디를 그대로 적는다.
-    if (! recording && score != nullptr)
+    // 받아 적는 동안에는 Session이 시작한 자리를 적는다 (다른 화면에서 시작했거나, 메트로놈 박에 맞춰 처음부터 적는 것도).
+    if (recording)
+        if (const auto started = session.getScoreRecordingStartTick())
+            fromTick = *started;
+
+    if (score != nullptr)
         startBar = juce::jlimit (0, juce::jmax (0, score->barCount() - 1), static_cast<int> (std::floor (juce::jmax (0.0, fromTick) / score->ticksPerBar() + 1.0e-6)));
 
     juce::StringArray newParts;
@@ -319,8 +358,10 @@ void RecordTarget::update (double fromTick)
 
     const auto newOverwrite = adds && isReplaceOn (session);
 
-    // 받아 적는 동안에는 덮어쓰기가 꺼져 있는 것도 적는다 (켜진 것은 꼬리표).
-    if (adds && recording && ! newOverwrite)
+    // 받아 적는 동안에는 덮어쓰기가 꺼져 있는 것도 적는다 (켜진 것은 꼬리표). 자리가 모자라면 이것부터 뺀다.
+    const auto newOffNote = adds && recording && ! newOverwrite;
+
+    if (newOffNote)
         newParts.add (ko ("덮어쓰기 끔"));
 
     if (newParts != parts || recording != active || newOverwrite != overwrite)
@@ -328,13 +369,36 @@ void RecordTarget::update (double fromTick)
         parts = newParts;
         active = recording;
         overwrite = newOverwrite;
+        offNote = newOffNote;
         repaint();
+        return true;
     }
+
+    return false;
 }
 
 juce::String RecordTarget::getText() const
 {
     return parts.joinIntoString (ui::separator());
+}
+
+juce::String RecordTarget::shownText() const
+{
+    if (! compact || ! offNote || parts.size() < 2)
+        return getText();
+
+    auto shorter = parts;
+    shorter.remove (shorter.size() - 1);
+    return shorter.joinIntoString (ui::separator());
+}
+
+void RecordTarget::setCompact (bool shouldBeCompact)
+{
+    if (shouldBeCompact != compact)
+    {
+        compact = shouldBeCompact;
+        repaint();
+    }
 }
 
 namespace
@@ -349,7 +413,7 @@ int RecordTarget::getIdealWidth() const
         return 0;
 
     const auto font = ui::font (ui::type::caption);
-    auto width = flagWidth + flagGap + ui::textWidth (font, getText());
+    auto width = flagWidth + flagGap + ui::textWidth (font, shownText());
 
     if (overwrite)
         width += ui::textWidth (font, ui::separator()) + 2 * tagPad + ui::textWidth (ui::font (ui::type::caption, true), overwriteTag());
@@ -372,7 +436,7 @@ void RecordTarget::paint (juce::Graphics& g)
 
     g.setColour (colour);
     g.setFont (font);
-    const auto text = getText();
+    const auto text = shownText();
     const auto tagWidth = overwrite ? ui::textWidth (font, ui::separator()) + 2 * tagPad + ui::textWidth (ui::font (ui::type::caption, true), overwriteTag()) : 0;
     g.drawText (text, area.removeFromLeft (juce::jmin (area.getWidth() - tagWidth, ui::textWidth (font, text))), juce::Justification::centredLeft, true);
 

@@ -389,9 +389,10 @@ void ScorePage::updateButtons()
     newScoreButton.setVisible (! has && ! recording);
     emptyImportButton.setVisible (! has && ! recording);
 
-    // [자동연주 | 악기 ▾]: 악보가 있으면 (곡이 열려 있지 않으면 드럼만 친다). 받아 적는 동안에는 악기 목록.
+    // [자동연주 | 악기 ▾]: 악보가 있으면 (곡이 열려 있지 않으면 드럼만 친다). 악보에 더하며 받아 적는 동안에는 악기 목록.
+    // 곡의 새 악보를 받아 적는 동안에는 드럼이 칠 음표가 없으니 숨긴다.
     playButton.update (has && ! recording, ko ("악보가 없습니다"));
-    playButton.setVisible (has || recording);
+    playButton.setVisible ((has || recording) && ! fresh);
 
     // 구간 반복: 고른 마디가 있거나 이미 되풀이하는 중일 때. 곡이 이어진 악보는 그 곡이 열려 있어야 한다.
     auto loopFirst = -1, loopLast = -1;
@@ -436,7 +437,9 @@ void ScorePage::updateButtons()
     editBar.setState (selected ? first : -1, selected ? last : -1, ! clip.isEmpty(), scores.canUndo(), scores.canRedo());
 
     // 보이는 부품이 바뀌면 다시 놓는다.
-    if (const auto key = (has ? 1 : 0) | (empty ? 2 : 0) | (editing ? 4 : 0) | (recording ? 8 : 0); key != layoutKey)
+    if (const auto key = (has ? 1 : 0) | (empty ? 2 : 0) | (editing ? 4 : 0) | (recording ? 8 : 0) | (toolbar.hasContent() ? 16 : 0)
+                         | (playButton.isVisible() ? 32 : 0);
+        key != layoutKey)
     {
         layoutKey = key;
         resized();
@@ -1043,12 +1046,17 @@ void ScorePage::createNewScore()
 
 void ScorePage::showVideoMenu()
 {
+    makeVideoMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (videoButton.getMenuTarget()));
+}
+
+juce::PopupMenu ScorePage::makeVideoMenu()
+{
     const auto portrait = static_cast<bool> (session.getSetting ("videoPortrait", false));
     juce::PopupMenu menu;
     menu.addSectionHeader (ko ("영상 방향"));
     menu.addItem (ko ("가로 (1920 x 1080)"), true, ! portrait, [this] { session.setSetting ("videoPortrait", false); updateButtons(); });
     menu.addItem (ko ("세로 (1080 x 1920)"), true, portrait, [this] { session.setSetting ("videoPortrait", true); updateButtons(); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (videoButton.getMenuTarget()));
+    return menu;
 }
 
 //==============================================================================
@@ -1135,6 +1143,16 @@ void ScorePage::RowScroller::mouseDrag (const juce::MouseEvent& event)
     scrollTo (event.position.y);
 }
 
+void ScorePage::RowScroller::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+{
+    // 휠은 악보 위에서처럼 한 줄씩 넘긴다.
+    if (wheel.deltaY != 0.0f)
+    {
+        view.setFirstRow (juce::jlimit (0, juce::jmax (0, view.getNumRows() - view.getNumVisibleRows()), view.getFirstRow() + (wheel.deltaY < 0.0f ? 1 : -1)));
+        repaint();
+    }
+}
+
 //==============================================================================
 void ScorePage::paint (juce::Graphics& g)
 {
@@ -1163,7 +1181,10 @@ void ScorePage::paint (juce::Graphics& g)
         juce::Graphics::ScopedSaveState saved (g);
         g.reduceClipRegion (shape);
         g.setColour (t.line);
-        g.fillRect (stand.getX(), standHead.getBottom(), stand.getWidth(), 1);
+
+        if (! standHead.isEmpty())
+            g.fillRect (stand.getX(), standHead.getBottom(), stand.getWidth(), 1);
+
         g.setColour (t.lip);
         g.fillRect (stand.withTop (stand.getBottom() - ui::size::lip));
         g.setColour (t.line);
@@ -1232,9 +1253,11 @@ void ScorePage::layoutDocumentRow (juce::Rectangle<int> row)
 void ScorePage::layoutStand()
 {
     // 보면대 위의 도구 줄 띠: 1200px보다 좁은 창에서는 44, 아니면 48
+    // 악보도 곡도 없으면 띠에 놓을 것이 없다: 접는다 (빈 화면의 [새 악보] · [연주 가져오기]만).
     const auto narrow = getWidth() + 2 * ui::space::large < 1200;
+    const auto headShown = isEditing() || playButton.isVisible() || toolbar.hasContent();
     auto inside = stand.reduced (1);
-    standHead = inside.removeFromTop (narrow ? 44 : 48);
+    standHead = inside.removeFromTop (headShown ? (narrow ? 44 : 48) : 0);
 
     auto head = standHead.reduced (10, 0);
     const auto centred = [&head] (int width) { return juce::Rectangle<int> (width, ui::size::control).withCentre ({ 0, head.getCentreY() }); };
@@ -1250,22 +1273,28 @@ void ScorePage::layoutStand()
     editBar.setBounds (head);
 
     // 악보: 턱 위까지. 오른쪽에 위치 막대 (넘길 줄이 있을 때만)
-    inside.removeFromTop (1);
+    if (headShown)
+        inside.removeFromTop (1);
     inside.removeFromBottom (ui::size::lip);
     sheet = inside;
 
     auto score = inside.reduced (ui::space::small, ui::space::small);
     scoreView.setBounds (score);
 
-    const auto scrolls = scoreView.isVisible() && rowScroller.isNeeded();
-    rowScroller.setVisible (scrolls);
+    auto scrolls = scoreView.isVisible() && rowScroller.isNeeded();
 
     if (scrolls)
     {
         rowScroller.setBounds (score.removeFromRight (10).reduced (0, ui::space::small));
         score.removeFromRight (ui::space::tight);
         scoreView.setBounds (score);
+
+        // 좁히면 줄 사이가 작아져 줄이 다 들어갈 수 있다: 그때는 막대를 빼고 좁힌 그대로 둔다
+        // (넓히면 다시 넘쳐 막대가 생겼다 없어졌다 하지 않게).
+        scrolls = rowScroller.isNeeded();
     }
+
+    rowScroller.setVisible (scrolls);
 
     // 빈 화면: 가운데에 제목, 설명, [새 악보] [연주 가져오기]
     auto middle = sheet.withSizeKeepingCentre (sheet.getWidth() - 32, 24 + 8 + 40 + 16 + ui::size::control);

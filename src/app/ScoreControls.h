@@ -18,6 +18,7 @@ void showVoicesMenu (Session& session, juce::Component& target);
 
 /** 받아 적기 설정 메뉴를 target 아래에 띄운다: 카운트인, 덮어쓰기. 머리 줄에 받아 적는 곳을 적는다. */
 void showRecordMenu (Session& session, juce::Component& target);
+juce::PopupMenu makeRecordMenu (Session& session);    // 그 메뉴 (검사가 항목을 본다)
 
 /** [자동연주] 버튼의 글자와 켜짐을 지금 상태로 맞춘다. 고른 악보를 지금 들을 수 있을 때만 켜진다
     (악보의 곡이 열려 있거나 곡 없는 악보). 받아 적는 동안에는 꺼진다. tick에서 불러도 된다. */
@@ -40,8 +41,26 @@ juce::String recordingText (Session& session);
 juce::String recordTooltip (Session::ScoreRecording kind);
 
 //==============================================================================
+/** 아래 화살표가 붙은 버튼: [⏲ 박자 고치기 ▾], [칸 16분 ▾], [Ⅱ 마디 ▾]. 누르면 메뉴나 작은 창을 연다 (onClick에서).
+    앞말(옅게)과 값을 함께 적을 수 있다. 아이콘은 ui::setButtonIcon. 종류(보조 · 조용한)는 ui::setButtonKind. */
+class DropButton final : public juce::TextButton
+{
+public:
+    DropButton();
+
+    /** 옅은 앞말 ("칸"). 비면 없다. */
+    void setPrefix (const juce::String& prefix);
+
+    int getIdealWidth() const;
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+private:
+    juce::String prefix;
+};
+
+//==============================================================================
 /** [▶ 자동연주 | 악기 전부 ▾]: 왼쪽은 드럼이 악보대로 치기 / 멈춤, 오른쪽은 대신 칠 악기 메뉴.
-    받아 적는 동안에는 자동연주가 함께 돌므로 멈춤 버튼이 아니라 켜진 모양의 악기 목록이다 (어느 쪽을 눌러도 메뉴). */
+    받아 적는 동안에는 자동연주가 함께 돌므로 멈춤 버튼이 아니라 켜진 목록 버튼 하나 [▶ 자동연주 악기 전부 ▾]다 (누르면 메뉴). */
 class AutoplayButton final : public ui::SplitButton
 {
 public:
@@ -53,8 +72,18 @@ public:
     /** 지금 상태로 맞춘다. canPlay는 지금 악보를 들을 수 있는지 (화면이 정한다). 꺼진 까닭은 disabledReason으로 툴팁에. */
     void update (bool canPlay, const juce::String& disabledReason = {});
 
+    /** 두 칸 모양과 목록 버튼 모양 가운데 넓은 쪽 (받아 적기를 시작해도 폭이 같다). */
+    int getIdealWidth() const;
+
+    /** 받아 적는 동안 보이는 목록 버튼 (검사용). */
+    const juce::TextButton& getListButton() const noexcept    { return listButton; }
+
+    void resized() override;
+    void paintOverChildren (juce::Graphics&) override;
+
 private:
     Session& session;
+    DropButton listButton;
     bool recording = false;
     juce::String shownVoices;    // 오른쪽 칸에 보인 악기 ("전부")
 };
@@ -92,41 +121,28 @@ class RecordTarget final : public juce::Component,
 public:
     explicit RecordTarget (Session& sessionToUse);
 
-    /** 지금 상태로 맞춘다. fromTick은 받아 적기를 누르면 시작할 자리 (고른 악보에 더할 때 "n마디부터"). */
-    void update (double fromTick);
+    /** 지금 상태로 맞춘다. fromTick은 받아 적기를 누르면 시작할 자리 (고른 악보에 더할 때 "n마디부터"). 글이 바뀌었으면 true. */
+    bool update (double fromTick);
 
-    /** 보일 글 (꼬리표 빼고). 적을 곳이 없으면 빈 글. */
+    /** 보일 글 (꼬리표 빼고, 짧게 줄이기 전). 적을 곳이 없으면 빈 글. */
     juce::String getText() const;
     bool isOverwriting() const noexcept    { return overwrite; }
+
+    /** 자리가 모자랄 때: 받아 적는 동안의 "덮어쓰기 끔"을 뺀다 (켜짐 꼬리표는 남긴다). */
+    void setCompact (bool shouldBeCompact);
 
     int getIdealWidth() const;
     void paint (juce::Graphics&) override;
 
 private:
+    juce::String shownText() const;
+
     Session& session;
     juce::StringArray parts;
-    bool active = false, overwrite = false;
+    bool active = false, overwrite = false, offNote = false, compact = false;
     int startBar = 0;           // 받아 적는 동안: 시작한 마디 (0부터)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RecordTarget)
-};
-
-//==============================================================================
-/** 아래 화살표가 붙은 버튼: [⏲ 박자 고치기 ▾], [칸 16분 ▾], [Ⅱ 마디 ▾]. 누르면 메뉴나 작은 창을 연다 (onClick에서).
-    앞말(옅게)과 값을 함께 적을 수 있다. 아이콘은 ui::setButtonIcon. 종류(보조 · 조용한)는 ui::setButtonKind. */
-class DropButton final : public juce::TextButton
-{
-public:
-    DropButton();
-
-    /** 옅은 앞말 ("칸"). 비면 없다. */
-    void setPrefix (const juce::String& prefix);
-
-    int getIdealWidth() const;
-    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
-
-private:
-    juce::String prefix;
 };
 
 } // namespace scorecontrols

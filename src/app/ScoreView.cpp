@@ -187,6 +187,7 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
     scoreSerial = serial;
     hasScore = scoreToShow != nullptr;
     focusNote = -1;
+    measuredBar = -1;
     bars.clear();
     marks.clear();
     hairpins.clear();
@@ -235,6 +236,11 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
     }
 
     updatePlayhead();
+
+    // 마우스가 그대로 올라 있으면 (Alt+휠로 소리를 바꿨을 때 등) 새 악보로 곁의 이름을 다시 적는다.
+    if (hasScore && fixedRows == 0 && isShowing() && isMouseOver (true) && ! isMouseButtonDown (true))
+        updateHover (getMouseXYRelative().toFloat());
+
     repaint();
 }
 
@@ -439,9 +445,19 @@ void ScoreView::updatePlayhead()
     {
         const auto at = juce::jlimit (0, static_cast<int> (bars.size()) - 1, static_cast<int> (std::floor (playheadTick / ticksPerBar)));
         const auto x = area.getCentreX();
+
+        if (at != measuredBar || metrics.space != measuredSpace || scoreSerial != measuredSerial)
+        {
+            measuredBar = at;
+            measuredSpace = metrics.space;
+            measuredSerial = scoreSerial;
+            measuredNumber = numberWidth (at);
+            measuredLabels = labelsWidth (at);
+        }
+
         const auto numberLeft = barLeft (at % barsPerRow) + 0.3f * metrics.space;
-        const auto numberRight = numberLeft + numberWidth (at);
-        const auto bandRight = juce::jmax (numberRight, barLeft (at % barsPerRow) + labelsWidth (at));    // 이름표 · 템포까지
+        const auto numberRight = numberLeft + measuredNumber;
+        const auto bandRight = juce::jmax (numberRight, barLeft (at % barsPerRow) + measuredLabels);    // 이름표 · 템포까지
 
         if (x + headHalf > numberLeft - 1.0f && x - headHalf < bandRight + 1.0f)
         {

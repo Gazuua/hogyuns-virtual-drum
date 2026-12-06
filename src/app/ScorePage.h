@@ -140,6 +140,15 @@ public:
         마디 메뉴 (번호 띠의 오른쪽 단추, [마디 ▾]): 편집 중이면 고치기, 아니면 여기부터 자동연주 · 구간 반복 · 구간 영상 · 복사. 검사가 항목을 본다. */
     juce::PopupMenu makeNoteMenu (int note);
     juce::PopupMenu makeBarMenu();
+    juce::PopupMenu makeVideoMenu();    // [영상 만들기 | ▾]의 ▾: 가로 · 세로
+
+    /** 위치 막대 (검사용): 보이는지, 그 자리를 누른 것처럼 넘기기. y는 막대 안의 자리 (0 ~ 높이). */
+    bool isRowScrollerShown() const       { return rowScroller.isVisible(); }
+    void pressRowScroller (float y)       { rowScroller.scrollToForCheck (y); }
+
+    /** 빈 화면의 [새 악보] · [연주 가져오기]가 보이는지, 보면대 위의 도구 줄 띠 높이 (검사용). */
+    bool isEmptyShown() const             { return newScoreButton.isVisible() && emptyImportButton.isVisible(); }
+    int getStandHeadHeight() const        { return standHead.getHeight(); }
 
     ScoreView& getScoreView() noexcept    { return scoreView; }
     void updateButtonsForCheck()          { updateButtons(); }    // 검사: tick을 기다리지 않고 버튼을 지금 상태로
@@ -167,6 +176,8 @@ private:
         void paint (juce::Graphics&) override;
         void mouseDown (const juce::MouseEvent&) override;
         void mouseDrag (const juce::MouseEvent&) override;
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+        void scrollToForCheck (float y)                    { scrollTo (y); }
 
     private:
         void scrollTo (float y);
@@ -227,6 +238,7 @@ private:
     ScoreToolbar toolbar { session };
     ScoreEditBar editBar;
     juce::Component::SafePointer<juce::CallOutBox> tempoFixBox;    // [박자 고치기] 작은 창 (열려 있는 동안)
+    std::shared_ptr<FirstBeatMemory> firstBeatMemory = std::make_shared<FirstBeatMemory>();    // 그 창이 보인 첫 박
 
     // 악보가 없을 때: 보면대 가운데에 할 일과 [새 악보] · [연주 가져오기]
     juce::Label emptyTitle, emptyLabel;

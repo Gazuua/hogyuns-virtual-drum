@@ -34,7 +34,7 @@ public:
                  { ko ("마디 번호 띠"), ko ("누르거나 끌어 마디 고르기") },
                  { ko ("오선 아래 끌기"), ko ("크레센도 (오른쪽) · 디크레센도 (왼쪽)") },
                  { ko ("Ctrl+Z · Ctrl+Y"), ko ("되돌리기 · 다시") },
-                 { ko ("Esc"), ko ("고른 마디 풀기, 한 번 더: 편집 마치기") } };
+                 { ko ("Esc"), ko ("고른 마디 풀기, 한 번 더: 편집 완료") } };
 
         setSize (380, 16 + 22 + static_cast<int> (rows.size()) * rowHeight + 10);
         setInterceptsMouseClicks (false, false);
@@ -149,6 +149,16 @@ void ScoreEditBar::SelectionChip::paint (juce::Graphics& g)
     ui::icons::draw (g, ui::Icon::close, close.withSizeKeepingCentre (13.0f, 13.0f), t.onInk);
 }
 
+void ScoreEditBar::SelectionChip::mouseMove (const juce::MouseEvent& event)
+{
+    // 칩 안에서 [×]로 옮겨 가면 밝힘이 바뀐다 (들어오고 나갈 때만 다시 그리는 것으로는 모자란다).
+    if (const auto over = first >= 0 && closeArea().contains (event.getPosition()); over != overClose)
+    {
+        overClose = over;
+        repaint();
+    }
+}
+
 void ScoreEditBar::SelectionChip::mouseUp (const juce::MouseEvent& event)
 {
     if (! event.mouseWasClicked() || ! getLocalBounds().contains (event.getPosition()))
@@ -217,7 +227,7 @@ ScoreEditBar::ScoreEditBar()
     ui::setupButton (*this, doneButton, ko ("완료"), call (onDone));
     ui::setButtonKind (doneButton, ui::ButtonKind::primary);    // 편집 중에는 이것이 이 화면의 주요 버튼이다
     ui::setButtonIcon (doneButton, ui::Icon::check);
-    doneButton.setTooltip (ko ("편집 마치기 (Esc)"));
+    doneButton.setTooltip (ko ("편집 완료 (Esc)"));
 
     setWantsKeyboardFocus (false);
     setMouseClickGrabsKeyboardFocus (false);

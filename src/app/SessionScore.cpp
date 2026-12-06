@@ -350,6 +350,14 @@ Session::ScoreRecording Session::getScoreRecordingTarget() const
     return ScoreRecording::none;
 }
 
+std::optional<double> Session::getScoreRecordingStartTick() const
+{
+    if (recordingKind != ScoreRecording::overdub || scores.getCurrent() == nullptr)
+        return std::nullopt;
+
+    return scores.getCurrent()->tickOfSeconds (countInEndSeconds);
+}
+
 juce::String Session::startScoreRecording (double fromTick)
 {
     if (isScoreRecording())

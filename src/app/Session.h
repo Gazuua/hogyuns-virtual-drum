@@ -423,6 +423,10 @@ public:
     ScoreRecording getScoreRecordingKind() const noexcept    { return recordingKind; }
     int getNumRecordedHits() const noexcept                  { return numRecorded; }
 
+    /** 악보에 더하며 받아 적는 동안 (overdub): 받아 적기를 시작한 자리(틱, 카운트인이 끝나는 곳). 아니면 없다.
+        곡 없는 빈 악보에 메트로놈을 켜고 받아 적으면 누른 자리가 아니라 처음(0)이다. */
+    std::optional<double> getScoreRecordingStartTick() const;
+
     /** 받아 적기가 저절로 끝나며(곡이 끝남) 악보를 만들지 못한 이유. 읽으면 지워진다. */
     juce::String takeRecordingMessage()                      { return std::exchange (recordingMessage, {}); }
 

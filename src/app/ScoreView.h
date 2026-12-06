@@ -263,6 +263,11 @@ private:
     int focusNote = -1;                   // 고리로 짚은 음표
     double playheadTick = -1.0;
     int dodgeBar = -1, dodgeLeft = 0;     // 재생선을 비켜 번호를 옮긴 마디와 그 번호의 왼쪽 끝
+
+    // 재생선이 있는 마디의 번호 · 이름표 폭 (글자 폭 재기는 마디나 크기, 악보가 바뀔 때만)
+    int measuredBar = -1;
+    float measuredSpace = 0.0f, measuredNumber = 0.0f, measuredLabels = 0.0f;
+    std::uint32_t measuredSerial = 0;
     Metrics metrics;
     Playhead playhead;
 

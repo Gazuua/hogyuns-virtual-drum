@@ -54,6 +54,7 @@ private:
         std::function<void()> onClose, onPick;
 
         void paint (juce::Graphics&) override;
+        void mouseMove (const juce::MouseEvent&) override;
         void mouseUp (const juce::MouseEvent&) override;
 
     private:
@@ -61,6 +62,7 @@ private:
         juce::String text() const;
 
         int first = -1, last = -1;
+        bool overClose = false;    // 마우스가 [×] 위에 있는지 (밝힘)
     };
 
     void showGridMenu();

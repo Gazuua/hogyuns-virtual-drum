@@ -58,7 +58,7 @@ void ScoreToolbar::update (const State& state)
                              : ko ("줄 위쪽의 마디 번호를 끌어 마디를 고르면 켤 수 있습니다"));
 
     recordButton.update();
-    target.update (state.recordFromTick);
+    const auto targetChanged = target.update (state.recordFromTick);
 
     importButton.setEnabled (! state.recording);
     editButton.setEnabled (state.hasScore && ! state.recording);
@@ -79,7 +79,7 @@ void ScoreToolbar::update (const State& state)
     importButton.setVisible (state.hasScore || state.recording);
     recordButton.setVisible (state.recording || session.getScoreRecordingTarget() != Session::ScoreRecording::none);
 
-    if (shown != shownOf() || (target.getIdealWidth() != target.getWidth() && target.getWidth() > 0))
+    if (shown != shownOf() || targetChanged)
         resized();
 }
 
@@ -128,8 +128,16 @@ void ScoreToolbar::resized()
         area.removeFromLeft (ui::space::large);
     }
 
-    // 받아 적는 곳: 남는 자리에 다 들어갈 때만
-    const auto wanted = target.getIdealWidth();
+    // 받아 적는 곳: 남는 자리에 다 들어갈 때만. 모자라면 "덮어쓰기 끔"을 빼 본다.
+    target.setCompact (false);
+    auto wanted = target.getIdealWidth();
+
+    if (wanted > area.getWidth())
+    {
+        target.setCompact (true);
+        wanted = target.getIdealWidth();
+    }
+
     target.setVisible (wanted > 0 && wanted <= area.getWidth());
     target.setBounds (area.withWidth (juce::jmin (wanted, area.getWidth())));
 }
@@ -144,8 +152,9 @@ void ScoreToolbar::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-TempoFixPanel::TempoFixPanel (Session& sessionToUse)
-    : session (sessionToUse)
+TempoFixPanel::TempoFixPanel (Session& sessionToUse, std::shared_ptr<FirstBeatMemory> memoryToUse)
+    : session (sessionToUse),
+      memory (memoryToUse != nullptr ? std::move (memoryToUse) : std::make_shared<FirstBeatMemory>())
 {
     ui::setupButton (*this, undoButton, ko ("되돌리기"), [this] { if (onUndo != nullptr) onUndo(); refresh(); });
     ui::setButtonKind (undoButton, ui::ButtonKind::quiet);
@@ -160,8 +169,8 @@ TempoFixPanel::TempoFixPanel (Session& sessionToUse)
 
     setup (halveButton, "절반", "음표가 너무 성기게 적혔으면 템포를 절반으로 봅니다", [this] { if (onScaleTempo != nullptr) onScaleTempo (0.5); });
     setup (doubleButton, "두 배", "음표가 너무 촘촘하게 적혔으면 템포를 두 배로 봅니다", [this] { if (onScaleTempo != nullptr) onScaleTempo (2.0); });
-    setup (earlierButton, "한 박 일찍", "마디줄을 한 박 앞으로: 첫 박이 곡에서 한 박 이른 자리로 갑니다", [this] { if (onShiftBarLines != nullptr) onShiftBarLines (-1); });
-    setup (laterButton, "한 박 늦게", "마디줄을 한 박 뒤로: 첫 박이 곡에서 한 박 늦은 자리로 갑니다", [this] { if (onShiftBarLines != nullptr) onShiftBarLines (1); });
+    setup (earlierButton, "한 박 일찍", "마디줄을 한 박 앞으로: 첫 박이 곡에서 한 박 이른 자리로 갑니다", [this] { shiftBarLines (-1); });
+    setup (laterButton, "한 박 늦게", "마디줄을 한 박 뒤로: 첫 박이 곡에서 한 박 늦은 자리로 갑니다", [this] { shiftBarLines (1); });
 
     setSize (360, 12 + 24 + 12 + ui::size::control + 6 + ui::size::control + 12);
     setWantsKeyboardFocus (false);
@@ -191,13 +200,16 @@ void TempoFixPanel::refresh()
 
     // 머리 줄: 템포와 (곡이 이어진 악보면) 첫 박의 자리
     auto text = score != nullptr ? bpmText (bpm) + " BPM" : juce::String();
+    firstBeat.reset();
 
-    // 첫 박: 곡의 처음(0초) 뒤 첫 마디줄의 자리. 마디줄을 옮기면 앞에 마디가 생길 수 있어 0초 앞은 건너뛴다.
     if (score != nullptr && score->hasSong())
     {
-        const auto bar = std::max (0.0, std::ceil (score->tickOfSeconds (0.0) / score->ticksPerBar() - 1.0e-9));
-        text << ko (" · 첫 박 ") << juce::String (score->secondsOfTick (bar * score->ticksPerBar()), 2) << ko ("초");
+        firstBeat = firstBeatOf (*score);
+        const auto shown = std::abs (*firstBeat) < 0.005 ? 0.0 : *firstBeat;    // "-0.00초"가 되지 않게
+        text << ko (" · 첫 박 ") << juce::String (shown, 2) << ko ("초");
     }
+
+    expectedFirstBeat.reset();
 
     if (text != summary)
     {
@@ -215,6 +227,66 @@ void TempoFixPanel::refresh()
 
     for (auto* button : { &halveButton, &doubleButton })
         button->repaint();
+}
+
+void TempoFixPanel::shiftBarLines (int beats)
+{
+    expectedFirstBeat.reset();
+
+    if (const auto* score = session.getScores().getCurrent(); score != nullptr && firstBeat.has_value())
+        expectedFirstBeat = score->secondsOfTick (score->tickOfSeconds (*firstBeat) + static_cast<double> (beats) * hvd::ticksPerBeat);
+
+    if (onShiftBarLines != nullptr)
+        onShiftBarLines (beats);
+}
+
+double TempoFixPanel::firstBeatOf (const hvd::Score& score)
+{
+    // 박 격자의 이름: 악보 파일, 박자표, 기준점들. 마디줄의 자리는 이것으로 정해진다.
+    const auto file = session.getScores().getCurrentFile().getFullPathName();
+    auto grid = file + "|" + juce::String (score.beatsPerBar());
+
+    for (const auto& anchor : score.tempo.getAnchors())
+        grid << "|" << juce::String (anchor.seconds, 6) << "," << juce::String (anchor.beat, 6) << "," << juce::String (anchor.bpm, 6);
+
+    const auto perBar = static_cast<double> (score.ticksPerBar());
+    const auto barLineNear = [&score, perBar] (double seconds)
+    {
+        // 가장 가까운 마디줄 (한가운데면 앞의 것)
+        return score.secondsOfTick (std::ceil (score.tickOfSeconds (seconds) / perBar - 0.5) * perBar);
+    };
+
+    auto& seen = memory->shown;
+    const auto known = std::find_if (seen.begin(), seen.end(), [&grid] (const auto& entry) { return entry.first == grid; });
+    double seconds = 0.0;
+
+    if (grid == memory->lastGrid)
+        seconds = memory->lastSeconds;                      // 바뀐 것 없음
+    else if (expectedFirstBeat.has_value())
+        seconds = barLineNear (*expectedFirstBeat);         // 마디줄을 옮겼다: 옮긴 만큼 간 마디줄
+    else if (known != seen.end())
+        seconds = known->second;                            // 되돌리기 · 다시 하기로 전에 본 격자
+    else if (file == memory->lastFile && memory->lastGrid.isNotEmpty())
+        seconds = barLineNear (memory->lastSeconds);        // 템포 절반 · 두 배 등: 보던 첫 박에 가장 가까운 마디줄
+    else
+    {
+        // 처음 보는 악보: 곡의 처음(0초) 뒤 첫 마디줄
+        const auto bar = std::max (0.0, std::ceil (score.tickOfSeconds (0.0) / perBar - 1.0e-9));
+        seconds = score.secondsOfTick (bar * perBar);
+    }
+
+    if (known != seen.end())
+        seen.erase (known);
+
+    seen.emplace_back (grid, seconds);
+
+    if (seen.size() > 256)
+        seen.erase (seen.begin());
+
+    memory->lastFile = file;
+    memory->lastGrid = grid;
+    memory->lastSeconds = seconds;
+    return seconds;
 }
 
 void TempoFixPanel::paint (juce::Graphics& g)
