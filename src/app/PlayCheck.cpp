@@ -235,6 +235,19 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
                 label + "with the score off only the header stays and the drums grow");
         expect (collapsedDrawn.getY() - static_cast<float> (stand.getBottom()) > 48.0f, label + "the header is more than 48px above the highest instrument");
         expect (MouseRouter::visibleScreenArea (kit) == kit.getScreenBounds(), label + "and the mouse drum still takes the whole picture");
+
+        // 타일 보기도 같다: 접힌 머리줄과 맨 윗줄 타일 사이가 48px 넘게 떨어진다.
+        {
+            play->setShowingSet (false);
+            play->resized();
+            auto& grid = play->getPadGrid();
+            const auto firstTile = grid.getTileBounds (0).translated (grid.getX(), grid.getY());
+            report << label << "collapsed tiles: first tile " << firstTile.toString() << "\n";
+            expect (grid.isVisible() && firstTile.getY() - stand.getBottom() > 48 && page.contains (grid.getBounds()),
+                    label + "with tiles too the header is more than 48px above the first row of tiles");
+            play->setShowingSet (true);
+            play->resized();
+        }
         session.setSetting ("playScore", true);
         play->tick();
     }

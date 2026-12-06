@@ -367,9 +367,10 @@ void PlayPage::resized()
     area.removeFromTop (standGap);
 
     // 드럼: 악보 줄이 있으면 보면대 바로 아래부터, 접혔으면 머리줄과 가장 높은 악기 사이를 collapsedGap만큼 띄운다.
+    // 타일도 같다: 접힌 머리줄의 버튼([받아 적기 ▾], [악보])과 맨 윗줄 타일 사이를 48px 넘게 둔다 (위로 빗나가 눌리지 않게).
     const auto top = stand.areRowsShown() || kitView.isEditing() ? 2 : collapsedGap - standGap;
     kitView.setFitToItems (true, { top, 8, 6, 8 });
-    padGrid.setBounds (area.withTrimmedTop (stand.areRowsShown() ? 0 : 8));
+    padGrid.setBounds (area.withTrimmedTop (stand.areRowsShown() ? 0 : collapsedGap - standGap));
     kitView.setBounds (area);
 
     updateShadow();
