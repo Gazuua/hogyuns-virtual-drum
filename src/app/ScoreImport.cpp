@@ -15,19 +15,24 @@ namespace
 // 곡의 자리가 이보다 더 뒤로 가면 같은 곳을 다시 치기 시작한 것이다 (구간 반복, 되감기).
 constexpr double replaySeconds = 1.0;
 
-/** 악보가 박을 셋으로 나눠 적은 것인지 (셔플): 셋잇단 자리(박의 1/3, 2/3)의 음표가 16분음표 자리(1/4, 3/4)의 음표보다 많다. */
+/** 악보가 박을 셋으로 나눠 적은 것인지 (셔플): 셋잇단 자리(박의 1/3, 2/3)의 음표가 곧은 자리(8분음표·16분음표·32분음표 자리:
+    박의 1/8마다)의 음표보다 많다.
+
+    곧은 곡에도 셋잇단 필인(3칸의 박)과 여섯잇단 필인(6칸의 박)이 있어 셋잇단 자리의 음표가 생긴다. 16분음표를 거의 치지 않는 곡은
+    그것만으로 16분음표 자리(1/4, 3/4)의 음표보다 많아지므로 박의 가운데(8분음표 자리)도 함께 센다: 곧은 곡에는 거기에 음표가 많고,
+    셔플에는 여섯잇단 필인에만 있다. */
 int divisionOf (const hvd::Score& score)
 {
-    auto triplets = 0, sixteenths = 0;
+    auto triplets = 0, straight = 0;
 
     for (const auto& note : score.notes)
     {
         const auto inBeat = ((note.tick % hvd::ticksPerBeat) + hvd::ticksPerBeat) % hvd::ticksPerBeat;
         triplets += inBeat == hvd::ticksPerBeat / 3 || inBeat == 2 * hvd::ticksPerBeat / 3 ? 1 : 0;
-        sixteenths += inBeat == hvd::ticksPerBeat / 4 || inBeat == 3 * hvd::ticksPerBeat / 4 ? 1 : 0;
+        straight += inBeat != 0 && inBeat % (hvd::ticksPerBeat / 8) == 0 ? 1 : 0;
     }
 
-    return triplets > sixteenths ? 3 : 4;
+    return triplets > straight ? 3 : 4;
 }
 
 /** 두 박 격자의 템포가 같은지: 같거나 두 배·절반이면(1% 안) 같은 곡의 같은 격자를 달리 센 것으로 본다. */
@@ -174,6 +179,11 @@ ScoreImport makeScoreFromHits (std::vector<hvd::PlayedHit> hits, const juce::Fil
     result.rareCellShare = quantized.rareCellShare;
     result.rareCellWidth = quantized.rareCellWidth;
     result.spreadMs = quantized.spreadCells * grid.beatSecondsAt (hits.empty() ? 0.0 : hits.front().seconds) / options.division * 1000.0;
+    result.numTripletBeats = quantized.numTripletBeats;
+    result.numRunBeats = quantized.numRunBeats;
+    result.numStraightBeats = quantized.numStraightBeats;
+    result.numThirtySecondBeats = quantized.numThirtySecondBeats;
+    result.numSextupletBeats = quantized.numSextupletBeats;
     return result;
 }
 
@@ -203,6 +213,11 @@ ScoreImport makeFreeScoreFromHits (const std::vector<hvd::PlayedHit>& hits, doub
         result.numUncertain = quantized.numUncertain;
         result.numMerged = quantized.numMerged;
         result.leanMs = quantized.leanMs;
+        result.numTripletBeats = quantized.numTripletBeats;
+        result.numRunBeats = quantized.numRunBeats;
+        result.numStraightBeats = quantized.numStraightBeats;
+        result.numThirtySecondBeats = quantized.numThirtySecondBeats;
+        result.numSextupletBeats = quantized.numSextupletBeats;
     }
 
     // 곡이 없는 악보는 박 0이 0초다. 앞의 빈 마디는 뺀다 (하나 둘 셋 넷을 세고 들어간 마디).

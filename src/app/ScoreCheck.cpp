@@ -1510,6 +1510,39 @@ bool checkScores (const juce::File& temp, juce::String& report)
                     && hvd::findNote (replaced, 1920, "kick") >= 0 && hvd::findNote (replaced, 1440, "hihat_closed") >= 0,
                 "writing over replaces the notes of the played instrument between its first and last hit, and leaves the rest");
         expect (piled.notes.size() == old.notes.size(), "without writing over the old notes stay");
+
+        // 8분음표를 치는 곧은 악보에 여섯잇단 필인(6칸의 박: 틱 160마다)이 있어도 곧은 악보다. 셋잇단 자리의 음표(320, 640)가
+        // 16분음표 자리의 음표(없다)보다 많지만 박의 가운데에 음표가 많다: 박의 3/4 자리(1.375초)는 틱 720이다 (셋으로 나누면 640).
+        hvd::Score straight;
+        straight.tempo = hvd::TempoMap (120.0, 1.0);
+
+        for (int beat = 0; beat < 3; ++beat)
+        {
+            straight.notes.push_back ({ beat * 960, "hihat_closed", 0.9f, 0, {} });
+            straight.notes.push_back ({ beat * 960 + 480, "hihat_closed", 0.9f, 0, {} });
+        }
+
+        for (int i = 0; i < 6; ++i)
+            straight.notes.push_back ({ 2880 + i * 160, "snare", 0.9f, 0, {} });
+
+        // 그 여섯잇단 필인을 한 번 더 받아 적어도 같은 칸에 놓인다 (100ms씩, 6칸의 박).
+        std::vector<hvd::PlayedHit> fill;
+
+        for (int i = 0; i < 6; ++i)
+            fill.push_back ({ 2.5 + i * 0.5 / 6.0 + (i % 2 == 0 ? 0.004 : -0.003), "tom_high", 0.9f, false });
+
+        fill.push_back ({ 3.0 + 0.002, "kick", 1.0f, false });
+
+        const auto notesBefore = straight.notes.size();
+        addHitsToScore (straight, { { { 1.0 + 0.5 * 0.75, "kick", 0.9f, false } }, fill });
+
+        auto sextuplets = straight.notes.size() == notesBefore + 8;
+
+        for (int i = 0; i < 6 && sextuplets; ++i)
+            sextuplets = hvd::findNote (straight, 2880 + i * 160, "tom_high") >= 0;
+
+        expect (hvd::findNote (straight, 720, "kick") >= 0, "a straight score with sextuplet fills still takes hits in quarters of a beat");
+        expect (sextuplets && hvd::findNote (straight, 3840, "kick") >= 0, "a sextuplet fill written down onto a score lands in sixths of the beat");
     }
 
     {
@@ -2325,6 +2358,8 @@ juce::String runScoreTool (const ScoreToolOptions& options, bool& ok)
              << " (" << juce::String (100.0 * result.numUncertain / juce::jmax (1, notes), 1) << "%), merged " << result.numMerged
              << ", replayed " << result.numReplayed << ", lean " << juce::String (result.leanMs, 1) << " ms, "
              << result.division << " cells a beat, triplet beats " << tripletBeats << " of " << beats
+             << ", beats set in other cells: 3 x " << result.numTripletBeats << " (" << result.numRunBeats << " by runs), 4 x " << result.numStraightBeats
+             << ", 8 x " << result.numThirtySecondBeats << ", 6 x " << result.numSextupletBeats
              << ", flams " << flams << ", ghosts " << ghosts << ", notes with followers " << withExtras << " (" << extras << " hits)"
              << ", rare cells " << juce::String (100.0 * result.rareCellShare, 1) << "% width " << juce::String (result.rareCellWidth, 2)
              << " spread " << juce::String (result.spreadMs, 1) << " ms";

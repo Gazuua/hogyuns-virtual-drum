@@ -25,6 +25,10 @@ struct ScoreImport
     // 드문 칸을 가려 본 값 (hvd::QuantizeResult)
     double rareCellShare = 0.5, rareCellWidth = 0.5;
     double spreadMs = 0.0;      // 치는 때의 흔들림 (표준편차)
+
+    // division과 다른 칸 수로 놓은 박의 수 (hvd::QuantizeResult): 셋잇단 박(3칸)과 그 가운데 이어진 줄로 본 것,
+    // 셋잇단 느낌 곡의 곧은 박(4칸), 촘촘하게 친 박(32분음표 8칸, 여섯잇단 6칸)
+    int numTripletBeats = 0, numRunBeats = 0, numStraightBeats = 0, numThirtySecondBeats = 0, numSextupletBeats = 0;
 };
 
 /** 같은 곳을 여러 번 쳤으면(구간 반복, 되감아 다시 치기) 마지막에 친 것만 남긴다.
