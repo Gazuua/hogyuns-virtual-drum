@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <span>
 #include <string_view>
+
+#include "PadKinds.h"
 
 namespace hvd
 {
@@ -36,6 +39,13 @@ constexpr double tripletRatio = 0.6;
 // blind보다 좁으면 가르지 않는다.
 constexpr double tripletClearMs = 40.0, tripletBlindMs = 20.0;
 
+// 이어진 줄
+constexpr double chordSeconds = 0.045;               // 이 안에 친 것은 함께 친 것이다: 사건 하나 (줄의 칸 길이의 절반까지만)
+constexpr double shortestRunCellSeconds = 0.060;     // 줄의 칸이 이보다 짧으면 보지 않는다 (손의 흔들림 20ms 남짓의 세 배)
+constexpr double runRatio = 0.6;                     // 줄의 칸에서 벗어난 정도가 다르게 놓을 때의 이 비율 아래여야 한다
+constexpr double looseEndBeyond = 0.3;               // 줄의 끝 사건이 나머지가 정한 자리에서 칸의 이만큼 넘게 벗어나 있으면 줄에서 뺀다
+constexpr double adriftFitWithin = 0.12;             // 칸에서 35% 넘게 밀려 있는 줄은 고른 간격에서 벗어난 정도가 칸의 이 안이어야 한다
+
 /** 이어서 낸 타격 하나. */
 struct Follower
 {
@@ -55,9 +65,12 @@ struct Stroke
     std::vector<Follower> followers;    // 이어서 낸 타격 (시각 순)
 
     double beats = 0.0;                 // 박 격자에서의 자리 (치우침을 빼고 본 것)
+    double beatSeconds = 0.0;           // 거기서의 박 하나 길이
     std::int64_t tick = 0;              // 놓인 칸
     int cells = 4;                      // 놓인 박의 칸 수
+    int followCells = 4;                // 이어서 낸 타격이 리듬인지 가를 때 재는 칸 수 (촘촘한 줄로 8칸·6칸이 된 박에서는 그 전의 칸 수)
     bool uncertain = false;
+    bool inRun = false;                 // 이어진 줄의 하나로 놓았다
 };
 
 /** 칸마다의 무게: 곧은 박의 칸 가운데 하나 걸러 하나(16분음표 칸이면 8분음표 자리가 아닌 칸)에 얼마나 드물게 치는지와
@@ -256,6 +269,8 @@ double place (std::vector<Stroke>& strokes, const TempoMap& tempo, int division,
         spots.push_back ({ static_cast<std::int64_t> (whole), beats - whole, tempo.beatSecondsAt (stroke.seconds - lean) });
 
         stroke.beats = beats;
+        stroke.beatSeconds = spots.back().beatSeconds;
+        stroke.inRun = false;
     }
 
     std::vector<double> apart;
@@ -297,6 +312,7 @@ double place (std::vector<Stroke>& strokes, const TempoMap& tempo, int division,
 
             strokes[i].tick = spots[i].beat * ticksPerBeat + static_cast<std::int64_t> (slot) * (ticksPerBeat / cells);
             strokes[i].cells = cells;
+            strokes[i].followCells = cells;
             strokes[i].uncertain = uncertain;
             apart.push_back ((position - slot) / cells * spots[i].beatSeconds);
         }
@@ -310,6 +326,376 @@ double place (std::vector<Stroke>& strokes, const TempoMap& tempo, int division,
     const auto middle = apart.begin() + static_cast<std::ptrdiff_t> (apart.size() / 2);
     std::nth_element (apart.begin(), middle, apart.end());
     return *middle;
+}
+
+//==============================================================================
+// 이어진 줄: 고른 간격으로 이어 친 것을 박 하나씩이 아니라 통째로 보고 놓는다.
+
+/** 함께 친 타격들 (두 손으로 같이 친 것, 플램). 줄을 찾을 때는 사건 하나로 본다. */
+struct Event
+{
+    std::size_t first = 0, count = 0;    // 든 타격: strokes의 first번째부터 count개 (시각 순으로 이어져 있다)
+    double beats = 0.0;                  // 든 타격들의 자리의 평균
+};
+
+/** 줄의 갈래. */
+struct RunKind
+{
+    int cells = 0;                       // 줄을 놓을 칸 (박 하나의 칸 수)
+    std::size_t minimumEvents = 0;       // 사건이 적어도 이만큼 이어져야 한다
+    double lowGap = 0.0, highGap = 0.0;  // 이웃한 사건 사이의 간격 (칸 길이에 대한 비율)
+    double fitWithin = 0.0;              // 고른 간격에서 벗어난 정도(RMS, 칸 길이에 대한 비율)가 이 안이어야 한다
+    bool finer = false;                  // 바탕 칸보다 촘촘한 칸 (32분음표, 여섯잇단): 지금 놓인 칸으로는 담기지 않을 때만 놓는다
+};
+
+// 촘촘한 줄
+constexpr RunKind finerRun (int cells) noexcept    { return { cells, 4, 0.6, 1.4, 0.2, true }; }
+
+/** 찾은 줄 하나. */
+struct Run
+{
+    int cells = 0;
+    std::vector<Event> events;
+    double middle = 0.0;                 // 사건마다 (자리 × 칸 수 - 줄에서의 순서)의 평균: 첫 사건이 놓일 칸 (소수)
+    double off = 0.0;                    // 고른 간격에서 벗어난 정도 (RMS, 칸 길이에 대한 비율)
+};
+
+std::int64_t floorDivide (std::int64_t value, std::int64_t by) noexcept
+{
+    return value >= 0 ? value / by : -((by - 1 - value) / by);
+}
+
+/** 시각 순의 타격들을 사건으로 묶는다: 앞 사건의 첫 타격에서 45ms(cells칸의 칸 길이의 절반까지) 안에 친 다른 패드는 같은 사건이다.
+    같은 패드를 또 친 것은 함께 친 것이 아니다 (플램이거나 따로 친 음표다): 늘 새 사건으로 둔다. 그 사이는 어느 줄의 간격보다도
+    짧아서 줄이 거기서 끊긴다 (빠른 곡에서 몹시 흔들린 16분음표 둘이 하나로 묶여 셋잇단 간격처럼 보이는 일을 막는다). */
+std::vector<Event> collectEvents (const std::vector<Stroke>& strokes, int cells)
+{
+    std::vector<Event> events;
+    events.reserve (strokes.size());
+
+    for (std::size_t i = 0; i < strokes.size(); ++i)
+    {
+        if (! events.empty())
+        {
+            auto& event = events.back();
+            const auto samePad = [&strokes, i] (const Stroke& other) { return *other.pad == *strokes[i].pad; };
+
+            if (strokes[i].seconds - strokes[event.first].seconds <= std::min (chordSeconds, 0.5 * strokes[i].beatSeconds / cells)
+                && std::none_of (strokes.begin() + static_cast<std::ptrdiff_t> (event.first), strokes.begin() + static_cast<std::ptrdiff_t> (i), samePad))
+            {
+                ++event.count;
+                event.beats += (strokes[i].beats - event.beats) / static_cast<double> (event.count);
+                continue;
+            }
+        }
+
+        events.push_back ({ i, 1, strokes[i].beats });
+    }
+
+    return events;
+}
+
+/** 사건들이 cells칸의 이웃한 칸에 차례로 하나씩 놓인다고 볼 때 벗어난 정도 (RMS, 박 단위). 다 같이 밀린 만큼은 뺀다.
+    middle에 그 밀린 만큼, 곧 첫 사건이 놓일 칸(소수)을 준다. */
+double offInARow (std::span<const Event> events, int cells, double* middle = nullptr)
+{
+    const auto count = static_cast<double> (events.size());
+    auto sum = 0.0, squares = 0.0;
+
+    for (std::size_t i = 0; i < events.size(); ++i)
+        sum += events[i].beats * cells - static_cast<double> (i);
+
+    for (std::size_t i = 0; i < events.size(); ++i)
+    {
+        const auto apart = events[i].beats * cells - static_cast<double> (i) - sum / count;
+        squares += apart * apart;
+    }
+
+    if (middle != nullptr)
+        *middle = sum / count;
+
+    return std::sqrt (squares / count) / cells;
+}
+
+/** 사건마다 cells칸의 가장 가까운 칸에 놓는다고 볼 때 벗어난 정도 (RMS, 박 단위). 다 같이 밀린 만큼은 가장 유리하게 뺀다. */
+double offNearest (std::span<const Event> events, int cells)
+{
+    auto least = std::numeric_limits<double>::max();
+
+    for (int step = -8; step < 8; ++step)
+    {
+        const auto shift = step / 16.0;    // 칸의 1/16씩 밀어 본다
+        auto squares = 0.0;
+
+        for (const auto& event : events)
+        {
+            const auto at = event.beats * cells - shift;
+            squares += (at - std::round (at)) * (at - std::round (at));
+        }
+
+        least = std::min (least, squares);
+    }
+
+    return std::sqrt (least / static_cast<double> (events.size())) / cells;
+}
+
+/** 손으로 치는 북: 스네어와 탐. */
+bool isHandDrum (const Stroke& stroke) noexcept
+{
+    const auto instrument = instrumentOfPad (*stroke.pad);
+    return instrument == Instrument::snare || instrument == Instrument::tom;
+}
+
+/** 줄의 타격들이 지금 놓인 칸으로는 담기지 않는지: 따로 친(다른 사건의) 둘이 한 칸에 놓였는데 화음 하나로 볼 수 없다.
+    같은 패드의 둘이거나, 둘 다 손으로 치는 북(스네어, 탐)일 때다. 심벌이나 킥이 낀 둘은 두 손이나 손발이 어긋난 화음일 수 있어서
+    (하이햇을 16분음표로 치는데 킥·스네어 쪽 손이 늦으면 32분음표처럼 번갈아 놓인다) 증거로 삼지 않는다. */
+bool overflows (const std::vector<Stroke>& strokes, std::span<const Event> events)
+{
+    for (std::size_t a = 0; a < events.size(); ++a)
+        for (auto b = a + 1; b < events.size() && b <= a + 3; ++b)    // 한 칸에 놓이는 것은 가까운 사건끼리다
+            for (auto i = events[a].first; i < events[a].first + events[a].count; ++i)
+                for (auto k = events[b].first; k < events[b].first + events[b].count; ++k)
+                    if (strokes[i].tick == strokes[k].tick
+                        && (*strokes[i].pad == *strokes[k].pad || (isHandDrum (strokes[i]) && isHandDrum (strokes[k]))))
+                        return true;
+
+    return false;
+}
+
+/** 줄로 볼 만한지 (ScoreQuantize.h의 2-2, 2-3). 볼 만하면 run의 middle과 off를 채운다.
+    줄의 끝 사건이 나머지가 정하는 자리에서 칸의 30% 넘게 벗어나 있으면 그 사건은 줄에서 뺀다
+    (줄이 내려앉는 박에 함께 친 심벌이 어긋난 것처럼, 줄의 다음 칸이 아니라 따로 놓일 타격이다). */
+bool fits (const std::vector<Stroke>& strokes, Run& run, const RunKind& kind, int division)
+{
+    if (strokes[run.events.front().first].beatSeconds / kind.cells < shortestRunCellSeconds)
+        return false;
+
+    auto off = 0.0;
+
+    for (;;)
+    {
+        off = offInARow (run.events, kind.cells, &run.middle);
+
+        const auto first = run.events.front().beats * kind.cells - run.middle;
+        const auto last = run.events.back().beats * kind.cells - static_cast<double> (run.events.size() - 1) - run.middle;
+
+        if (std::max (std::abs (first), std::abs (last)) <= looseEndBeyond)
+            break;
+
+        if (run.events.size() <= kind.minimumEvents)
+            return false;
+
+        if (std::abs (first) > std::abs (last))
+            run.events.erase (run.events.begin());
+        else
+            run.events.pop_back();
+    }
+
+    const std::span<const Event> events (run.events);
+
+    // 칸에서 35% 넘게 밀려 있는 줄(어느 칸부터인지 애매한 줄)은 더 고르게 이어져야 줄로 본다.
+    const auto adrift = std::abs (run.middle - std::round (run.middle)) > uncertainBeyond;
+
+    if (off * kind.cells > (adrift ? std::min (kind.fitWithin, adriftFitWithin) : kind.fitWithin)
+        || ! (off < runRatio * offNearest (events, division)))
+        return false;
+
+    if (kind.finer && (! (off < runRatio * offInARow (events, kind.cells == 8 ? 6 : 8)) || ! overflows (strokes, events)))
+        return false;
+
+    run.off = off * kind.cells;
+    return true;
+}
+
+/** kind의 칸에 고르게 이어진 줄을 찾아 runs에 더한다. strokes는 시각 순이다. */
+void findRuns (const std::vector<Stroke>& strokes, const RunKind& kind, int division, std::vector<Run>& runs)
+{
+    const auto events = collectEvents (strokes, kind.cells);
+
+    for (std::size_t begin = 0; begin < events.size();)
+    {
+        auto end = begin + 1;
+
+        while (end < events.size())
+        {
+            const auto gap = (events[end].beats - events[end - 1].beats) * kind.cells;
+
+            if (gap < kind.lowGap || gap > kind.highGap)
+                break;
+
+            ++end;
+        }
+
+        if (end - begin >= kind.minimumEvents)
+        {
+            Run run;
+            run.cells = kind.cells;
+            run.events.assign (events.begin() + static_cast<std::ptrdiff_t> (begin), events.begin() + static_cast<std::ptrdiff_t> (end));
+
+            if (fits (strokes, run, kind, division))
+                runs.push_back (std::move (run));
+        }
+
+        begin = end;
+    }
+}
+
+/** 그 박의 칸 수: 줄이 바꿨으면 그것, 아니면 박마다 정한 것, 타격이 없던 박은 division. */
+int cellsAt (const std::map<std::int64_t, int>& cellsOfBeats, std::int64_t beat, int division)
+{
+    const auto found = cellsOfBeats.find (beat);
+    return found != cellsOfBeats.end() ? found->second : division;
+}
+
+/** 찾은 줄들을 놓는다: 줄의 사건을 이웃한 칸에 하나씩 놓고, 그 박의 칸으로 적을 수 없는 자리가 생긴 박은 줄의 칸 수로 바꾼다
+    (cellsOfBeats에 적는다). 바뀐 박에 놓여 있던 다른 타격은 새 칸에 없는 자리일 때만 제자리에서 가장 가까운 새 칸으로 옮긴다.
+    칸 수를 바꾼 박의 수를 돌려준다. */
+int placeRuns (std::vector<Stroke>& strokes, std::vector<Run>& runs, int division, std::map<std::int64_t, int>& cellsOfBeats)
+{
+    // 사건이 많은 줄부터, 같으면 더 고른 줄부터 놓는다.
+    std::stable_sort (runs.begin(), runs.end(), [] (const Run& a, const Run& b)
+    {
+        return a.events.size() != b.events.size() ? a.events.size() > b.events.size() : a.off < b.off;
+    });
+
+    std::vector<std::int64_t> changed;    // 이 줄들이 칸 수를 바꾼 박
+    const auto isChanged = [&changed] (std::int64_t beat) { return std::find (changed.begin(), changed.end(), beat) != changed.end(); };
+
+    for (const auto& run : runs)
+    {
+        const auto& events = run.events;
+        const auto last = static_cast<std::int64_t> (events.size()) - 1;
+
+        // 먼저 놓은 줄의 타격이 끼어 있으면 버린다. 끝의 사건 하나가 겹치는 것은 괜찮다 (앞 줄이 끝난 자리에서 시작한 줄).
+        auto taken = 0;
+        auto inside = false;
+
+        for (std::size_t k = 0; k < events.size(); ++k)
+        {
+            if (std::any_of (strokes.begin() + static_cast<std::ptrdiff_t> (events[k].first),
+                             strokes.begin() + static_cast<std::ptrdiff_t> (events[k].first + events[k].count),
+                             [] (const Stroke& stroke) { return stroke.inRun; }))
+            {
+                ++taken;
+                inside = inside || (k != 0 && k + 1 != events.size());
+            }
+        }
+
+        if (taken > 1 || inside)
+            continue;
+
+        // 첫 사건의 칸. 어느 칸인지 애매하면(칸의 35% 넘게 밀려 있으면) 줄의 처음과 끝이 바탕 칸에 오는 쪽을 고른다
+        // (필인은 8분음표 자리에서 시작하거나 박에서 끝나는 일이 많다). 그것으로도 가리지 못하면 줄 전체가 애매한 음표다.
+        const auto onBase = [&run, division] (std::int64_t cell)
+        {
+            const auto slot = cell - floorDivide (cell, run.cells) * run.cells;
+            return (slot * division) % run.cells == 0 ? 1 : 0;
+        };
+
+        auto firstCell = std::llround (run.middle);
+        auto unsure = false;
+
+        if (std::abs (run.middle - static_cast<double> (firstCell)) > uncertainBeyond)
+        {
+            const auto otherSide = firstCell + (run.middle > static_cast<double> (firstCell) ? 1 : -1);
+            const auto here = onBase (firstCell) + onBase (firstCell + last), there = onBase (otherSide) + onBase (otherSide + last);
+
+            unsure = here <= there;    // 가장 가까운 쪽이 처음과 끝으로도 맞을 때만 믿는다
+
+            if (there > here)
+                firstCell = otherSide;
+        }
+
+        // 사건이 놓일 칸과 박, 그리고 그 박의 지금 칸으로는 적을 수 없는 자리인지 (먼저 놓은 줄이 칸 수를 바꾼 박은 그대로 둔다:
+        // 거기에 적을 수 없는 자리는 아래에서 가장 가까운 칸으로 옮긴다).
+        const auto cellOf = [firstCell] (std::size_t k) { return firstCell + static_cast<std::int64_t> (k); };
+        const auto beatOf = [&run, &cellOf] (std::size_t k) { return floorDivide (cellOf (k), run.cells); };
+        const auto needsRunCells = [&] (std::size_t k)
+        {
+            const auto beat = beatOf (k);
+            return ! isChanged (beat) && ((cellOf (k) - beat * run.cells) * cellsAt (cellsOfBeats, beat, division)) % run.cells != 0;
+        };
+
+        std::map<std::int64_t, int> numNeeding;    // 박마다 줄의 칸이어야 적을 수 있는 사건의 수
+
+        for (std::size_t k = 0; k < events.size(); ++k)
+            numNeeding[beatOf (k)] += needsRunCells (k) ? 1 : 0;
+
+        for (std::size_t k = 0; k < events.size(); ++k)
+        {
+            const auto beat = beatOf (k);
+            auto tick = cellOf (k) * (ticksPerBeat / run.cells);
+            auto uncertain = unsure;
+            auto changes = needsRunCells (k);
+
+            // 줄의 맨 끝 사건 하나만 그 박의 칸에 없는 자리에 놓이는데 그 사건이 줄의 칸보다 그 박의 칸에 더 가까우면, 박을 바꾸지 않고
+            // 그 박의 칸에 놓는다 (16분음표로 친 타격 하나에 이어 시작한 줄: 그 하나 때문에 그 박의 다른 음표까지 옮기지 않는다).
+            // 줄의 이웃한 음표와 한 칸에 겹치게 되면 그러지 않는다.
+            if (changes && numNeeding[beat] == 1 && (k == 0 || k + 1 == events.size()))
+            {
+                const auto cells = cellsAt (cellsOfBeats, beat, division);
+                const auto position = (events[k].beats - static_cast<double> (beat)) * cells;
+                const auto slot = std::clamp (std::round (position), 0.0, static_cast<double> (cells));
+                const auto nearest = beat * ticksPerBeat + static_cast<std::int64_t> (slot) * (ticksPerBeat / cells);
+
+                if (nearest != cellOf (k == 0 ? 1 : k - 1) * (ticksPerBeat / run.cells)
+                    && std::abs (position - slot) / cells < std::abs (events[k].beats - static_cast<double> (cellOf (k)) / run.cells))
+                {
+                    tick = nearest;
+                    uncertain = std::abs (position - slot) > uncertainBeyond;
+                    changes = false;
+                }
+            }
+
+            auto placed = false;
+
+            for (auto i = events[k].first; i < events[k].first + events[k].count; ++i)
+            {
+                auto& stroke = strokes[i];
+
+                if (stroke.inRun)
+                    continue;
+
+                stroke.tick = tick;
+                stroke.uncertain = uncertain;
+                stroke.inRun = true;
+                placed = true;
+            }
+
+            // 그 박의 칸으로 적을 수 없는 자리면 박을 이 줄의 칸 수로 바꾼다.
+            if (placed && changes)
+            {
+                changed.push_back (beat);
+                cellsOfBeats[beat] = run.cells;
+            }
+        }
+    }
+
+    // 줄의 타격과 칸 수가 바뀐 박에 놓여 있던 타격: 그 박의 칸에 없는 자리가 되었으면 제자리에서 가장 가까운 칸으로 옮긴다.
+    // 새 칸으로도 적을 수 있는 자리(박의 처음, 8분음표 자리 …)에 놓여 있던 것은 그대로 둔다.
+    for (auto& stroke : strokes)
+    {
+        const auto beat = floorDivide (stroke.tick, ticksPerBeat);
+
+        if (! stroke.inRun && ! isChanged (beat))
+            continue;
+
+        const auto cells = cellsAt (cellsOfBeats, beat, division);
+        const auto cellTicks = ticksPerBeat / cells;
+
+        if ((stroke.tick - beat * ticksPerBeat) % cellTicks != 0)
+        {
+            const auto position = (stroke.beats - static_cast<double> (beat)) * cells;
+            const auto slot = std::clamp (std::round (position), 0.0, static_cast<double> (cells));
+
+            stroke.tick = beat * ticksPerBeat + static_cast<std::int64_t> (slot) * cellTicks;
+            stroke.uncertain = std::abs (position - slot) > uncertainBeyond;
+        }
+
+        stroke.cells = cells;
+    }
+
+    return static_cast<int> (changed.size());
 }
 
 /** 같은 패드를 띄워 이어 친 둘이 같은 칸에 놓였으면 뒤의 것을 다음 칸으로 옮긴다 (칸에 놓은 뒤에 부른다. strokes는 시각 순).
@@ -355,7 +741,10 @@ void separateCrowded (std::vector<Stroke>& strokes, const TempoMap& tempo)
     키를 누르고 있어 이어진 1/16 반복이나, 빠른 곡에서 16분음표 둘로 치는 더블(간격 85ms는 170 BPM의 16분음표다)은
     앞 타격에서 칸 하나쯤 떨어져 있다. 간격이 칸 길이의 80%를 넘는 타격은 따로 음표로 적고, 그보다 촘촘한 것(롤, 스웰,
     느린 곡의 더블)은 앞 음표에 붙여 둔다. 떼어 낸 음표는 앞 음표가 놓인 칸에서 간격만큼 뒤의 칸에 놓는다:
-    사람이 친 첫 타가 흔들린 만큼 함께 흔들리므로, 제 시각이 아니라 첫 타의 칸을 따라간다. */
+    사람이 친 첫 타가 흔들린 만큼 함께 흔들리므로, 제 시각이 아니라 첫 타의 칸을 따라간다.
+
+    촘촘한 줄 때문에 8칸·6칸이 된 박에서도 리듬으로 친 것인지는 그 전의 칸 길이(followCells)로 가른다
+    (손으로 친 필인 때문에 롤이나 더블이 음표로 갈라지지 않게). 놓는 자리는 그 박의 칸으로 센다. */
 void splitRhythmicFollowers (std::vector<Stroke>& strokes, const TempoMap& tempo)
 {
     const auto count = strokes.size();    // 떼어 내 뒤에 붙인 것은 다시 보지 않는다
@@ -366,8 +755,11 @@ void splitRhythmicFollowers (std::vector<Stroke>& strokes, const TempoMap& tempo
             continue;
 
         const auto cells = std::max (1, strokes[i].cells);
+        const auto followCells = std::max (1, strokes[i].followCells);
         const auto cellTicks = ticksPerBeat / cells;
-        const auto cellSeconds = tempo.beatSecondsAt (strokes[i].seconds) / cells;
+        const auto beatSeconds = tempo.beatSecondsAt (strokes[i].seconds);
+        const auto cellSeconds = beatSeconds / cells;
+        const auto rhythmicSeconds = rhythmicGap * (beatSeconds / followCells);
         const auto followers = std::move (strokes[i].followers);
         strokes[i].followers.clear();
 
@@ -379,7 +771,7 @@ void splitRhythmicFollowers (std::vector<Stroke>& strokes, const TempoMap& tempo
             const auto gap = follower.seconds - previous;
             previous = follower.seconds;
 
-            if (! (cellSeconds > 0.0) || gap < rhythmicGap * cellSeconds)
+            if (! (cellSeconds > 0.0) || gap < rhythmicSeconds)
             {
                 strokes[anchor].followers.push_back (follower);
                 continue;
@@ -394,6 +786,7 @@ void splitRhythmicFollowers (std::vector<Stroke>& strokes, const TempoMap& tempo
             note.byHand = false;
             note.tick = strokes[anchor].tick + steps * cellTicks;
             note.cells = cells;
+            note.followCells = followCells;
 
             strokes.push_back (std::move (note));
             anchor = strokes.size() - 1;
@@ -486,11 +879,24 @@ QuantizeResult quantizeHits (const std::vector<PlayedHit>& hits, const TempoMap&
         result.spreadCells = weights.spread;
     }
 
-    // 박마다 놓은 칸 수
+    // 박마다 놓은 칸 수. 이어진 줄이 바꾸는 박은 여기에 적힌다.
     std::map<std::int64_t, int> cellsOfBeats;
 
     for (const auto& stroke : strokes)
         cellsOfBeats[static_cast<std::int64_t> (std::floor (stroke.beats))] = stroke.cells;
+
+    if (division == 3 || division == 4)
+    {
+        std::vector<Run> runs;
+
+        // 촘촘한 줄: 32분음표와 여섯잇단
+        if (options.allowFinerCells)
+        {
+            findRuns (strokes, finerRun (8), division, runs);
+            findRuns (strokes, finerRun (6), division, runs);
+            placeRuns (strokes, runs, division, cellsOfBeats);
+        }
+    }
 
     for (const auto& [beat, cells] : cellsOfBeats)
     {
@@ -499,6 +905,8 @@ QuantizeResult quantizeHits (const std::vector<PlayedHit>& hits, const TempoMap&
 
         result.numTripletBeats += cells == 3 ? 1 : 0;
         result.numStraightBeats += cells == 4 ? 1 : 0;
+        result.numThirtySecondBeats += cells == 8 ? 1 : 0;
+        result.numSextupletBeats += cells == 6 ? 1 : 0;
     }
 
     separateCrowded (strokes, tempo);

@@ -5045,7 +5045,8 @@ void testQuantize()
         CHECK (has (findNote (result.notes, 0, "tom_high"), ScoreNote::uncertain) && result.numUncertain == 1);
     }
 
-    // 32분음표(8): 100 BPM에서 한 칸 75ms. 16분음표로 놓으면 사이의 것이 옆 칸과 합쳐진다.
+    // 32분음표(8): 100 BPM에서 한 칸 75ms. 16분음표로 놓으면 사이의 것이 옆 칸과 합쳐진다
+    // (촘촘하게 이어 친 박을 8칸으로 놓는 규칙을 껐을 때. 켜면 8칸으로 놓는다: testQuantizeBeatCells).
     {
         PlayedPattern pattern (100.0, 0.0, 8.0);
 
@@ -5059,6 +5060,9 @@ void testQuantize()
         CHECK (allInPlace (hvd::quantizeHits (pattern.hits, pattern.tempo, options), pattern));
 
         options.division = 4;
+        CHECK (allInPlace (hvd::quantizeHits (pattern.hits, pattern.tempo, options), pattern));
+
+        options.allowFinerCells = false;
         const auto coarse = hvd::quantizeHits (pattern.hits, pattern.tempo, options);
         CHECK (allOnGrid (coarse.notes, 240) && coarse.numMerged >= 7);
         CHECK (coarse.notes.size() + static_cast<std::size_t> (coarse.numMerged) == pattern.hits.size());
@@ -5393,7 +5397,7 @@ struct JitteredPlaying
     std::vector<hvd::ScoreNote> expected;    // 틱과 패드만 쓴다
 };
 
-/** 정박 보정: 박마다 다른 칸 수로 놓기 (셋잇단 느낌 곡의 곧은 박). */
+/** 정박 보정: 박마다 다른 칸 수로 놓기 (셋잇단 느낌 곡의 곧은 박, 촘촘한 줄). */
 void testQuantizeBeatCells()
 {
     // 그 박을 조판이 몇 칸으로 그리는지
@@ -5495,6 +5499,292 @@ void testQuantizeBeatCells()
         // 받지 않으면 3칸 그대로다
         shuffle.allowStraight = false;
         CHECK (playedAt ({ 0.0, 0.25, 0.5, 0.75 }).numStraightBeats == 0 && allOnGrid (playedAt ({ 0.0, 0.25, 0.5, 0.75 }).notes, 320));
+    }
+
+    // 새 규칙을 모두 끈 것: 박의 칸 수는 전처럼 곧은 곡의 셋잇단 박만 박마다 가린다.
+    hvd::QuantizeOptions before;
+    before.allowStraight = false;
+    before.allowFinerCells = false;
+
+    const auto sameNotes = [] (const hvd::QuantizeResult& a, const hvd::QuantizeResult& b)
+    {
+        auto same = a.notes.size() == b.notes.size() && a.numMerged == b.numMerged && a.numUncertain == b.numUncertain;
+
+        for (std::size_t i = 0; i < a.notes.size() && same; ++i)
+            same = a.notes[i].tick == b.notes[i].tick && a.notes[i].pad == b.notes[i].pad && a.notes[i].flags == b.notes[i].flags
+                && a.notes[i].extras.size() == b.notes[i].extras.size();
+
+        return same;
+    };
+
+    // 새 규칙이 칸 수를 바꾼 박
+    const auto numChanged = [] (const hvd::QuantizeResult& result)
+    {
+        return result.numStraightBeats + result.numThirtySecondBeats + result.numSextupletBeats;
+    };
+
+    // 평범한 한 마디: 하이햇은 짝수 마디에 8분음표, 홀수 마디에 16분음표. 킥과 스네어, 스네어 고스트, 16분음표 엇박의 킥,
+    // 넷째 마디마다 스네어와 탐의 16분음표 필인 (여덟).
+    const auto addPlainBar = [] (JitteredPlaying& played, int bar)
+    {
+        const auto start = static_cast<std::int64_t> (bar) * 3840;
+
+        for (int i = 0; i < 16; ++i)
+            if (bar % 2 == 1 || i % 2 == 0)
+                played.add (start + i * 240, "hihat_closed", 0.9f);
+
+        played.add (start, "kick");
+        played.add (start + 960, "snare");
+        played.add (start + 1200, "snare", 0.4f);
+        played.add (start + 1680, "kick");
+        played.add (start + 1920, "kick");
+        played.add (start + 2880, "snare");
+
+        if (bar % 4 == 2)
+        {
+            played.add (start + 3120, "kick");
+            played.add (start + 3600, "kick");
+        }
+
+        if (bar % 4 == 3)
+            for (int i = 0; i < 8; ++i)
+                played.add (start + 2160 + i * 240, i < 3 ? "snare" : i < 5 ? "tom_high" : "tom_floor");
+    };
+
+    // 2. 평범한 8분·16분음표 연주는 그대로다: 새 규칙이 걸리는 박이 없고, 새 규칙을 끈 것과 음표가 같다
+    //    (흔들림 표준편차 10ms와 15ms. 느린 곡은 25ms까지). 20ms, 25ms로 흔들면 빠른 곡에서 드물게 걸린다 (수를 적는다).
+    {
+        auto wrongAt20 = 0, wrongAt25 = 0, beatsEach = 0;
+
+        for (const auto bpm : { 90.0, 110.0, 130.0, 150.0, 170.0, 190.0 })
+        {
+            for (const auto sigma : { 0.010, 0.015, 0.020, 0.025 })
+            {
+                JitteredPlaying played (bpm, 0.5, sigma, 7919u);
+
+                for (int bar = 0; bar < 32; ++bar)
+                    addPlainBar (played, bar);
+
+                const auto result = hvd::quantizeHits (played.hits, played.tempo);
+
+                if (sigma < 0.018 || bpm < 100.0)
+                {
+                    CHECK (numChanged (result) == 0);
+                    CHECK (sameNotes (result, hvd::quantizeHits (played.hits, played.tempo, before)));
+                }
+
+                (sigma > 0.022 ? wrongAt25 : sigma > 0.018 ? wrongAt20 : beatsEach) += numChanged (result);
+            }
+
+            beatsEach = 32 * 4;
+        }
+
+        std::printf ("  plain eighths and sixteenths at 90 to 190 BPM: beats the new rules changed, of %d: %d when shaken by 20 ms, %d by 25 ms\n",
+                     6 * beatsEach, wrongAt20, wrongAt25);
+    }
+
+    // 3. 느린 곡의 32분음표 필인 (90 BPM: 32분음표 한 칸 83ms, 흔들림 10ms). 마디마다 넷째 박의 끝에 스네어 넷(반 박)이나 여덟(한 박).
+    //    그 박만 8칸으로 놓고 음표가 모두 제 칸에 놓인다. 새 규칙이 없으면 16분음표 칸에서 겹쳐 합쳐진다.
+    {
+        JitteredPlaying played (90.0, 0.5, 0.010, 4242u);
+
+        for (int bar = 0; bar < 8; ++bar)
+        {
+            const auto start = static_cast<std::int64_t> (bar) * 3840;
+            const auto numNotes = bar % 2 == 0 ? 4 : 8;
+
+            played.addGroove (bar, 3);
+            played.add (start + 2880, "hihat_closed", 0.9f);
+            played.add (start + 2880, "kick");
+
+            for (int i = 0; i < numNotes; ++i)
+                played.add (start + 3840 - (numNotes - i) * 120, "snare", i % 2 == 0 ? 0.9f : 1.0f);
+        }
+
+        played.addGroove (8);
+
+        const auto result = hvd::quantizeHits (played.hits, played.tempo);
+        const auto old = hvd::quantizeHits (played.hits, played.tempo, before);
+
+        std::printf ("  thirty-second fills at 90 BPM: %d of %d notes in place, %d beats in eight cells, merged %d (without the rule: %d in place, merged %d)\n",
+                     played.numInPlace (result), static_cast<int> (played.expected.size()), result.numThirtySecondBeats, result.numMerged,
+                     played.numInPlace (old), old.numMerged);
+        CHECK (result.notes.size() == played.expected.size() && played.numInPlace (result) == static_cast<int> (played.expected.size()));
+        CHECK (result.numThirtySecondBeats == 8 && result.numSextupletBeats == 0 && result.numTripletBeats == 0 && result.numMerged == 0);
+        CHECK (drawnCells (result, played.tempo, 0, 3) == 8 && drawnCells (result, played.tempo, 1, 3) == 8 && drawnCells (result, played.tempo, 1, 2) == 4);
+        CHECK (allOnGrid (old.notes, 240) && old.numMerged >= 8 && old.notes.size() < played.expected.size());
+    }
+
+    // 4. 여섯잇단 필인 (100 BPM: 여섯잇단 한 칸 100ms, 흔들림 10ms). 짝수 마디는 넷째 박의 앞 절반이 8분음표(킥과 하이햇)이고
+    //    뒤 절반이 여섯잇단 셋, 홀수 마디는 한 박을 스네어와 탐 여섯으로 채운다. 둘 다 6칸의 박이다.
+    {
+        JitteredPlaying played (100.0, 0.5, 0.010, 1357u);
+
+        for (int bar = 0; bar < 8; ++bar)
+        {
+            const auto beat = static_cast<std::int64_t> (bar) * 3840 + 2880;
+            played.addGroove (bar, 3);
+
+            if (bar % 2 == 0)
+            {
+                played.add (beat, "hihat_closed", 0.9f);
+                played.add (beat, "kick");
+                played.add (beat + 480, "snare");
+                played.add (beat + 640, "tom_high");
+                played.add (beat + 800, "tom_floor");
+            }
+            else
+            {
+                for (int i = 0; i < 6; ++i)
+                    played.add (beat + i * 160, i < 2 ? "snare" : i < 4 ? "tom_high" : "tom_floor", i % 2 == 0 ? 0.9f : 1.0f);
+            }
+        }
+
+        played.addGroove (8);
+
+        const auto result = hvd::quantizeHits (played.hits, played.tempo);
+        const auto old = hvd::quantizeHits (played.hits, played.tempo, before);
+
+        std::printf ("  sextuplet fills at 100 BPM: %d of %d notes in place, %d beats in six cells (without the rule: %d in place)\n",
+                     played.numInPlace (result), static_cast<int> (played.expected.size()), result.numSextupletBeats, played.numInPlace (old));
+        CHECK (result.notes.size() == played.expected.size() && played.numInPlace (result) == static_cast<int> (played.expected.size()));
+        CHECK (result.numSextupletBeats == 8 && result.numThirtySecondBeats == 0 && result.numTripletBeats == 0);
+        CHECK (drawnCells (result, played.tempo, 0, 3) == 6 && drawnCells (result, played.tempo, 1, 3) == 6 && drawnCells (result, played.tempo, 0, 2) == 4);
+        CHECK (played.numInPlace (old) < static_cast<int> (played.expected.size()));
+    }
+
+    // 5. 칸이 60ms보다 짧으면 보지 않는다: 140 BPM의 32분음표(54ms)와 170 BPM의 여섯잇단(59ms)은 전과 같다.
+    //    150 BPM의 여섯잇단(67ms)은 6칸으로 놓는다.
+    {
+        const auto fillAt = [] (double bpm, int cells)
+        {
+            JitteredPlaying played (bpm, 0.5, 0.005, 2468u);
+
+            for (int bar = 0; bar < 6; ++bar)
+            {
+                played.addGroove (bar, 3);
+
+                for (int i = 0; i < cells; ++i)
+                    played.add (static_cast<std::int64_t> (bar) * 3840 + 2880 + i * (960 / cells), "snare", i % 2 == 0 ? 0.9f : 1.0f);
+            }
+
+            played.addGroove (6);
+            return played;
+        };
+
+        const auto thirtySeconds = fillAt (140.0, 8), fastSextuplets = fillAt (170.0, 6), sextuplets = fillAt (150.0, 6);
+        const auto tooShort = hvd::quantizeHits (thirtySeconds.hits, thirtySeconds.tempo);
+        const auto alsoTooShort = hvd::quantizeHits (fastSextuplets.hits, fastSextuplets.tempo);
+        const auto longEnough = hvd::quantizeHits (sextuplets.hits, sextuplets.tempo);
+
+        CHECK (numChanged (tooShort) == 0 && sameNotes (tooShort, hvd::quantizeHits (thirtySeconds.hits, thirtySeconds.tempo, before)));
+        CHECK (numChanged (alsoTooShort) == 0 && sameNotes (alsoTooShort, hvd::quantizeHits (fastSextuplets.hits, fastSextuplets.tempo, before)));
+        CHECK (longEnough.numSextupletBeats == 6 && sextuplets.numInPlace (longEnough) == static_cast<int> (sextuplets.expected.size()));
+    }
+
+    // 6. 받아 적기의 짧은 토막 (구간 반복의 한 바퀴, 수십 타). 평범한 토막에서는 걸리지 않고, 필인만 친 토막에서는 걸린다.
+    {
+        JitteredPlaying plain (120.0, 0.0, 0.015, 3141u);
+        addPlainBar (plain, 0);
+        addPlainBar (plain, 1);
+
+        const auto plainResult = hvd::quantizeHits (plain.hits, plain.tempo);
+        CHECK (numChanged (plainResult) == 0 && sameNotes (plainResult, hvd::quantizeHits (plain.hits, plain.tempo, before)));
+
+        // 탐을 돌며 여섯잇단 여섯과 다음 박의 킥과 크래시 (100 BPM). 박의 격자는 악보의 것이다.
+        const hvd::TempoMap tempo (100.0, 0.0);
+        std::vector<hvd::PlayedHit> fill;
+        const char* pads[] = { "snare", "tom_high", "tom_high", "tom_mid", "tom_floor", "tom_floor" };
+
+        for (int i = 0; i < 6; ++i)
+            fill.push_back ({ 1.8 + i * 0.1 + (i % 2 == 0 ? 0.006 : -0.004), pads[i], 0.9f, false });
+
+        fill.push_back ({ 2.4 + 0.004, "kick", 1.0f, false });
+        fill.push_back ({ 2.4 + 0.012, "crash1", 0.9f, false });
+
+        const auto fillResult = hvd::quantizeHits (fill, tempo);
+        auto inARow = fillResult.notes.size() == 8 && fillResult.numSextupletBeats == 1 && fillResult.numUncertain == 0;
+
+        for (std::size_t i = 0; i < 6 && inARow; ++i)
+            inARow = findNote (fillResult.notes, 2880 + static_cast<std::int64_t> (i) * 160, pads[i]) != nullptr;
+
+        CHECK (inARow && findNote (fillResult.notes, 3840, "kick") != nullptr && findNote (fillResult.notes, 3840, "crash1") != nullptr);
+
+        // 사건 셋까지의 짧은 꾸밈은 그대로 둔다: 여섯잇단 둘과 다음 박
+        const auto ruff = hvd::quantizeHits ({ { 2.2, "snare", 0.8f, false }, { 2.3, "snare", 0.9f, false }, { 2.4, "snare", 1.0f, false } }, tempo);
+        CHECK (numChanged (ruff) == 0 && allOnGrid (ruff.notes, 240));
+    }
+
+    // 7. 하이햇을 16분음표로 치는데 킥·스네어 쪽 손이 50ms 늦다 (120 BPM: 32분음표 한 칸 62.5ms). 32분음표처럼 번갈아 놓이지만
+    //    심벌과 북이 한 칸에 놓인 것은 어긋난 화음일 수 있다: 8칸으로 놓지 않는다. 같은 패드나 손으로 치는 북끼리 겹쳐야 한다.
+    {
+        const hvd::TempoMap tempo (120.0, 0.0);
+        std::vector<hvd::PlayedHit> lagging, drums;
+
+        for (int i = 0; i < 16; ++i)
+        {
+            lagging.push_back ({ i * 0.125, "hihat_closed", 0.9f, false });
+            lagging.push_back ({ i * 0.125 + 0.050, i % 4 == 2 ? "snare" : "kick", 1.0f, false });
+
+            // 같은 간격으로 스네어와 탐을 번갈아 친 것은 32분음표다.
+            drums.push_back ({ i * 0.125, "snare", 0.9f, false });
+            drums.push_back ({ i * 0.125 + 0.0625, "tom_high", 1.0f, false });
+        }
+
+        const auto chords = hvd::quantizeHits (lagging, tempo);
+        CHECK (numChanged (chords) == 0 && allOnGrid (chords.notes, 240) && chords.notes.size() == lagging.size());
+
+        // (제자리에 친 것이라 치우침은 재지 않는다. 절반이 16분음표 두 칸의 한가운데여서 가운뎃값이 뜻이 없다.)
+        hvd::QuantizeOptions asPlayed;
+        asPlayed.removeLean = false;
+
+        const auto rolled = hvd::quantizeHits (drums, tempo, asPlayed);
+        CHECK (rolled.numThirtySecondBeats == 4 && rolled.notes.size() == drums.size() && findNote (rolled.notes, 120, "tom_high") != nullptr
+                   && findNote (rolled.notes, 240, "snare") != nullptr);
+    }
+
+    // 8. 8칸이 된 박에서도 이어서 낸 타격이 리듬인지는 16분음표 칸으로 가른다 (90 BPM: 16분음표 167ms, 32분음표 83ms).
+    //    85ms 뒤의 더블은 음표에 붙고, 32분음표 칸의 음표로 갈라지지 않는다.
+    {
+        const hvd::TempoMap tempo (90.0, 0.0);
+        const auto cell = 60.0 / 90.0 / 8.0;
+        std::vector<hvd::PlayedHit> hits { { 0.0, "tom_floor", 1.0f, false }, { 0.085, "tom_floor", 0.8f, true } };
+
+        for (int i = 4; i <= 8; ++i)
+            hits.push_back ({ i * cell, "snare", i % 2 == 0 ? 0.9f : 1.0f, false });
+
+        const auto result = hvd::quantizeHits (hits, tempo);
+        const auto* tom = findNote (result.notes, 0, "tom_floor");
+        CHECK (result.numThirtySecondBeats == 1 && result.notes.size() == 6 && tom != nullptr && tom->extras.size() == 1);
+        CHECK (findNote (result.notes, 600, "snare") != nullptr && findNote (result.notes, 960, "snare") != nullptr);
+    }
+
+    // 9. 다 같이 늦게 친 줄 (135 BPM: 여섯잇단 한 칸 74ms). 스네어 넷을 8분음표 자리부터 다음 박까지 고르게 치되 통째로 늦는다.
+    {
+        const hvd::TempoMap tempo (135.0, 0.0);
+        const auto beat = 60.0 / 135.0;
+        const auto rollAt = [&] (double lateCells)
+        {
+            std::vector<hvd::PlayedHit> hits { { 0.0, "kick", 1.0f, false }, { 0.0, "hihat_closed", 0.9f, false } };
+
+            for (int i = 0; i < 4; ++i)
+                hits.push_back ({ (3.0 + i + lateCells) * beat / 6.0, "snare", i % 2 == 0 ? 0.9f : 1.0f, false });
+
+            return hvd::quantizeHits (hits, tempo);
+        };
+
+        const auto onTheCells = [] (const hvd::QuantizeResult& result)
+        {
+            return result.numSextupletBeats == 1 && findNote (result.notes, 480, "snare") != nullptr && findNote (result.notes, 640, "snare") != nullptr
+                && findNote (result.notes, 800, "snare") != nullptr && findNote (result.notes, 960, "snare") != nullptr;
+        };
+
+        // 칸의 30% 늦은 것은 그 칸이다. 45% 늦은 것도 처음(8분음표 자리)과 끝(박)이 바탕 칸에 오는 쪽이라 애매하지 않다.
+        CHECK (onTheCells (rollAt (0.3)) && rollAt (0.3).numUncertain == 0);
+        CHECK (onTheCells (rollAt (0.45)) && rollAt (0.45).numUncertain == 0);
+
+        // 55% 늦으면 가장 가까운 칸은 하나 뒤지만, 처음과 끝이 바탕 칸에 오는 쪽으로 놓고 애매한 음표로 표시한다.
+        CHECK (onTheCells (rollAt (0.55)) && rollAt (0.55).numUncertain == 4);
     }
 }
 
