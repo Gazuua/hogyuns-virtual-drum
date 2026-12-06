@@ -149,6 +149,11 @@ ScorePage::ScorePage (Session& sessionToUse)
     ui::setupLabel (*this, infoLabel, {}, ui::Text::caption);
     infoLabel.setJustificationType (juce::Justification::centredRight);
 
+    ui::setupButton (*this, uncertainButton, {}, [this] { goToNextUncertain(); });
+    ui::setButtonKind (uncertainButton, ui::ButtonKind::quiet);
+    uncertainButton.setTooltip (ko ("다음 애매한 음표로 갑니다. 칸의 경계 가까이에서 쳐서 옆 칸일 수 있는 음표입니다 (옅게 그립니다). "
+                                    "옆 칸이 맞으면 끌어 옮기고, 이 칸이 맞으면 오른쪽 단추 메뉴에서 못박습니다"));
+
     ui::setupLabel (*this, emptyLabel, {}, ui::Text::hint);
     emptyLabel.setJustificationType (juce::Justification::centred);
 
@@ -322,15 +327,22 @@ void ScorePage::refresh()
             info << tempoText + ui::separator() + juce::String (score->barCount()) + ko ("마디")
                  + ui::separator() + ko ("음표 ") + ui::withCommas (static_cast<int> (score->notes.size()));
 
-            const auto uncertain = static_cast<int> (std::count_if (score->notes.begin(), score->notes.end(),
-                                                                    [] (const hvd::ScoreNote& note) { return (note.flags & hvd::ScoreNote::uncertain) != 0; }));
-
-            if (uncertain > 0)
-                info += ui::separator() + ko ("애매한 음표 ") + ui::withCommas (uncertain);
         }
 
         infoLabel.setText (info, juce::dontSendNotification);
-        infoLabel.setTooltip (score != nullptr ? ko ("애매한 음표는 칸의 경계 가까이에서 쳐서 옆 칸일 수 있는 것입니다. 옅게 그립니다") : juce::String());
+
+        // 애매한 음표의 수는 버튼으로 보인다 (누르면 차례로 찾아간다).
+        const auto uncertain = score == nullptr ? 0
+                             : static_cast<int> (std::count_if (score->notes.begin(), score->notes.end(),
+                                                                [] (const hvd::ScoreNote& note) { return (note.flags & hvd::ScoreNote::uncertain) != 0; }));
+
+        if (uncertain != numUncertain)
+        {
+            numUncertain = uncertain;
+            uncertainButton.setButtonText (ko ("애매한 음표 ") + ui::withCommas (uncertain));
+            uncertainButton.setVisible (uncertain > 0);
+            resized();
+        }
 
         if (score == nullptr)
             setEditing (false);
@@ -809,6 +821,30 @@ void ScorePage::removeNote (int note)
     });
 }
 
+void ScorePage::goToNextUncertain()
+{
+    const auto* score = session.getScores().getCurrent();
+
+    if (score == nullptr)
+        return;
+
+    const auto note = hvd::nextUncertainNote (*score, scoreView.getFocusNote());
+
+    if (note < 0)
+        return;
+
+    // 그 마디로 가서(곡도 그리로, Enter를 누르면 거기서부터 들린다) 음표를 짚는다.
+    const auto bar = juce::jmax (0, score->barOfTick (score->notes[static_cast<std::size_t> (note)].tick));
+    goToBar (bar);
+    scoreView.showBar (bar);
+    scoreView.setFocusNote (note);
+}
+
+void ScorePage::confirmNote (int note)
+{
+    edit ([note] (hvd::Score& score) { hvd::confirmNote (score, note); });
+}
+
 void ScorePage::addHairpin (std::int64_t fromTick, std::int64_t toTick, bool louder)
 {
     edit ([fromTick, toTick, louder] (hvd::Score& score)
@@ -898,6 +934,13 @@ void ScorePage::showNoteMenu (int note)
     for (const auto& [text, value] : { std::pair { ko ("더블"), hvd::NoteRoll::diddle }, std::pair { ko ("롤"), hvd::NoteRoll::roll } })
         menu.addItem (text, true, roll == value,
                       [this, find, value = value, on = roll == value] { setNoteRoll (find(), on ? hvd::NoteRoll::none : value); });
+
+    // 애매한 음표: 이 칸이 맞으면 못박는다 (옆 칸이 맞으면 끌어 옮긴다).
+    if ((target.flags & hvd::ScoreNote::uncertain) != 0)
+    {
+        menu.addSeparator();
+        menu.addItem (ko ("이 칸이 맞음"), [this, find] { confirmNote (find()); });
+    }
 
     menu.addSeparator();
     menu.addItem (ko ("삭제"), [this, find] { removeNote (find()); });
@@ -1188,6 +1231,13 @@ void ScorePage::resized()
     top.removeFromLeft (ui::space::small);
     portraitToggle.setBounds (top.removeFromLeft (64));
     top.removeFromLeft (ui::space::large);
+
+    if (uncertainButton.isVisible())
+    {
+        uncertainButton.setBounds (top.removeFromRight (uncertainButton.getBestWidthForHeight (top.getHeight())));
+        top.removeFromRight (ui::space::tight);
+    }
+
     infoLabel.setBounds (top);
 
     // 도구 줄. 평소의 부품과 편집 막대의 부품이 같은 줄을 나눠 쓰고, 한쪽만 보인다.

@@ -92,6 +92,11 @@ public:
     std::function<void (int hairpin)> onHairpinClicked;
     std::function<void (int hairpin)> onHairpinRightClicked;
 
+    /** 음표 하나(Score::notes의 번호)를 강조색 고리로 짚는다 (애매한 음표를 차례로 볼 때). 음수면 지운다.
+        악보가 바뀌면 지워진다 (번호가 달라질 수 있다). */
+    void setFocusNote (int note);
+    int getFocusNote() const noexcept               { return focusNote; }
+
     /** 패드 id가 화면에 보일 이름 (지금 킷의 이름). 고치는 중에 마우스를 올린 자리나 음표가 어느 악기인지 곁에 적는 데 쓴다.
         정해 두지 않으면 이름을 적지 않는다. */
     std::function<juce::String (const std::string& pad)> onPadName;
@@ -213,6 +218,7 @@ private:
     int firstRow = 0;
     bool coloured = true;
     int loopFirst = -1, loopLast = -1;
+    int focusNote = -1;                   // 고리로 짚은 음표
     double playheadTick = -1.0;
     Metrics metrics;
     Playhead playhead;

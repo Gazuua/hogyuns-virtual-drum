@@ -93,6 +93,13 @@ public:
     void setNoteRoll (int note, hvd::NoteRoll roll);
     void removeNote (int note);
 
+    /** 다음 애매한 음표로 간다: 그 마디가 보이게 넘기고 음표를 고리로 짚는다 (끝까지 갔으면 처음부터).
+        애매한 음표는 칸의 경계 가까이에서 쳐서 옆 칸일 수 있는 것이다. 옆 칸으로 끌거나 confirmNote로 못박는다. */
+    void goToNextUncertain();
+
+    /** 애매한 음표를 이 칸이 맞다고 못박는다 (음표 메뉴의 [이 칸이 맞음]). */
+    void confirmNote (int note);
+
     /** 크레센도·디크레센도를 놓고, 지우고, 뒤집는다 (세기 띠가 하는 일). hairpin은 Score::hairpins의 번호. */
     void addHairpin (std::int64_t fromTick, std::int64_t toTick, bool louder);
     void removeHairpin (int hairpin);
@@ -158,6 +165,8 @@ private:
     juce::ToggleButton loopToggle;      // 고른 마디만 되풀이해 듣기
     juce::ToggleButton portraitToggle;
     juce::Label tempoCaption, barCaption, infoLabel, emptyLabel, videoLabel;
+    juce::TextButton uncertainButton;   // "애매한 음표 3": 누르면 다음 애매한 음표로 간다
+    int numUncertain = 0;
 
     // 편집 막대: [자동연주]  칸 [8분 | 16분 | 셋잇단 | 32분 | 6잇단]  [되돌리기] [다시]  [복사] [붙이기] [되풀이] [비우기] [마디] ... [완료]
     juce::Label gridCaption;

@@ -109,6 +109,7 @@ void ScoreView::setScore (const hvd::Score* scoreToShow, std::uint32_t serial)
 
     scoreSerial = serial;
     hasScore = scoreToShow != nullptr;
+    focusNote = -1;
     bars.clear();
     marks.clear();
     hairpins.clear();
@@ -180,6 +181,15 @@ void ScoreView::setLoopBars (int firstBar, int lastBar)
     {
         loopFirst = firstBar;
         loopLast = lastBar;
+        repaint();
+    }
+}
+
+void ScoreView::setFocusNote (int note)
+{
+    if (focusNote != note)
+    {
+        focusNote = note;
         repaint();
     }
 }
@@ -998,6 +1008,13 @@ void ScoreView::drawBeat (juce::Graphics& g, const hvd::LaidBeat& beat, float be
                 g.fillRect (juce::Rectangle<float> (headX - 0.95f * s, mid - static_cast<float> (line) * s * 0.5f - 0.5f, 1.9f * s, 1.0f));
 
             drawHead (g, head, headX, y);
+
+            // 짚은 음표: 강조색 고리
+            if (head.note == focusNote && focusNote >= 0)
+            {
+                g.setColour (t.accent);
+                g.drawEllipse (headX - 1.25f * s, y - 1.05f * s, 2.5f * s, 2.1f * s, juce::jmax (1.5f, 0.2f * s));
+            }
 
             if (y > lowestY)
             {

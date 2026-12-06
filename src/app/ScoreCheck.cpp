@@ -964,6 +964,33 @@ bool checkScores (const juce::File& temp, juce::String& report)
             view.onNoteDragged (hvd::findNote (*scores.getCurrent(), 960, "snare"), 1200);
             expect (has (1200, "snare") && ! has (960, "snare"), "dragging a note sideways moves it to that cell");
 
+            // 애매한 음표를 차례로 본다: 보기 악보에는 셋이 있다 (서른두째 마디). 짚은 음표가 차례로 바뀌고 끝에서 처음으로 돈다.
+            {
+                const auto isUncertain = [&scores] (int note)
+                {
+                    return note >= 0 && (scores.getCurrent()->notes[static_cast<std::size_t> (note)].flags & hvd::ScoreNote::uncertain) != 0;
+                };
+
+                page.tick();
+                page.goToNextUncertain();
+                const auto one = view.getFocusNote();
+                page.goToNextUncertain();
+                const auto two = view.getFocusNote();
+                page.goToNextUncertain();
+                const auto three = view.getFocusNote();
+                page.goToNextUncertain();
+                expect (isUncertain (one) && isUncertain (two) && isUncertain (three) && one < two && two < three
+                            && view.getFocusNote() == one && view.getFirstRow() == 7,
+                        "the uncertain notes are visited one after another, and the view goes to their bar");
+
+                // 이 칸이 맞다고 못박으면 애매한 음표가 아니다
+                page.confirmNote (one);
+                page.tick();
+                expect (! isUncertain (one) && view.getFocusNote() == -1, "an uncertain note can be confirmed where it is");
+                page.undo();
+                page.tick();
+            }
+
             // 마디: 고르기 → 복사 → 붙이기 → 되풀이 → 비우기
             const auto sameBars = [&scores] (int a, int b, int count)
             {

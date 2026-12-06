@@ -6395,6 +6395,23 @@ void testScoreMarks()
                    && std::abs (none.tempo.getAnchors()[0].bpm - 60.0) < 1.0e-9);
     }
 
+    // 애매한 음표를 차례로 찾고, 이 칸이 맞다고 못박는다
+    {
+        hvd::Score score;
+        score.notes.push_back ({ 0, "kick", 1.0f, 0, {} });
+        score.notes.push_back ({ 240, "snare", 0.9f, ScoreNote::uncertain, {} });
+        score.notes.push_back ({ 480, "snare", 0.9f, static_cast<std::uint8_t> (ScoreNote::uncertain | ScoreNote::ghost), {} });
+        score.notes.push_back ({ 960, "kick", 1.0f, 0, {} });
+        CHECK (hvd::nextUncertainNote (score, -1) == 1 && hvd::nextUncertainNote (score, 1) == 2 && hvd::nextUncertainNote (score, 2) == 1
+                   && hvd::nextUncertainNote (score, 99) == 1);
+
+        hvd::confirmNote (score, 2);
+        hvd::confirmNote (score, 99);
+        CHECK (score.notes[2].flags == ScoreNote::ghost && hvd::nextUncertainNote (score, 1) == 1);
+        hvd::confirmNote (score, 1);
+        CHECK (hvd::nextUncertainNote (score, -1) == -1 && hvd::nextUncertainNote (hvd::Score(), -1) == -1);
+    }
+
     // 구간 건너뛰기: 이름표가 달린 마디로. 가운데에 있으면 그 구간의 처음으로, 처음이면 앞 구간으로. 이름표가 없으면 네 마디씩.
     {
         hvd::Score score;

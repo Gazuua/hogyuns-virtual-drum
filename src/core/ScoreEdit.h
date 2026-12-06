@@ -463,6 +463,31 @@ inline void setNoteRoll (Score& score, int index, NoteRoll roll)
     note.extras.clear();
 }
 
+/** 애매한 음표(보정할 때 칸의 경계 가까이에서 친 것)를 이 칸이 맞다고 못박는다: 표시만 지운다. */
+inline void confirmNote (Score& score, int index)
+{
+    if (index >= 0 && index < static_cast<int> (score.notes.size()))
+        score.notes[static_cast<std::size_t> (index)].flags
+            = static_cast<std::uint8_t> (score.notes[static_cast<std::size_t> (index)].flags & ~ScoreNote::uncertain);
+}
+
+/** after번째 음표 다음에 오는 애매한 음표의 번호 (음표가 놓인 순서로). 끝까지 없으면 처음부터 다시 찾는다.
+    after가 음수면 처음부터. 애매한 음표가 하나도 없으면 -1. */
+inline int nextUncertainNote (const Score& score, int after) noexcept
+{
+    const auto count = static_cast<int> (score.notes.size());
+
+    for (int step = 1; step <= count; ++step)
+    {
+        const auto index = ((std::max (-1, after) + step) % count + count) % count;
+
+        if ((score.notes[static_cast<std::size_t> (index)].flags & ScoreNote::uncertain) != 0)
+            return index;
+    }
+
+    return -1;
+}
+
 //==============================================================================
 // 크레센도와 디크레센도
 
