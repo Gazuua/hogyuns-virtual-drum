@@ -17,6 +17,7 @@
 #include "ScoreMidi.h"
 #include "ScorePage.h"
 #include "Session.h"
+#include "Text.h"
 #include "core/ScoreEdit.h"
 #include "core/ScorePerform.h"
 #include "core/ScoreLayout.h"
@@ -1987,6 +1988,7 @@ bool checkScores (const juce::File& temp, juce::String& report)
                 "writing down with a count-in starts the song");
         run (200);
 
+        const auto countingText = scorecontrols::recordingText (session);
         std::uint64_t clock = 0;
         const auto now = songNow (clock);    // 0.95초쯤: 한 마디 앞(1초)의 조금 앞
         const auto posted = hitAfter (clock, 2.0 - now, hat, 0.9f) && hitAfter (clock, 3.0 + 0.004 - now, crash, 0.9f)
@@ -2001,6 +2003,7 @@ bool checkScores (const juce::File& temp, juce::String& report)
         report << "count-in on a song: started at " << juce::String (now - 0.2, 3) << " s, " << counted << " beats counted, " << numWritten << " hits written\n";
         expect (posted && now > 0.6 && now < 1.3, "the song starts a bar before the place to write from");
         expect (counted == 4, "the bar before is counted in with the metronome off, and no beats sound after it");
+        expect (countingText == ko ("한 마디 세는 중") && ! session.isCountingIn(), "while counting in the status says so");
         expect (numWritten == 2 && onScore.notes.size() == notesBefore + 2 && hvd::findNote (onScore, 3840, "crash1") >= 0
                     && hvd::findNote (onScore, 3840 + 480, "hihat_closed") >= 0 && hvd::findNote (onScore, 1920, "hihat_closed") == -1,
                 "hits in the count-in bar are not written, hits from the starting place on are");

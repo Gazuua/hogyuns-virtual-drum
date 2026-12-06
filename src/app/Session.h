@@ -346,6 +346,9 @@ public:
     void stopScore();
     bool isScoreAutoplaying() const noexcept                 { return scoreArmed; }
 
+    /** 카운트인 중인지: 받아 적기가 한 마디 앞에서 시작해 시작할 자리에 닿기 전이다. */
+    bool isCountingIn() const noexcept                       { return countingIn; }
+
     /** 악보의 마디들을 되풀이해 듣는다 (자동연주, 받아 적기, 곡만 틀 때도). numBars가 0이면 끈다.
         곡이 이어진 악보는 반주의 구간 반복을 그 마디들로 정한다 (반주 화면의 구간 반복과 같은 것이다. 그 곡이 열려 있어야 한다).
         곡 없는 악보는 자동연주가 그 마디들을 돈다. */

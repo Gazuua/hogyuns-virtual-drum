@@ -29,7 +29,8 @@ void updateRecordButton (juce::TextButton& button, Session& session);
 /** 받아 적기를 시작하거나 마친다. 못 하면 알림 창으로 알린다. fromTick은 고른 악보에 더할 때 시작할 자리다. */
 void toggleRecording (Session& session, double fromTick);
 
-/** 받아 적는 중에 보일 글: "받아 적는 중 · 12타" (새 악보를 만드는 중이면 "새 악보 받아 적는 중 · 12타"). 아니면 빈 글. */
+/** 받아 적는 중에 보일 글: "받아 적는 중 · 12타" (새 악보를 만드는 중이면 "새 악보 받아 적는 중 · 12타",
+    카운트인 동안에는 "한 마디 세는 중"). 아니면 빈 글. */
 juce::String recordingText (Session& session);
 
 } // namespace scorecontrols

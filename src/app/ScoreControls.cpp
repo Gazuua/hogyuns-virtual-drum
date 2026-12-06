@@ -107,6 +107,10 @@ juce::String recordingText (Session& session)
     if (! session.isScoreRecording())
         return {};
 
+    // 카운트인 동안에는 아직 적지 않는다.
+    if (session.isCountingIn())
+        return ko ("한 마디 세는 중");
+
     const auto fresh = session.getScoreRecordingKind() == Session::ScoreRecording::newForSong;
     return (fresh ? ko ("새 악보 받아 적는 중") : ko ("받아 적는 중")) + ui::separator() + ui::withCommas (session.getNumRecordedHits()) + ko ("타");
 }
