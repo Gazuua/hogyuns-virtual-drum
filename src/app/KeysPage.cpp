@@ -144,28 +144,29 @@ KeysPage::KeysPage (Session& sessionToUse)
         updatePedalStatus();
     });
     ui::setButtonKind (banner.doneButton, ui::ButtonKind::primary);
-    banner.cancelButton.setTooltip (ko ("Esc"));
+    banner.cancelButton.setTooltip (ko ("취소 · Esc"));
     addChildComponent (banner);
 
-    // 동시 입력 검사: 키보드 그림의 빈자리에 겹쳐 둔다 (그림보다 나중에 넣어야 위에 보인다).
+    // 동시 입력 검사: 윗줄 오른쪽의 칩 "동시 입력 3 · 최대 3 ↺". 키보드가 한꺼번에 몇 개까지 알아듣는지 본다.
     ui::setupLabel (*this, heldLabel, {}, ui::Text::caption);
-    heldLabel.setJustificationType (juce::Justification::centred);
-    heldLabel.setTooltip (ko ("동시에 눌린 키와 그 최대값. 키보드가 한꺼번에 몇 개까지 알아듣는지 봅니다."));
-    ui::setupButton (*this, resetHeldButton, ko ("초기화"), [this] { session.resetMaxHeldKeyCount(); });
-    resetHeldButton.setTooltip (ko ("최대값을 지웁니다"));
-    ui::setButtonKind (resetHeldButton, ui::ButtonKind::quiet);
+    heldLabel.setTooltip (ko ("동시에 눌린 키 수와 그 최대 · 키보드가 한꺼번에 알아듣는 키 수"));
+    resetHeldButton.setTooltip (ko ("최대 지우기"));
+    resetHeldButton.onClick = [this] { session.resetMaxHeldKeyCount(); };
+    addAndMakeVisible (resetHeldButton);
 
-    ui::setupLabel (*this, keyTitle, {}, ui::Text::section);
+    ui::setupLabel (*this, keyTitle, {}, ui::Text::title);
     ui::setupButton (*this, addButton, ko ("동작 추가"), [this] { addBinding(); });
+    ui::setButtonIcon (addButton, ui::Icon::plus);
     ui::setupButton (*this, removeButton, ko ("삭제"), [this] { removeBinding(); });
-    removeButton.setTooltip (ko ("고른 동작을 지웁니다"));
+    ui::setButtonIcon (removeButton, ui::Icon::trash);
+    removeButton.setTooltip (ko ("고른 동작 지우기"));
 
     ui::setupLabel (*this, quickCaption, ko ("빠른 지정"), ui::Text::caption);
     quickCaption.setJustificationType (juce::Justification::centredRight);
     ui::setupCombo (*this, quickPadCombo, [] {});
-    quickPadCombo.setTooltip (ko ("고른 패드를 칠 키를 정합니다"));
+    quickPadCombo.setTooltip (ko ("이 패드를 칠 키 정하기"));
     ui::setupButton (*this, quickButton, ko ("키 지정"), [this] { startQuickAssign(); });
-    quickButton.setTooltip (ko ("누르고 나서 칠 키를 누르세요"));
+    quickButton.setTooltip (ko ("누른 뒤 칠 키를 누르기"));
     quickPadCombo.setComponentID ("quickPad");
     quickButton.setComponentID ("quickAssign");
 
@@ -173,6 +174,7 @@ KeysPage::KeysPage (Session& sessionToUse)
     ui::setupLabel (*this, emptyHint, {}, ui::Text::hint);
     emptyHint.setJustificationType (juce::Justification::centred);
     ui::setupButton (*this, emptyAddButton, ko ("동작 추가"), [this] { addBinding(); });
+    ui::setButtonIcon (emptyAddButton, ui::Icon::plus);
     ui::setButtonKind (emptyAddButton, ui::ButtonKind::primary);
 
     //==============================================================================
@@ -282,7 +284,9 @@ KeysPage::KeysPage (Session& sessionToUse)
         addAndMakeVisible (*picker);
     }
 
-    ui::setupButton (*this, padsButton, {}, [this] { showPadsMenu(); });
+    padsButton.onClick = [this] { showPadsMenu(); };
+    ui::noFocus (padsButton);
+    addAndMakeVisible (padsButton);
 
     ui::setupSlider (*this, velocitySlider, 0.05, 1.0, 0.01, 1.0);
     ui::setupSlider (*this, accentSlider, 0.0, 8.0, 1.0, 0.0, {}, 0);
@@ -378,17 +382,43 @@ KeysPage::~KeysPage()
 
 void PedalBanner::paint (juce::Graphics& g)
 {
-    // 밑의 키가 비치지 않게 바탕부터 칠하고, 고른 것의 색과 액센트 테두리로 모드를 보인다.
+    // 밑의 키가 비치지 않게 바탕부터 칠하고, 고른 면과 밝은 테두리(편집 중인 칸과 같은 onLine)로 모드를 보인다.
     const auto& t = ui::theme();
     const auto area = getLocalBounds().toFloat();
-    const auto radius = juce::jmin (t.panelRadius, area.getHeight() * 0.5f);
+    const auto radius = juce::jmin (t.radius.card, area.getHeight() * 0.5f);
 
-    g.setColour (t.background);
+    g.setColour (t.select);
     g.fillRoundedRectangle (area, radius);
-    g.setColour (t.selection);
-    g.fillRoundedRectangle (area, radius);
-    g.setColour (t.accent.withAlpha (t.dark ? 0.75f : 0.6f));
+    g.setColour (t.onLine);
     g.drawRoundedRectangle (area.reduced (0.5f), radius, 1.0f);
+}
+
+//==============================================================================
+void MenuBoxButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    // 콤보 상자와 같은 모양: field 면, line 테두리, 글자 왼쪽, ▾ 오른쪽
+    const auto& t = ui::theme();
+    const auto area = getLocalBounds().toFloat();
+    const auto enabled = isEnabled();
+
+    g.setColour (enabled ? t.field : t.disabledFill);
+    g.fillRoundedRectangle (area, t.radius.control);
+
+    if (enabled && (highlighted || down))
+    {
+        g.setColour (down ? t.pressed : t.hover);
+        g.fillRoundedRectangle (area, t.radius.control);
+    }
+
+    g.setColour (t.line);
+    g.drawRoundedRectangle (area.reduced (0.5f), t.radius.control, 1.0f);
+
+    auto inner = getLocalBounds().reduced (10, 0);
+    ui::icons::draw (g, ui::Icon::chevronDown, inner.removeFromRight (16).toFloat().withSizeKeepingCentre (14.0f, 14.0f), enabled ? t.muted : t.disabledText);
+    inner.removeFromRight (6);
+    g.setColour (enabled ? t.text : t.disabledText);
+    g.setFont (ui::font (ui::type::body));
+    ui::drawTextLine (g, getButtonText(), inner);
 }
 
 void PedalBanner::resized()
@@ -429,7 +459,34 @@ DocumentBar::Source KeysPage::makeDocumentSource()
     source.file = [this] { return session.getKeymapFile(); };
     source.restore = [this] (const juce::File& backup) { return session.restoreKeymapBackup (backup); };
     source.backups = &session.getBackups();
+    source.replaceText = [this] (const juce::String& text) { return session.replaceKeymapText (text); };
+    source.flush = [this]
+    {
+        commitSteps();    // 적던 패턴도 한 단계로 넣는다
+        session.flushKeymapEdit();
+    };
     return source;
+}
+
+void KeysPage::pageShown()
+{
+    session.setControlShortcuts (true);    // Ctrl+Z 등을 누르는 동안 Z가 드럼을 치지 않게
+}
+
+void KeysPage::pageHidden()
+{
+    session.setControlShortcuts (false);
+}
+
+void KeysPage::shortcutPressed (const juce::KeyPress& key)
+{
+    const auto control = key.getModifiers().isCtrlDown();
+    const auto code = key.getKeyCode();
+
+    if (control && (code == 'Z' || code == 'z'))
+        key.getModifiers().isShiftDown() ? documents.redo() : documents.undo();
+    else if (control && (code == 'Y' || code == 'y'))
+        documents.redo();
 }
 
 void KeysPage::visibilityChanged()
@@ -447,13 +504,23 @@ void KeysPage::paint (juce::Graphics& g)
 {
     const auto& t = ui::theme();
 
-    // 페달 상태 칩: 둥근 면에 연결 상태 점
+    // 칩: field 면 + 테두리. 페달 칩에는 연결 상태 점
+    const auto drawChip = [&g, &t] (juce::Rectangle<int> area)
+    {
+        const auto chip = area.toFloat();
+        g.setColour (t.field);
+        g.fillRoundedRectangle (chip, t.radius.chip);
+        g.setColour (t.line);
+        g.drawRoundedRectangle (chip.reduced (0.5f), t.radius.chip, 1.0f);
+    };
+
+    if (heldLabel.isVisible() && ! heldChip.isEmpty())
+        drawChip (heldChip);
+
     if (pedalLabel.isVisible() && ! pedalChip.isEmpty())
     {
+        drawChip (pedalChip);
         const auto chip = pedalChip.toFloat();
-        g.setColour (t.surface);
-        g.fillRoundedRectangle (chip, chip.getHeight() * 0.5f);
-
         g.setColour (pedalConnected ? t.good : t.warning);
         g.fillEllipse (chip.getX() + 10.0f, chip.getCentreY() - 3.5f, 7.0f, 7.0f);
     }
@@ -466,24 +533,42 @@ void KeysPage::resized()
     auto area = getLocalBounds();
 
     //==============================================================================
-    // 윗줄: [키 배열 목록] [복제] [되돌리기] [⋯]  [누른 키 따라가기]  ……  [● 페달 상태] [페달]
+    // 윗줄: [키 배열 목록] [복제] [백업] [⋯] [↶] [↷]  [누른 키 따라가기]  ……  [동시 입력 3 · 최대 3 ↺] [● 페달 상태] [페달]
     auto top = area.removeFromTop (ui::space::control);
     documents.setBounds (top.removeFromLeft (juce::jmin (documents.getIdealWidth(), top.getWidth())));
     top.removeFromLeft (ui::space::large);
 
-    pedalButton.setBounds (top.removeFromRight (84));
+    const auto pedalWidth = ui::idealButtonWidth (pedalButton);
+    pedalButton.setBounds (top.removeFromRight (pedalWidth));
     top.removeFromRight (ui::space::small);
 
     pedalChip = {};
 
     if (pedalLabel.isVisible())
     {
-        pedalChip = top.removeFromRight (juce::jmin (ui::textWidth (pedalLabel) + 36, juce::jmax (0, top.getWidth() - 150)));
-        pedalLabel.setBounds (pedalChip.withTrimmedLeft (22).withTrimmedRight (8));
+        pedalChip = top.removeFromRight (juce::jmin (ui::textWidth (pedalLabel) + 30, juce::jmax (0, top.getWidth() - 150)));
+        pedalLabel.setBounds (pedalChip.withTrimmedLeft (22).withTrimmedRight (6));
         top.removeFromRight (ui::space::small);
     }
 
-    followButton.setBounds (top.removeFromLeft (juce::jmin (160, top.getWidth())));
+    // 동시 입력 칩: 자리가 모자라면 누른 키 따라가기를 먼저 남기고 칩을 뺀다.
+    const auto followWidth = ui::idealButtonWidth (followButton) + 4;
+    const auto heldWidth = ui::textWidth (ui::font (ui::type::caption), ko ("동시 입력 0 · 최대 00")) + 16 + ui::space::control;
+    const auto heldShown = top.getWidth() >= followWidth + ui::space::large + heldWidth;
+    heldLabel.setVisible (heldShown);
+    resetHeldButton.setVisible (heldShown);
+    heldChip = {};
+
+    if (heldShown)
+    {
+        heldChip = top.removeFromRight (heldWidth);
+        auto chip = heldChip.reduced (2);
+        resetHeldButton.setBounds (chip.removeFromRight (chip.getHeight()));
+        heldLabel.setBounds (chip.withTrimmedLeft (6));
+        top.removeFromRight (ui::space::small);
+    }
+
+    followButton.setBounds (top.removeFromLeft (juce::jmin (followWidth, top.getWidth())));
 
     area.removeFromTop (ui::space::medium);
 
@@ -495,11 +580,8 @@ void KeysPage::resized()
                                             juce::jmax (150, area.getHeight() - editorMinHeight - ui::space::medium));
     keyboard.setBounds (area.removeFromTop (keyboardHeight));
 
-    // 페달 등록 띠는 기능 키 줄에, 동시 입력 검사는 그림의 빈자리에
+    // 페달 등록 띠는 기능 키 줄에
     banner.setBounds (keyboard.getFunctionRowArea().translated (keyboard.getX(), keyboard.getY()));
-    auto spare = keyboard.getSpareArea().translated (keyboard.getX(), keyboard.getY());
-    resetHeldButton.setBounds (spare.removeFromBottom (22).withSizeKeepingCentre (64, 22));
-    heldLabel.setBounds (spare);
 
     area.removeFromTop (ui::space::medium);
     editorPanel = area;
@@ -518,8 +600,7 @@ void KeysPage::layoutEditor()
     // 제목 줄: [D] [동작 1|동작 2] [동작 추가] [삭제]  ……  빠른 지정 [패드] [키 지정]
     auto title = titleArea;
 
-    const auto quickWidth = ui::textWidth (ui::buttonFont (quickButton), quickButton.getButtonText()) + 32;
-    quickButton.setBounds (title.removeFromRight (juce::jmax (80, quickWidth)));
+    quickButton.setBounds (title.removeFromRight (juce::jmax (80, ui::idealButtonWidth (quickButton))));
     title.removeFromRight (ui::space::tight);
     quickPadCombo.setBounds (title.removeFromRight (150));
     title.removeFromRight (ui::space::small);
@@ -535,9 +616,9 @@ void KeysPage::layoutEditor()
     if (! slotButtons.isEmpty() && slotButtons.getFirst()->isVisible())
         title.removeFromLeft (ui::space::large);
 
-    addButton.setBounds (title.removeFromLeft (88));
+    addButton.setBounds (title.removeFromLeft (ui::idealButtonWidth (addButton)));
     title.removeFromLeft (ui::space::tight);
-    removeButton.setBounds (title.removeFromLeft (64));
+    removeButton.setBounds (title.removeFromLeft (ui::idealButtonWidth (removeButton)));
 
     //==============================================================================
     // 보이는 항목을 세 칸짜리 격자에 차례로 놓는다.
@@ -575,7 +656,7 @@ void KeysPage::layoutEditor()
 
     emptyHint.setBounds (centre.removeFromTop (22));
     centre.removeFromTop (ui::space::medium);
-    emptyAddButton.setBounds (centre.withSizeKeepingCentre (104, ui::space::control));
+    emptyAddButton.setBounds (centre.withSizeKeepingCentre (ui::idealButtonWidth (emptyAddButton), ui::space::control));
 }
 
 //==============================================================================
@@ -606,7 +687,7 @@ KeysPage::Description KeysPage::describe (int index) const
         juce::String tag;
 
         if (stroke == "repeat")        tag = ko ("반복");
-        else if (stroke == "buzz")     tag = ko ("롤");
+        else if (stroke == "buzz")     tag = ko ("버즈");    // 버즈 롤 (악보의 "롤"과 다른 것)
         else if (stroke == "double")   tag = ko ("더블");
         else if (stroke == "flam")     tag = ko ("플램");
         else if (stroke == "drag")     tag = ko ("드래그");
@@ -1285,8 +1366,8 @@ void KeysPage::tick()
 
     if (++tickCount % 6 == 0)
     {
-        heldLabel.setText (ko ("동시 ") + juce::String (session.getHeldKeyCount())
-                               + ko ("  ·  최대 ") + juce::String (session.getMaxHeldKeyCount()),
+        heldLabel.setText (ko ("동시 입력 ") + juce::String (session.getHeldKeyCount())
+                               + ko (" · 최대 ") + juce::String (session.getMaxHeldKeyCount()),
                            juce::dontSendNotification);
 
         // 키를 기다리는 동안 켜진 모양. 글이 길어지므로 제목 줄을 다시 놓는다.
@@ -1294,7 +1375,7 @@ void KeysPage::tick()
         {
             // 기다리는 동안 버튼은 [취소]가 되고, 할 일은 옆 글로 알린다.
             quickButton.setButtonText (armed ? ko ("취소") : ko ("키 지정"));
-            quickButton.setTooltip (armed ? ko ("Esc") : ko ("누르고 나서 칠 키를 누르세요"));
+            quickButton.setTooltip (armed ? ko ("취소 · Esc") : ko ("누른 뒤 칠 키를 누르기"));
             quickButton.setToggleState (armed, juce::dontSendNotification);
             quickCaption.setText (armed ? ko ("칠 키를 누르세요") : ko ("빠른 지정"), juce::dontSendNotification);
             layoutEditor();

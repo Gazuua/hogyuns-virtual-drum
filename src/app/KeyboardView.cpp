@@ -259,14 +259,14 @@ void KeyboardView::paint (juce::Graphics& g)
         auto fill = bound ? t.padTint (cap.colour) : t.surface;
 
         if (held)
-            fill = bound ? cap.colour : t.accent;
+            fill = bound ? cap.colour : t.on;    // 켜짐은 흰색 (불빛은 '지금'과 주요 버튼에만)
 
         g.setColour (fill);
         g.fillRoundedRectangle (bounds, radius);
 
         if (shape.code == selected)
         {
-            g.setColour (t.text);
+            g.setColour (t.on);
             g.drawRoundedRectangle (bounds.reduced (1.0f), radius, 2.0f);
         }
         else if (bound || ! t.dark)

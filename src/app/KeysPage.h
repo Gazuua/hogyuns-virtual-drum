@@ -39,6 +39,15 @@ public:
 };
 
 //==============================================================================
+/** 메뉴를 여는 버튼을 콤보 상자처럼 그린다: 글자는 왼쪽, 오른쪽에 ▾ ("함께 칠 패드"). 옆 콤보들과 모양을 맞춘다. */
+class MenuBoxButton final : public juce::Button
+{
+public:
+    MenuBoxButton() : juce::Button ("menuBox") {}
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+};
+
+//==============================================================================
 /** 키 배열 편집 화면. 키를 고르고 그 키가 할 일을 정한다. 고치면 바로 파일에 저장되고 연주에 반영된다. */
 class KeysPage final : public ui::Page,
                        private juce::ChangeListener
@@ -51,6 +60,9 @@ public:
     void resized() override;
     void paint (juce::Graphics&) override;
     void visibilityChanged() override;
+    void pageShown() override;
+    void pageHidden() override;
+    void shortcutPressed (const juce::KeyPress&) override;    // Ctrl+Z, Ctrl+Y: 되돌리기, 다시
 
 private:
     /** 킷이나 키 배열이 바뀌었을 때만 다시 채운다. 반주·녹음·영상 알림은 이 화면과 상관없다.
@@ -140,17 +152,18 @@ private:
     juce::String shownChip;             // 칩에 놓아 둔 글
 
     juce::Label quickCaption, heldLabel, pedalLabel, keyTitle, emptyHint;
-    juce::Rectangle<int> editorPanel, pedalChip;                // paint가 바탕을 그리는 자리
+    juce::Rectangle<int> editorPanel, pedalChip, heldChip;      // paint가 바탕을 그리는 자리
     juce::Rectangle<int> titleArea, fieldsArea;                 // 편집 칸의 제목 줄과 항목 자리
     juce::ComboBox quickPadCombo;
-    juce::TextButton quickButton, pedalButton, resetHeldButton, addButton, removeButton, emptyAddButton;
+    juce::TextButton quickButton, pedalButton, addButton, removeButton, emptyAddButton;
+    ui::IconButton resetHeldButton { ui::Icon::refresh, {} };    // 동시 입력의 최대 지우기
     PedalBanner banner;
     juce::OwnedArray<juce::TextButton> slotButtons;    // 한 키에 동작이 여럿일 때의 탭
     juce::ToggleButton followButton;
 
     juce::ComboBox actionCombo, padCombo, strokeCombo, rateCombo, divisionCombo, pressPadCombo, releasePadCombo, splashPadCombo;
     PadSwapPicker heldSwap, releasedSwap;
-    juce::TextButton padsButton;
+    MenuBoxButton padsButton;
     juce::Slider velocitySlider, accentSlider, softSlider, gapSlider;
     juce::TextEditor stepsEditor;
     std::array<Row, static_cast<std::size_t> (RowId::count)> rows;
