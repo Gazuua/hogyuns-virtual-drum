@@ -70,6 +70,11 @@ struct Score
     double songSeconds = 0.0;      // 곡 길이
 
     TempoMap tempo { 120.0, 0.0 };
+
+    /** 겹박자 (6/8, 9/8, 12/8): 박이 점4분음표다. 박을 셋으로 나눈 칸이 8분음표, 여섯으로 나눈 칸이 16분음표로 적힌다
+        (잇단음표가 아니다). 틱과 템포는 그대로 박(960틱)으로 세고, 그리는 법과 박자표만 달라진다. */
+    bool compound = false;
+
     int numBars = 0;               // 마디 수. 음표가 놓인 마지막 마디보다 작으면 그 마디까지로 본다
     std::vector<ScoreNote> notes;  // tick 순, 같은 틱에서는 pad 순 (sortNotes)
     std::vector<ScoreMark> marks;  // bar 순
@@ -78,6 +83,10 @@ struct Score
     bool hasSong() const noexcept                 { return ! songFile.empty(); }
     int beatsPerBar() const noexcept              { return std::max (1, tempo.beatsPerBar); }
     int ticksPerBar() const noexcept              { return beatsPerBar() * ticksPerBeat; }
+
+    /** 박자표의 위와 아래: 홑박자는 박 수 / 4, 겹박자는 (박 수 × 3) / 8. */
+    int signatureTop() const noexcept             { return compound ? beatsPerBar() * 3 : beatsPerBar(); }
+    int signatureBottom() const noexcept          { return compound ? 8 : 4; }
 
     /** 틱이 든 마디 (0부터). 틱 0 앞은 음수 마디다. */
     int barOfTick (std::int64_t tick) const noexcept

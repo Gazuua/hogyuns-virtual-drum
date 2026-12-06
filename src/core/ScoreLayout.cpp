@@ -82,11 +82,16 @@ struct NoteValue
 constexpr NoteValue straightValues[] = { { 960, 0, false }, { 720, 1, true }, { 480, 1, false }, { 360, 2, true }, { 240, 2, false }, { 120, 3, false } };
 constexpr NoteValue tripletValues[] = { { 960, 0, false }, { 640, 0, false }, { 320, 1, false }, { 160, 2, false } };
 
-/** 칸 수가 division인 박에서 span칸 안에 드는 가장 긴 값. 칸의 경계에 맞는 값만 쓴다. 쉼표에는 점 붙은 값을 쓰지 않는다. */
-NoteValue longestValue (int division, int span, bool allowDotted) noexcept
+// 겹박자의 박(점4분음표): 점4분, 4분, 점8분, 8분, 16분.
+constexpr NoteValue compoundValues[] = { { 960, 0, true }, { 640, 0, false }, { 480, 1, true }, { 320, 1, false }, { 160, 2, false } };
+
+/** 칸 수가 division인 박에서 span칸 안에 드는 가장 긴 값. 칸의 경계에 맞는 값만 쓴다. 쉼표에는 점 붙은 값을 쓰지 않는다.
+    compound이면 겹박자의 박이다 (셋·여섯으로 나눈 칸이 잇단음표가 아니라 8분·16분음표다). */
+NoteValue longestValue (int division, int span, bool allowDotted, bool compound) noexcept
 {
     const auto cellTicks = ticksPerBeat / division;
-    const auto values = division % 3 == 0 ? std::span<const NoteValue> (tripletValues) : std::span<const NoteValue> (straightValues);
+    const auto values = division % 3 != 0 ? std::span<const NoteValue> (straightValues)
+                      : compound ? std::span<const NoteValue> (compoundValues) : std::span<const NoteValue> (tripletValues);
 
     for (const auto& value : values)
         if (value.ticks % cellTicks == 0 && value.ticks <= span * cellTicks && (allowDotted || ! value.dotted))
@@ -95,10 +100,13 @@ NoteValue longestValue (int division, int span, bool allowDotted) noexcept
     return values.back();
 }
 
-/** 음표들의 자리(박의 처음부터의 틱)가 모두 놓이는 칸 수: 16분음표(4), 셋잇단(3), 32분음표(8), 여섯잇단(6) 순으로 본다. 없으면 0. */
-int divisionFitting (const std::vector<int>& offsets) noexcept
+/** 음표들의 자리(박의 처음부터의 틱)가 모두 놓이는 칸 수: 16분음표(4), 셋잇단(3), 32분음표(8), 여섯잇단(6) 순으로 본다. 없으면 0.
+    겹박자에서는 8분음표(3), 16분음표(6), 그리고 잇단음표가 되는 2, 4, 8 순이다. */
+int divisionFitting (const std::vector<int>& offsets, bool compound) noexcept
 {
-    for (const auto division : { 4, 3, 8, 6 })
+    constexpr int simple[] = { 4, 3, 8, 6 }, compounded[] = { 3, 6, 2, 4, 8 };
+
+    for (const auto division : compound ? std::span<const int> (compounded) : std::span<const int> (simple))
         if (std::all_of (offsets.begin(), offsets.end(), [division] (int offset) { return offset % (ticksPerBeat / division) == 0; }))
             return division;
 
@@ -109,10 +117,12 @@ int divisionFitting (const std::vector<int>& offsets) noexcept
 LaidBeat layoutBeat (const Score& score, const std::vector<int>& notes, std::int64_t beatTick)
 {
     LaidBeat beat;
+    const auto compound = score.compound;
 
     if (notes.empty())
     {
-        beat.rests.push_back ({ 0, 0, false });    // 4분쉼표
+        beat.division = compound ? 3 : 4;
+        beat.rests.push_back ({ 0, 0, compound });    // 4분쉼표 (겹박자는 점4분쉼표)
         return beat;
     }
 
@@ -123,8 +133,11 @@ LaidBeat layoutBeat (const Score& score, const std::vector<int>& notes, std::int
     for (const auto index : notes)
         offsets.push_back (static_cast<int> (score.notes[static_cast<std::size_t> (index)].tick - beatTick));
 
-    const auto fitting = divisionFitting (offsets);
-    beat.division = fitting > 0 ? fitting : 4;
+    const auto fitting = divisionFitting (offsets, compound);
+    beat.division = fitting > 0 ? fitting : (compound ? 6 : 4);
+
+    // 잇단음표의 숫자: 홑박자에서는 셋·여섯으로 나눈 박, 겹박자에서는 둘·넷·여덟으로 나눈 박.
+    beat.tuplet = (beat.division % 3 == 0) != compound ? beat.division : 0;
 
     const auto cellTicks = ticksPerBeat / beat.division;
 
@@ -139,7 +152,7 @@ LaidBeat layoutBeat (const Score& score, const std::vector<int>& notes, std::int
 
     for (std::size_t i = 0; i < notes.size(); ++i)
     {
-        // 어느 격자에도 안 놓이는 박은 가장 가까운 16분음표 자리로 옮긴다 (박을 넘기지는 않는다).
+        // 어느 격자에도 안 놓이는 박은 가장 가까운 16분음표 자리(겹박자는 6칸)로 옮긴다 (박을 넘기지는 않는다).
         const auto slot = fitting > 0 ? offsets[i] / cellTicks
                                       : std::min (beat.division - 1, (offsets[i] + cellTicks / 2) / cellTicks);
         placed.push_back ({ slot, notes[i] });
@@ -174,7 +187,7 @@ LaidBeat layoutBeat (const Score& score, const std::vector<int>& notes, std::int
         std::stable_sort (chord.heads.begin(), chord.heads.end(), [] (const LaidHead& a, const LaidHead& b) { return a.place.step < b.place.step; });
 
         const auto next = i + 1 < beat.chords.size() ? beat.chords[i + 1].slot : beat.division;
-        const auto value = longestValue (beat.division, next - chord.slot, true);
+        const auto value = longestValue (beat.division, next - chord.slot, true, compound);
 
         chord.length = value.ticks / cellTicks;
         chord.beams = value.beams;
@@ -186,7 +199,7 @@ LaidBeat layoutBeat (const Score& score, const std::vector<int>& notes, std::int
 
     for (auto slot = 0; slot < first;)
     {
-        const auto value = longestValue (beat.division, beat.isTuplet() ? 1 : first - slot, false);
+        const auto value = longestValue (beat.division, beat.isTuplet() ? 1 : first - slot, false, compound);
         beat.rests.push_back ({ slot, value.beams, false });
         slot += value.ticks / cellTicks;
     }

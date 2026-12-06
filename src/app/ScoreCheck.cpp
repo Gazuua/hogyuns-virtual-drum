@@ -57,7 +57,7 @@ bool sameScore (const hvd::Score& a, const hvd::Score& b)
     const auto& anchorsB = b.tempo.getAnchors();
 
     if (a.name != b.name || a.songFile != b.songFile || a.songSize != b.songSize || std::abs (a.songSeconds - b.songSeconds) > 1.0e-3
-        || a.beatsPerBar() != b.beatsPerBar() || a.barCount() != b.barCount() || anchorsA.size() != anchorsB.size()
+        || a.beatsPerBar() != b.beatsPerBar() || a.compound != b.compound || a.barCount() != b.barCount() || anchorsA.size() != anchorsB.size()
         || a.marks.size() != b.marks.size() || a.notes.size() != b.notes.size() || a.hairpins.size() != b.hairpins.size())
         return false;
 
@@ -342,6 +342,14 @@ bool checkScores (const juce::File& temp, juce::String& report)
         expect (read.hairpins.size() == 2 && read.hairpins[0].louder && ! read.hairpins[1].louder && read.hairpins[1].to == 3840 * 2 + 1920,
                 "crescendos and decrescendos are written and read back");
 
+        // 겹박자(6/8)도 적히고 읽힌다. 홑박자의 파일에는 그 항목이 없다.
+        auto sixEight = first;
+        hvd::setTimeSignature (sixEight, 2, true);
+        hvd::Score sixEightRead;
+        expect (writeScoreFile (file, sixEight) && readScoreFile (file, sixEightRead) && sixEightRead.compound && sixEightRead.beatsPerBar() == 2
+                    && sameScore (sixEight, sixEightRead) && ! scoreToJson (first).contains ("compound"),
+                "a compound time signature (6/8) is written and read back");
+
         // 쐐기가 없는 악보의 파일에는 그 항목이 없다 (전에 만든 파일과 같은 꼴이다).
         auto plain = first;
         plain.hairpins.clear();
@@ -407,6 +415,46 @@ bool checkScores (const juce::File& temp, juce::String& report)
         expect (writeScoreMidi (fancy, nullptr, file).isEmpty() && readScoreMidi (file, nullptr, fancyBack).isEmpty() && fancyBack.notes.size() == 3
                     && hvd::findNote (fancyBack, 902, "snare") >= 0 && hvd::findNote (fancyBack, 960, "snare") >= 0 && hvd::findNote (fancyBack, 1056, "snare") >= 0,
                 "a flam goes out as a soft note just before, a roll as the hits that were played");
+
+        // 겹박자(6/8, 점4분음표 = 80): 박자표 6/8로 나가고, 박 하나가 4분음표 1.5개(1440틱)로 적힌다. 들여오면 그대로다.
+        {
+            hvd::Score six;
+            six.tempo = hvd::TempoMap (80.0, 0.0);
+            hvd::setTimeSignature (six, 2, true);
+            six.numBars = 2;
+            six.notes.push_back ({ 0, "kick", 1.0f, 0, {} });
+            six.notes.push_back ({ 320, "hihat_closed", 0.9f, 0, {} });
+            six.notes.push_back ({ 640, "hihat_closed", 0.9f, 0, {} });
+            six.notes.push_back ({ 960, "snare", 1.0f, 0, {} });
+            six.notes.push_back ({ 1920 + 160, "kick", 1.0f, 0, {} });
+
+            hvd::Score sixBack;
+            const auto wroteSix = writeScoreMidi (six, nullptr, file).isEmpty();
+
+            // 파일에는 4분음표 템포 120(= 80 × 1.5)과 박자표 6/8이 적혀 있다.
+            juce::MidiFile raw;
+            juce::FileInputStream rawStream (file);
+            juce::MidiMessageSequence rawTempos, rawSignatures;
+            auto rawTop = 0, rawBottom = 0;
+
+            if (rawStream.openedOk() && raw.readFrom (rawStream))
+            {
+                raw.findAllTempoEvents (rawTempos);
+                raw.findAllTimeSigEvents (rawSignatures);
+
+                if (rawSignatures.getNumEvents() > 0)
+                    rawSignatures.getEventPointer (0)->message.getTimeSignatureInfo (rawTop, rawBottom);
+            }
+
+            const auto rawBpm = rawTempos.getNumEvents() > 0 ? 60.0 / rawTempos.getEventPointer (0)->message.getTempoSecondsPerQuarterNote() : 0.0;
+            const auto readSix = wroteSix && readScoreMidi (file, nullptr, sixBack).isEmpty();
+            expect (wroteSix && rawTop == 6 && rawBottom == 8 && std::abs (rawBpm - 120.0) < 0.01,
+                    "a 6/8 score goes out with the 6/8 signature and the tempo in quarter notes");
+            expect (readSix && sixBack.compound && sixBack.beatsPerBar() == 2 && std::abs (sixBack.tempo.bpmAt (0.0) - 80.0) < 0.001
+                        && sixBack.notes.size() == 5 && hvd::findNote (sixBack, 320, "hihat_closed") >= 0 && hvd::findNote (sixBack, 960, "snare") >= 0
+                        && hvd::findNote (sixBack, 1920 + 160, "kick") >= 0 && sixBack.barCount() == 2,
+                    "and reads back as 6/8 with the notes in their cells");
+        }
 
         // 템포가 바뀌는 악보: 16박까지 120, 그 뒤 90. 20박의 시각(8초 + 4박 × 0.667초)이 그대로다.
         hvd::Score changing;
@@ -1011,6 +1059,16 @@ bool checkScores (const juce::File& temp, juce::String& report)
                 page.tick();
                 expect (regrouped && scores.getCurrent()->beatsPerBar() == 4 && scores.getCurrent()->barCount() == 48,
                         "the time signature regroups the bars, the notes stay where they sound");
+
+                // 겹박자: 6/8로 바꾸면 한 마디가 두 박(점4분음표)이고, 찍는 칸의 8분은 박의 3분의 1, 16분은 6분의 1이 된다.
+                page.setTimeSignature (2, true);
+                page.tick();
+                const auto sixEight = scores.getCurrent()->compound && scores.getCurrent()->beatsPerBar() == 2 && scores.getCurrent()->barCount() == 96
+                                   && view.getGrid() == 6 && page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid();
+                page.setTimeSignature (4, false);
+                page.tick();
+                expect (sixEight && ! scores.getCurrent()->compound && scores.getCurrent()->barCount() == 48 && view.getGrid() == 4,
+                        "a compound time signature (6/8) regroups the bars and changes the cells to write in");
 
                 // 한 줄의 마디 수: 줄이면 한 줄에 그만큼만 놓인다 (설정에 남는다). 한 줄 밖의 마디는 그 줄에서 찾아지지 않는다.
                 page.setBarsPerRow (2);

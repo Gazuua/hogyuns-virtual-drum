@@ -43,8 +43,12 @@ juce::String scoreToJson (const hvd::Score& score)
         text << "  \"song\": { \"file\": " << quoted (score.songFile) << ", \"size\": " << juce::String (score.songSize)
              << ", \"seconds\": " << number (score.songSeconds, 3) << " },\n";
 
-    text << "  \"beatsPerBar\": " << score.beatsPerBar() << ",\n"
-         << "  \"tempo\": [";
+    text << "  \"beatsPerBar\": " << score.beatsPerBar() << ",\n";
+
+    if (score.compound)
+        text << "  \"compound\": true,\n";    // 겹박자 (6/8, 9/8, 12/8). 홑박자면 적지 않는다
+
+    text << "  \"tempo\": [";
 
     const auto& anchors = score.tempo.getAnchors();
 
@@ -131,6 +135,7 @@ bool scoreFromJson (const juce::String& text, hvd::Score& score)
         read.tempo = hvd::TempoMap (120.0, 0.0);
 
     read.tempo.beatsPerBar = juce::jlimit (1, 16, static_cast<int> (json::numberOr (parsed["beatsPerBar"], 4.0)));
+    read.compound = static_cast<bool> (parsed["compound"]);
     read.numBars = juce::jmax (0, static_cast<int> (json::numberOr (parsed["bars"], 0.0)));
 
     if (const auto* marks = parsed["marks"].getArray())

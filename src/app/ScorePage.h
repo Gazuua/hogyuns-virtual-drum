@@ -101,8 +101,11 @@ public:
     /** 고른 첫 마디의 구간 이름표를 정한다. 빈 글이면 지운다. */
     void setMarkOfSelection (const juce::String& text);
 
-    /** 박자표: 한 마디의 박 수 (4분음표 박). */
+    /** 박자표: 한 마디의 박 수 (4분음표 박). 겹박자였으면 홑박자로 돌아간다. */
     void setBeatsPerBar (int beats);
+
+    /** 박자표: 한 마디의 박 수와 겹박자인지 (6/8은 두 박·겹박자, 12/8은 네 박·겹박자). 겹박자에서는 찍는 칸이 8분·16분·2잇단·4잇단이 된다. */
+    void setTimeSignature (int beats, bool compound);
 
     /** 한 줄에 놓을 마디 수 (2 ~ 8, 설정의 "scoreBarsPerRow"). 촘촘한 악보는 줄이고, 성긴 악보는 늘려 본다. */
     void setBarsPerRow (int bars);
@@ -123,6 +126,7 @@ private:
     void promptTempo();
     void promptMark();
     void showNoteMenu (int note);
+    void applyGrid();    // 고른 칸 버튼을 악보의 박자(홑박자·겹박자)에 맞는 칸 수로 그림에 알린다
     void showBarMenu (bool atMouse);
 
     /** 패드가 메뉴에 보일 이름: 지금 킷의 이름, 킷에 없으면 id. */
@@ -152,6 +156,8 @@ private:
     // 편집 막대: [자동연주]  칸 [8분 | 16분 | 셋잇단 | 32분 | 6잇단]  [되돌리기] [다시]  [복사] [붙이기] [되풀이] [비우기] [마디] ... [완료]
     juce::Label gridCaption;
     std::array<juce::TextButton, 5> gridButtons;
+    int gridIndex = 1;                      // 고른 칸 버튼 (처음에는 16분)
+    bool gridCompound = false;              // 칸 버튼이 겹박자의 것으로 적혀 있는지
     juce::TextButton undoButton, redoButton, copyButton, pasteButton, repeatButton, clearButton, barsButton, doneButton;
 
     ScoreView scoreView;

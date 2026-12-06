@@ -67,20 +67,23 @@ juce::String writeScoreMidi (const hvd::Score& score, const hvd::Kit* kit, const
     if (! score.name.empty())
         sequence.addEvent (juce::MidiMessage::textMetaEvent (3, fromUtf8 (score.name)), 0.0);    // 3: 트랙 이름
 
-    sequence.addEvent (juce::MidiMessage::timeSignatureMetaEvent (score.beatsPerBar(), 4), 0.0);
+    // 겹박자(6/8 …)의 박은 점4분음표다: MIDI의 4분음표로는 1.5개. 틱과 템포를 그만큼 바꿔 적는다.
+    const auto unit = score.compound ? 1.5 : 1.0;
+    sequence.addEvent (juce::MidiMessage::timeSignatureMetaEvent (score.signatureTop(), score.signatureBottom()), 0.0);
 
     // 템포: 기준점마다 (첫 기준점은 틱 0에). 박 0보다 앞의 기준점은 틱 0으로 모은다.
     for (const auto& anchor : score.tempo.getAnchors())
-        sequence.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60000000.0 / anchor.bpm)),
-                           std::max (0.0, anchor.beat) * ticksPerBeat);
+        sequence.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60000000.0 / (anchor.bpm * unit))),
+                           std::max (0.0, anchor.beat) * ticksPerBeat * unit);
 
     auto numSkipped = 0;
 
-    const auto add = [&sequence] (int note, float velocity, double tick)
+    const auto add = [&sequence, unit] (int note, float velocity, double tick)
     {
         const auto value = static_cast<juce::uint8> (juce::jlimit (1, 127, juce::roundToInt (velocity * 127.0f)));
-        sequence.addEvent (juce::MidiMessage::noteOn (drumChannel, note, value), std::max (0.0, tick));
-        sequence.addEvent (juce::MidiMessage::noteOff (drumChannel, note), std::max (0.0, tick) + noteTicks);
+        const auto at = std::max (0.0, tick) * unit;
+        sequence.addEvent (juce::MidiMessage::noteOn (drumChannel, note, value), at);
+        sequence.addEvent (juce::MidiMessage::noteOff (drumChannel, note), at + noteTicks);
     };
 
     // 음표마다의 MIDI 번호. 번호를 모르는 패드와 첫 마디 앞의 음표는 뺀다.
@@ -108,7 +111,7 @@ juce::String writeScoreMidi (const hvd::Score& score, const hvd::Kit* kit, const
     sequence.updateMatchedPairs();
 
     // 마지막 마디의 끝에서 트랙이 끝나게 한다 (들여오는 쪽이 마디 수를 안다).
-    const auto end = static_cast<double> (score.barCount()) * score.ticksPerBar();
+    const auto end = static_cast<double> (score.barCount()) * score.ticksPerBar() * unit;
     sequence.addEvent (juce::MidiMessage::endOfTrack(), std::max (end, sequence.getEndTime()));
 
     juce::MidiFile midi;
@@ -140,7 +143,17 @@ juce::String readScoreMidi (const juce::File& file, const hvd::Kit* kit, hvd::Sc
     if (perQuarter <= 0.0)
         return ko ("박 단위로 적힌 MIDI 파일이 아닙니다: ") + file.getFileName();    // SMPTE 시간으로 적힌 파일
 
-    const auto scale = static_cast<double> (hvd::ticksPerBeat) / perQuarter;
+    // 박자표: n/8이고 n이 6 이상의 3의 배수면 겹박자다 (6/8, 9/8, 12/8). 박 하나가 점4분음표(4분음표 1.5개)이므로 그만큼 줄여 센다.
+    juce::MidiMessageSequence signatures;
+    midi.findAllTimeSigEvents (signatures);
+    auto numerator = 4, denominator = 4;
+
+    if (signatures.getNumEvents() > 0)
+        signatures.getEventPointer (0)->message.getTimeSignatureInfo (numerator, denominator);
+
+    const auto compound = denominator == 8 && numerator >= 6 && numerator % 3 == 0;
+    const auto unit = compound ? 1.5 : 1.0;
+    const auto scale = static_cast<double> (hvd::ticksPerBeat) / perQuarter / unit;
 
     // 채널 10에 음이 하나라도 있으면 그 채널만 읽는다. 없으면(채널을 안 가린 드럼 파일) 모두 읽는다.
     auto hasDrumChannel = false;
@@ -203,9 +216,8 @@ juce::String readScoreMidi (const juce::File& file, const hvd::Kit* kit, hvd::Sc
     }
 
     // 템포: 틱 순으로 기준점을 놓는다. 곡이 없으므로 박 0이 0초다. 템포가 없는 파일은 120.
-    juce::MidiMessageSequence tempos, signatures;
+    juce::MidiMessageSequence tempos;
     midi.findAllTempoEvents (tempos);
-    midi.findAllTimeSigEvents (signatures);
 
     std::vector<hvd::TempoAnchor> anchors;
     auto seconds = 0.0, beat = 0.0, bpm = 120.0;
@@ -217,11 +229,11 @@ juce::String readScoreMidi (const juce::File& file, const hvd::Kit* kit, hvd::Sc
         if (! (perBeat > 0.0))
             continue;
 
-        const auto at = event->message.getTimeStamp() / perQuarter;    // 박
+        const auto at = event->message.getTimeStamp() / perQuarter / unit;    // 박 (겹박자는 점4분음표)
 
         if (at <= 1.0e-9)
         {
-            bpm = 60.0 / perBeat;    // 처음의 템포
+            bpm = 60.0 / perBeat / unit;    // 처음의 템포
             continue;
         }
 
@@ -230,7 +242,7 @@ juce::String readScoreMidi (const juce::File& file, const hvd::Kit* kit, hvd::Sc
 
         seconds += (at - beat) * 60.0 / bpm;
         beat = at;
-        bpm = 60.0 / perBeat;
+        bpm = 60.0 / perBeat / unit;
         anchors.push_back ({ seconds, beat, bpm });
     }
 
@@ -239,15 +251,13 @@ juce::String readScoreMidi (const juce::File& file, const hvd::Kit* kit, hvd::Sc
 
     made.tempo.setAnchors (std::move (anchors));
 
-    // 박자표: 한 마디의 길이를 4분음표 수로 (4/4는 4, 3/4는 3, 6/8은 3).
-    if (signatures.getNumEvents() > 0)
-    {
-        auto numerator = 4, denominator = 4;
-        signatures.getEventPointer (0)->message.getTimeSignatureInfo (numerator, denominator);
+    // 박자표: 겹박자는 박 수가 n / 3이다 (6/8은 두 박). 그 밖에는 한 마디의 길이를 4분음표 수로 (4/4는 4, 3/4는 3, 5/8은 3).
+    made.compound = compound;
 
-        if (numerator > 0 && denominator > 0)
-            made.tempo.beatsPerBar = juce::jlimit (1, 16, juce::roundToInt (static_cast<double> (numerator) * 4.0 / denominator));
-    }
+    if (compound)
+        made.tempo.beatsPerBar = juce::jlimit (1, 16, numerator / 3);
+    else if (numerator > 0 && denominator > 0)
+        made.tempo.beatsPerBar = juce::jlimit (1, 16, juce::roundToInt (static_cast<double> (numerator) * 4.0 / denominator));
 
     made.sortNotes();
     made.numBars = std::max (1, static_cast<int> (std::ceil ((lastTick - 1.0) / static_cast<double> (made.ticksPerBar()))));

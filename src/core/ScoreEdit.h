@@ -177,6 +177,14 @@ inline void setBeatsPerBar (Score& score, int beats)
         score.numBars = (score.numBars * before + beats - 1) / beats;
 }
 
+/** 박자표를 정한다: 한 마디의 박 수와, 겹박자인지 (6/8은 두 박·겹박자, 12/8은 네 박·겹박자, 3/4은 세 박·홑박자).
+    음표의 틱은 그대로다. 겹박자는 그리는 법만 바꾼다 (Score::compound). */
+inline void setTimeSignature (Score& score, int beats, bool compound)
+{
+    setBeatsPerBar (score, beats);
+    score.compound = compound;
+}
+
 /** bar번째 마디의 구간 이름표를 정한다 ("인트로", "A", "사비"). 빈 글이면 지운다. */
 inline void setMark (Score& score, int bar, std::string text)
 {

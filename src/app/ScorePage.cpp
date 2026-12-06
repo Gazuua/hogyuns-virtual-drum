@@ -15,8 +15,10 @@ constexpr int maxMenuTakes = 15;       // [연주 가져오기] 메뉴에 올릴
 constexpr double slowestBpm = 40.0;    // 템포를 절반·두 배로 볼 수 있는 범위
 constexpr double fastestBpm = 320.0;
 
-// 찍는 칸: 편집 막대의 버튼 순서대로 (8분, 16분, 셋잇단, 32분, 여섯잇단)
+// 찍는 칸: 편집 막대의 버튼 순서대로 (8분, 16분, 셋잇단, 32분, 여섯잇단).
+// 겹박자(박이 점4분음표)에서는 8분(박을 셋으로), 16분(여섯으로), 2잇단, 4잇단이다.
 constexpr int grids[] = { 2, 4, 3, 8, 6 };
+constexpr int compoundGrids[] = { 3, 6, 2, 4 };
 
 juce::String formatBpm (double bpm)
 {
@@ -40,8 +42,15 @@ ScorePage::ScorePage (Session& sessionToUse)
         const auto* score = session.getScores().getCurrent();
 
         for (int beats = 2; beats <= 7; ++beats)
-            menu.addItem (juce::String (beats) + "/4", score != nullptr, score != nullptr && score->beatsPerBar() == beats,
-                          [this, beats] { setBeatsPerBar (beats); });
+            menu.addItem (juce::String (beats) + "/4", score != nullptr, score != nullptr && ! score->compound && score->beatsPerBar() == beats,
+                          [this, beats] { setTimeSignature (beats, false); });
+
+        // 겹박자: 박이 점4분음표다 (6/8은 두 박).
+        menu.addSeparator();
+
+        for (int beats = 2; beats <= 4; ++beats)
+            menu.addItem (juce::String (beats * 3) + "/8", score != nullptr, score != nullptr && score->compound && score->beatsPerBar() == beats,
+                          [this, beats] { setTimeSignature (beats, true); });
 
         return menu;
     });
@@ -112,7 +121,11 @@ ScorePage::ScorePage (Session& sessionToUse)
     // 편집 막대
     ui::setupLabel (*this, gridCaption, ko ("칸"), ui::Text::caption);
     ui::setupSegmented (*this, gridButtons, juce::StringArray (ko ("8분"), ko ("16분"), ko ("셋잇단"), ko ("32분"), ko ("6잇단")), 2,
-                        [this] (int index) { scoreView.setGrid (grids[juce::jlimit (0, 4, index)]); });
+                        [this] (int index)
+                        {
+                            gridIndex = index;
+                            applyGrid();
+                        });
     gridButtons[1].setToggleState (true, juce::dontSendNotification);
 
     ui::setupButton (*this, undoButton, ko ("되돌리기"), [this] { undo(); });
@@ -284,6 +297,7 @@ void ScorePage::refresh()
         shownLabel = score != nullptr ? fromUtf8 (score->name) : juce::String();
 
         scoreView.setScore (score, shownSerial);
+        applyGrid();    // 박자표가 겹박자로(홑박자로) 바뀌었으면 칸 버튼도 바꾼다
 
         juce::String info;
 
@@ -301,8 +315,8 @@ void ScorePage::refresh()
             const auto tempoText = fastest - slowest < 0.05 ? formatBpm (slowest)
                                                              : formatBpm (slowest).upToLastOccurrenceOf (" BPM", false, false) + " ~ " + formatBpm (fastest);
 
-            if (score->beatsPerBar() != 4)
-                info = juce::String (score->beatsPerBar()) + "/4" + ui::separator();
+            if (score->beatsPerBar() != 4 || score->compound)
+                info = juce::String (score->signatureTop()) + "/" + juce::String (score->signatureBottom()) + ui::separator();
 
             info << tempoText + ui::separator() + juce::String (score->barCount()) + ko ("마디")
                  + ui::separator() + ko ("음표 ") + ui::withCommas (static_cast<int> (score->notes.size()));
@@ -383,6 +397,8 @@ void ScorePage::updateButtons()
                                                                       &gridButtons[4], &undoButton, &redoButton, &copyButton, &pasteButton, &repeatButton,
                                                                       &clearButton, &barsButton, &doneButton })
         component->setVisible (editing);
+
+    gridButtons[4].setVisible (editing && ! gridCompound);    // 겹박자의 칸은 넷이다
 
     undoButton.setEnabled (scores.canUndo());
     redoButton.setEnabled (scores.canRedo());
@@ -904,9 +920,41 @@ void ScorePage::setBarsPerRow (int bars)
 
 void ScorePage::setBeatsPerBar (int beats)
 {
+    setTimeSignature (beats, false);
+}
+
+void ScorePage::setTimeSignature (int beats, bool compound)
+{
     session.stopScore();
     scoreView.selectBars (-1, -1);    // 마디가 다시 세어진다
-    edit ([beats] (hvd::Score& score) { hvd::setBeatsPerBar (score, beats); });
+    edit ([beats, compound] (hvd::Score& score) { hvd::setTimeSignature (score, beats, compound); });
+    refresh();    // 칸 버튼이 바로 바뀌게
+}
+
+void ScorePage::applyGrid()
+{
+    const auto* score = session.getScores().getCurrent();
+    const auto compound = score != nullptr && score->compound;
+    const auto count = compound ? static_cast<int> (std::size (compoundGrids)) : static_cast<int> (std::size (grids));
+
+    if (compound != gridCompound)
+    {
+        // 버튼의 글과 수를 바꾼다. 고른 칸은 같은 자리의 버튼으로 둔다 (8분은 8분, 16분은 16분).
+        gridCompound = compound;
+        const auto texts = compound ? juce::StringArray (ko ("8분"), ko ("16분"), ko ("2잇단"), ko ("4잇단"))
+                                    : juce::StringArray (ko ("8분"), ko ("16분"), ko ("셋잇단"), ko ("32분"), ko ("6잇단"));
+
+        for (int i = 0; i < static_cast<int> (gridButtons.size()); ++i)
+            gridButtons[static_cast<std::size_t> (i)].setButtonText (i < texts.size() ? texts[i] : juce::String());
+
+        gridButtons[3].setConnectedEdges (compound ? juce::Button::ConnectedOnLeft : juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+        gridIndex = juce::jmin (gridIndex, count - 1);
+        gridButtons[static_cast<std::size_t> (gridIndex)].setToggleState (true, juce::dontSendNotification);
+        updateButtons();
+    }
+
+    gridIndex = juce::jlimit (0, count - 1, gridIndex);
+    scoreView.setGrid (compound ? compoundGrids[gridIndex] : grids[gridIndex]);
 }
 
 void ScorePage::promptTempo()

@@ -1075,7 +1075,7 @@ void ScoreView::drawBeat (juce::Graphics& g, const hvd::LaidBeat& beat, float be
     {
         const auto centre = stems.size() > 1 ? (stems.front().x + stems.back().x) * 0.5f : beatLeft + beatWidth * 0.5f;
         g.setFont (juce::FontOptions (juce::jmax (11.0f, 1.15f * s), juce::Font::bold | juce::Font::italic));
-        g.drawText (juce::String (beat.division), juce::Rectangle<float> (centre - 1.5f * s, beamY - 1.75f * s, 3.0f * s, 1.5f * s),
+        g.drawText (juce::String (beat.tuplet), juce::Rectangle<float> (centre - 1.5f * s, beamY - 1.75f * s, 3.0f * s, 1.5f * s),
                     juce::Justification::centred, false);
     }
 }

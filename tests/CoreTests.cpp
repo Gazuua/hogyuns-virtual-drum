@@ -6333,6 +6333,91 @@ void testScoreMarks()
     }
 }
 
+void testCompoundMeter()
+{
+    // 겹박자 (6/8): 박이 점4분음표다. 박을 셋으로 나눈 칸은 8분음표, 여섯으로 나눈 칸은 16분음표이고 잇단음표가 아니다.
+    hvd::Score score;
+    hvd::setTimeSignature (score, 2, true);
+    CHECK (score.compound && score.beatsPerBar() == 2 && score.signatureTop() == 6 && score.signatureBottom() == 8 && score.ticksPerBar() == 1920);
+
+    // 첫 박에 8분음표 셋, 둘째 박에 점4분음표 하나. 둘째 마디는 비어 있다.
+    score.notes.push_back ({ 0, "hihat_closed", 0.9f, 0, {} });
+    score.notes.push_back ({ 320, "hihat_closed", 0.9f, 0, {} });
+    score.notes.push_back ({ 640, "hihat_closed", 0.9f, 0, {} });
+    score.notes.push_back ({ 960, "snare", 0.9f, 0, {} });
+
+    {
+        const auto bars = hvd::layoutBars (score, 0, 2);
+        const auto& first = bars[0].beats[0];
+        const auto& second = bars[0].beats[1];
+        CHECK (bars[0].beats.size() == 2 && first.division == 3 && first.tuplet == 0 && ! first.isTuplet() && first.chords.size() == 3);
+        CHECK (first.chords[0].beams == 1 && ! first.chords[0].dotted && first.chords[2].beams == 1 && first.rests.empty());
+        CHECK (second.division == 3 && second.chords.size() == 1 && second.chords[0].beams == 0 && second.chords[0].dotted && second.chords[0].length == 3);
+
+        // 빈 박은 점4분쉼표 하나
+        CHECK (bars[1].beats.size() == 2 && bars[1].beats[0].rests.size() == 1 && bars[1].beats[0].rests[0].beams == 0
+                   && bars[1].beats[0].rests[0].dotted && bars[1].beats[0].chords.empty());
+    }
+
+    const auto beatOf = [] (std::initializer_list<int> ticks, bool compound)
+    {
+        hvd::Score one;
+        one.compound = compound;
+
+        for (const auto tick : ticks)
+            one.notes.push_back ({ tick, "snare", 0.9f, 0, {} });
+
+        return hvd::layoutBars (one, 0, 1)[0].beats[0];
+    };
+
+    // 16분음표 둘과 그 뒤: 여섯 칸. 16분(꼬리 둘) 둘에 4분음표 하나.
+    {
+        const auto beat = beatOf ({ 0, 160, 320 }, true);
+        CHECK (beat.division == 6 && beat.tuplet == 0 && beat.chords.size() == 3 && beat.chords[0].beams == 2 && beat.chords[1].beams == 2
+                   && beat.chords[2].beams == 0 && ! beat.chords[2].dotted && beat.chords[2].length == 4);
+    }
+
+    // 박을 둘로 나눈 자리(0, 480)는 점8분음표 둘이다 (잇단음표로 적지 않는다).
+    {
+        const auto beat = beatOf ({ 0, 480 }, true);
+        CHECK (beat.division == 6 && beat.tuplet == 0 && beat.chords.size() == 2 && beat.chords[0].beams == 1 && beat.chords[0].dotted
+                   && beat.chords[1].beams == 1 && beat.chords[1].dotted && beat.chords[1].slot == 3);
+    }
+
+    // 박을 넷으로 나눈 자리(240)는 넷잇단이다.
+    {
+        const auto beat = beatOf ({ 0, 240 }, true);
+        CHECK (beat.division == 4 && beat.tuplet == 4 && beat.isTuplet());
+    }
+
+    // 쉼표: 셋째 칸에서 시작하면 4분쉼표 하나, 둘째 칸에서 시작하면 8분쉼표 하나.
+    {
+        const auto late = beatOf ({ 640 }, true);
+        CHECK (late.division == 3 && late.rests.size() == 1 && late.rests[0].beams == 0 && ! late.rests[0].dotted && late.chords[0].beams == 1);
+        const auto middle = beatOf ({ 320 }, true);
+        CHECK (middle.rests.size() == 1 && middle.rests[0].beams == 1 && middle.chords[0].beams == 0 && middle.chords[0].length == 2);
+    }
+
+    // 어느 칸에도 안 놓이는 자리는 가장 가까운 16분음표 칸(여섯 칸)으로 옮겨 그린다.
+    {
+        const auto beat = beatOf ({ 0, 500 }, true);
+        CHECK (beat.division == 6 && beat.chords.size() == 2 && beat.chords[1].slot == 3);
+    }
+
+    // 홑박자는 그대로다: 셋·여섯으로 나눈 박이 잇단음표고, 빈 박은 4분쉼표.
+    {
+        CHECK (beatOf ({ 0, 320, 640 }, false).tuplet == 3 && beatOf ({ 0, 160 }, false).tuplet == 6 && beatOf ({ 0, 240 }, false).tuplet == 0
+                   && beatOf ({ 0, 120 }, false).tuplet == 0 && beatOf ({ 0, 120 }, false).division == 8);
+        hvd::Score empty;
+        const auto rest = hvd::layoutBars (empty, 0, 1)[0].beats[0];
+        CHECK (rest.division == 4 && rest.rests.size() == 1 && ! rest.rests[0].dotted);
+    }
+
+    // 박자표를 홑박자로 되돌리면 그리는 법만 돌아온다 (틱은 그대로다).
+    hvd::setTimeSignature (score, 4, false);
+    CHECK (! score.compound && score.signatureTop() == 4 && score.signatureBottom() == 4 && score.notes[1].tick == 320);
+}
+
 } // namespace
 
 int hvd::runCoreTests (std::string& log)
@@ -6432,6 +6517,7 @@ int hvd::runCoreTests (std::string& log)
         testScoreEdit,
         testScoreNoteEdit,
         testScoreMarks,
+        testCompoundMeter,
         testScoreTempoAndBars,
         testSpeedTrainer,
         testLoudness,
