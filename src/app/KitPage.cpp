@@ -217,7 +217,7 @@ KitPage::KitPage (Session& sessionToUse)
 
     ui::setupToggle (*this, familyButton, ko ("같은 악기 함께"), {}, true);
     ui::setToggleStyle (familyButton, ui::ToggleStyle::checkbox);
-    familyButton.setTooltip (ko ("같은 악기의 패드도 함께 바꾸기 (하이햇, 스네어 등)"));
+    familyButton.setTooltip (ko ("같은 악기의 패드도 함께 바꾸기 · 하이햇, 스네어 등"));
 
     ui::setupButton (*this, firstSoundButton, ko ("처음 소리로"), [this] { goBackToFirstSound(); });
     ui::setButtonIcon (firstSoundButton, ui::Icon::undo);
@@ -295,7 +295,7 @@ KitPage::KitPage (Session& sessionToUse)
     //==============================================================================
     // 샘플: 머리줄(요약, [파일 보기], [펼치기]), 세기 단계 막대. 펼치면 세기 구간마다 한 줄과 바꾸기·더하기 버튼
     ui::setupLabel (*this, samplesCaption, ko ("샘플"), ui::Text::heading);
-    samplesCaption.setTooltip (ko ("세기 구간마다 한 줄, 같은 줄은 번갈아 냄"));
+    samplesCaption.setTooltip (ko ("세기 구간마다 한 줄 · 같은 줄은 번갈아 냄"));
     ui::setupLabel (*this, samplesSummary, {}, ui::Text::caption);
     ui::setupButton (*this, filesButton, ko ("파일 보기"), [this] { revealSamples(); });
     ui::setButtonIcon (filesButton, ui::Icon::folder);
@@ -316,7 +316,7 @@ KitPage::KitPage (Session& sessionToUse)
 
     ui::setupButton (*this, replaceButton, ko ("샘플 바꾸기"), [this] { chooseSamples (false); });
     ui::setupButton (*this, appendButton, ko ("샘플 더하기"), [this] { chooseSamples (true); });
-    replaceButton.setTooltip (ko ("소리 파일을 고르면 이 패드의 샘플이 그것으로 바뀜"));
+    replaceButton.setTooltip (ko ("이 패드의 샘플을 고른 파일로"));
     appendButton.setTooltip (ko ("고른 파일을 지금 샘플에 더하기"));
 
     // 버튼 종류: 드문 일은 조용하게, 지우는 일은 위험 표시

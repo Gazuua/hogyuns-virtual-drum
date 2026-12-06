@@ -74,6 +74,7 @@ TrackPage::TrackPage (Session& sessionToUse)
 
     ui::setupButton (*this, openButton, ko ("열기"), [this] { transport::chooseAndLoad (session, chooser, [this] { refresh(); }); });
     ui::setButtonIcon (openButton, ui::Icon::folder);
+    ui::setButtonKind (openButton, ui::ButtonKind::primary);
     openButton.setTooltip (ko ("반주로 쓸 음악 파일 열기"));
     ui::setupButton (*this, playButton, {}, [this] { transport::togglePlay (session); refresh(); });
     ui::setupButton (*this, rewindButton, ko ("처음으로"), [this] { transport::rewind (session); });
@@ -271,7 +272,7 @@ void TrackPage::resized()
     //==============================================================================
     // 반주 (위쪽 전체 폭). 진행 막대는 파형이 읽히게 높이 둔다.
     constexpr int barHeight = 64;
-    sections[0] = area.removeFromTop (206 + barHeight);
+    sections[0] = area.removeFromTop (hasTrack ? 206 + barHeight : 168);    // 곡이 없으면 끌어 놓는 자리만
     auto track = sections[0].reduced (ui::space::large, ui::space::medium);
 
     auto row = track.removeFromTop (ui::space::control);
@@ -437,6 +438,7 @@ void TrackPage::refresh()
     if (nowHasTrack != hasTrack)
     {
         hasTrack = nowHasTrack;
+        ui::setButtonKind (openButton, hasTrack ? ui::ButtonKind::secondary : ui::ButtonKind::primary);    // 곡이 없으면 첫 동작
         resized();
     }
 

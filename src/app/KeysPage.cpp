@@ -334,16 +334,16 @@ KeysPage::KeysPage (Session& sessionToUse)
         { RowId::velocity, "세기", nullptr, &velocitySlider },
         { RowId::stroke, "타격 방식", nullptr, &strokeCombo },
         { RowId::rate, "반복 간격", nullptr, &rateCombo },
-        { RowId::accent, "악센트 주기", "몇 번째마다 세게 칠지. 0은 첫 타만", &accentSlider },
+        { RowId::accent, "악센트 주기", "몇 번째마다 세게 · 0은 첫 타만", &accentSlider },
         { RowId::soft, "나머지 세기", "악센트가 아닌 타의 세기 (악센트 대비)", &softSlider },
         { RowId::gap, "두 타 사이 간격", nullptr, &gapSlider },
-        { RowId::steps, "패턴", "X 세게, x 보통, o 약하게, . 쉼, | 마디선", &stepsEditor },
+        { RowId::steps, "패턴", "X 세게 · x 보통 · o 약하게 · . 쉼 · | 마디선", &stepsEditor },
         { RowId::division, "한 박을 나누는 수", nullptr, &divisionCombo },
         { RowId::pressPad, "누를 때 칠 패드", nullptr, &pressPadCombo },
         { RowId::releasePad, "뗄 때 칠 패드", nullptr, &releasePadCombo },
         { RowId::heldSwap, "누르는 동안 바꿔 칠 패드", nullptr, &heldSwap },
         { RowId::releasedSwap, "뗀 동안 바꿔 칠 패드", nullptr, &releasedSwap },
-        { RowId::splashPad, "빨리 떼면 칠 패드", "페달을 밟았다가 금방 떼면 칠 패드 (풋 스플래시)", &splashPadCombo },
+        { RowId::splashPad, "빨리 떼면 칠 패드", "밟았다 금방 떼면 칠 패드 · 풋 스플래시", &splashPadCombo },
     };
 
     static_assert (std::size (rowSpecs) == static_cast<std::size_t> (RowId::count), "편집 항목마다 RowSpec이 하나씩 있어야 한다");
@@ -915,7 +915,7 @@ void KeysPage::showBinding()
                 // 더블과 플램은 박으로 적은 간격("gap")이 있으면 그것을 쓴다 (드래그는 밀리초만). 그때 슬라이더는 소리를 바꾸지 못한다.
                 const auto beats = stroke != "drag" ? binding["gap"].toString() : juce::String();
                 gapSlider.setEnabled (beats.isEmpty());
-                gapSlider.setTooltip (beats.isEmpty() ? juce::String() : ko ("파일에 적힌 박 간격 ") + beats + ko ("을 씁니다"));
+                gapSlider.setTooltip (beats.isEmpty() ? juce::String() : ko ("파일에 적힌 박 간격 ") + beats + ko (" 사용 중"));
                 row (RowId::gap).caption.setTooltip (gapSlider.getTooltip());
                 row (RowId::gap).shown = true;
             }
@@ -1165,7 +1165,7 @@ void KeysPage::updatePedalStatus()
             // 밟은 스위치가 없으면 마칠 것이 없다. 그대로 마치면 예전 등록이 남아 된 것처럼 보인다.
             const auto stepped = ! learned.keys.empty() && learned.device.isNotEmpty();
             banner.doneButton.setEnabled (stepped);
-            banner.doneButton.setTooltip (stepped ? juce::String() : ko ("스위치를 밟으면 켜집니다"));
+            banner.doneButton.setTooltip (stepped ? juce::String() : ko ("스위치를 밟으면 켜짐"));
         }
     }
 
@@ -1191,7 +1191,7 @@ void KeysPage::updatePedalStatus()
         tip << (tip.isNotEmpty() ? ui::separator() : juce::String()) << ko ("키보드 보고 간격 ") << intervalText (ofKeyboard);
 
     pedalButton.setButtonText (registered ? ko ("페달") : ko ("페달 등록"));
-    pedalButton.setTooltip (registered ? tip : ko ("풋스위치를 등록하면 키보드와 따로 정할 수 있습니다"));
+    pedalButton.setTooltip (registered ? tip : ko ("풋스위치 등록 · 키보드와 따로 정하기"));
     pedalLabel.setText (chip, juce::dontSendNotification);
     pedalLabel.setTooltip (tip);
 
