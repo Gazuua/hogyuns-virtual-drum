@@ -6,6 +6,7 @@
 #include "Format.h"
 #include "ScoreControls.h"
 #include "ScoreImport.h"
+#include "ScoreSheet.h"
 #include "core/StandardPads.h"
 
 namespace
@@ -35,7 +36,15 @@ ScorePage::ScorePage (Session& sessionToUse)
     documents = std::make_unique<DocumentBar> (makeDocumentSource());
     documents->addMenuItem (ko ("새 악보"), [this] { promptNewScore(); });
     documents->addMenuItem (ko ("MIDI 가져오기"), [this] { importMidi(); });
-    documents->addMenuItem (ko ("MIDI 내보내기"), [this] { exportMidi(); });
+    documents->addSubmenu (ko ("내보내기"), [this]
+    {
+        juce::PopupMenu menu;
+        const auto has = session.getScores().getCurrent() != nullptr;
+        menu.addItem ("MIDI", has, false, [this] { exportMidi(); });
+        menu.addItem ("PDF", has, false, [this] { exportSheet (true); });
+        menu.addItem (ko ("그림"), has, false, [this] { exportSheet (false); });
+        return menu;
+    });
     documents->addSubmenu (ko ("박자표"), [this]
     {
         juce::PopupMenu menu;
@@ -1172,6 +1181,43 @@ void ScorePage::exportMidi()
                             ui::showMessage (ko ("내보내지 못했습니다"), error);
                         else if (note.isNotEmpty())
                             ui::showMessage (ko ("MIDI 내보내기"), note);
+                    });
+}
+
+void ScorePage::exportSheet (bool asPdf)
+{
+    const auto* score = session.getScores().getCurrent();
+    const auto heading = asPdf ? ko ("PDF 내보내기") : ko ("그림 내보내기");
+
+    if (score == nullptr)
+    {
+        ui::showMessage (heading, ko ("고른 악보가 없습니다."));
+        return;
+    }
+
+    // MIDI 내보내기와 같다: 녹음 폴더에, 악보의 이름으로.
+    const auto label = score->name.empty() ? session.getScores().getCurrentName() : fromUtf8 (score->name);
+    const auto extension = juce::String (asPdf ? "pdf" : "png");
+    const auto folder = session.getRecordingsFolder();
+    folder.createDirectory();
+
+    ui::chooseFile (chooser, asPdf ? ko ("악보를 PDF로 내보내기") : ko ("악보를 그림으로 내보내기"),
+                    folder.getChildFile (juce::File::createLegalFileName (label) + "." + extension), "*." + extension,
+                    juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                        | juce::FileBrowserComponent::warnAboutOverwriting,
+                    [this, asPdf, heading, extension] (const juce::File& file)
+                    {
+                        const ui::WaitCursor wait;
+                        scoresheet::Result made;
+                        const auto target = file.withFileExtension (extension);
+                        const auto error = asPdf ? session.exportScoreAsPdf (target, &made) : session.exportScoreAsImages (target, &made);
+
+                        // 여러 쪽인 그림은 고른 이름에 쪽 번호가 붙은 파일들로 나뉜다.
+                        if (error.isNotEmpty())
+                            ui::showMessage (ko ("내보내지 못했습니다"), error);
+                        else if (made.files.size() > 1)
+                            ui::showMessage (heading, juce::String (made.files.size()) + ko ("장으로 저장했습니다: ")
+                                                          + made.files.getFirst().getFileName() + " ~ " + made.files.getLast().getFileName());
                     });
 }
 

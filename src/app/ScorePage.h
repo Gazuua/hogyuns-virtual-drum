@@ -148,6 +148,7 @@ private:
     /** 음표 하나를 고치고 그 음표를 들려준다. change가 고친 음표의 번호를 돌려준다 (못 고쳤으면 -1). */
     void editNote (const std::function<int (hvd::Score&)>& change);
     void exportMidi();
+    void exportSheet (bool asPdf);    // 종이 악보로: PDF 파일 하나, 또는 쪽마다 그림 한 장
     void importMidi();
     void confirmRemove();
 
