@@ -98,7 +98,7 @@ Theme makeMidnight()
     t.cymbal = rgb (0xb794f6);
     t.otherPad = rgb (0x8b98a8);
 
-    // 무대와 영상: 무대 2 전의 값 그대로 (옛 액센트 #7c8cff가 든 것도)
+    // 무대와 영상: 무대 2 전의 값 그대로 (러그 테두리와 영상에 옛 액센트 #7c8cff). 키 캡 테두리만 중성으로 바꿨다.
     const auto oldAccent = rgb (0x7c8cff);
     t.stage.floor = rgb (0x080a0f);
     t.stage.plankFar = rgb (0x161b27);
@@ -112,7 +112,7 @@ Theme makeMidnight()
     t.stage.nameText = rgb (0xe6edf3);
     t.stage.nameHalo = juce::Colours::black.withAlpha (0.75f);
     t.stage.keycap = rgb (0x0e1117).withAlpha (0.94f);
-    t.stage.keycapEdge = oldAccent.withAlpha (0.55f);
+    t.stage.keycapEdge = juce::Colours::white.withAlpha (0.35f);    // 키 캡은 graphite처럼 중성 (UI의 불빛과 둘째 액센트가 겹치지 않게)
     t.stage.keycapText = rgb (0xe6edf3);
 
     t.video = { rgb (0x0e1117), rgb (0x0b0e13), oldAccent, rgb (0xe6edf3), rgb (0x9da7b3), rgb (0x2b3442), rgb (0x6cb6ff) };

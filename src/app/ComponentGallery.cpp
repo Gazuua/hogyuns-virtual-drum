@@ -1,5 +1,6 @@
 #include "ComponentGallery.h"
 
+#include "AppMark.h"
 #include "NumberField.h"
 #include "Ui.h"
 
@@ -438,9 +439,9 @@ public:
             g.fillRoundedRectangle (band.toFloat(), t.radius.chip);
             g.setColour (t.line);
             g.drawRoundedRectangle (band.toFloat().reduced (0.5f), t.radius.chip, 1.0f);
-            const auto mark = juce::Rectangle<float> (static_cast<float> (band.getX() + 10), static_cast<float> (band.getCentreY() - 12), 24.0f, 24.0f);
-            g.setColour (t.lineStrong);
-            g.drawRoundedRectangle (mark, 4.0f, 1.0f);
+            // 윗줄과 같은 마크 (MainComponent와 같은 색)
+            const auto mark = juce::Rectangle<float> (static_cast<float> (band.getX() + 10), static_cast<float> (band.getCentreY() - 13), 26.0f, 26.0f);
+            ui::drawAppMark (g, mark, { t.flame, t.ember, t.spark, t.dark ? juce::Colour() : t.on });
         }
 
         caption (primary, "주요 · 화면에 하나");
