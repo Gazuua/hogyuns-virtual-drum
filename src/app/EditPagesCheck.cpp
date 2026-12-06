@@ -7,8 +7,10 @@
 #include "Documents.h"
 #include "KeyboardView.h"
 #include "KitArt.h"
+#include "KitPage.h"
 #include "KitView.h"
 #include "MainComponent.h"
+#include "MixerPage.h"
 
 namespace
 {
@@ -360,10 +362,124 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
             expect (session.getKitDocument().getPadSoundIndex ("snare") == -1, "the snare plays samples picked by hand");
             previous->onClick();
             expect (session.getKitDocument().getPadSoundIndex ("snare") == 2, "[<] from samples picked by hand goes to the last sound");
+
+            // 넘겨 본 뒤 [처음 소리로]는 넘기기 전 소리(여기서는 직접 고른 샘플)로 돌아간다. 음량 등 다른 값은 그대로다.
+            session.sendSynchronousChangeMessage();
+            auto* kit = dynamic_cast<KitPage*> (&kitPage);
+            const auto volumeBefore = session.getKitDocument().getPadNumber ("snare", "volume", 1.0);
+
+            if (kit != nullptr)
+            {
+                kit->browseNextSound();
+                session.sendSynchronousChangeMessage();
+                const auto shown = kit->canGoBackToFirstSound();
+                kit->goBackToFirstSound();
+                session.sendSynchronousChangeMessage();
+                expect (shown && session.getKitDocument().getPadSoundIndex ("snare") == -1
+                            && session.getKitDocument().countSamples ("snare") > 0
+                            && std::abs (session.getKitDocument().getPadNumber ("snare", "volume", 1.0) - volumeBefore) < 1.0e-9
+                            && ! kit->canGoBackToFirstSound(),
+                        "[first sound] goes back to the sound before browsing and keeps the other values");
+            }
+            else
+            {
+                expect (false, "the kit page is found");
+            }
         }
         else
         {
             expect (false, "the pad list and the sound buttons are found");
+        }
+    }
+
+    // 화면 안 되돌리기 · 다시 (킷): 고친 것을 한 단계씩 되돌리고 다시 한다. 백업 되살리기와는 따로다.
+    {
+        main.showPage (kitIndex);
+        auto* bar = findFirst<DocumentBar> (kitPage);
+
+        if (bar != nullptr)
+        {
+            bar->checkFile();
+            const auto before = session.getKitDocument().getPadNumber ("kick", "pitch", 0.0);
+            session.setPadValue (0, "pitch", before + 3.0);
+            session.markKitEdited();    // 마우스를 놓기 전처럼 아직 저장하지 않은 편집
+
+            const auto undone = bar->undo();    // 미뤄 둔 편집을 저장한 뒤 그 앞으로
+            session.sendSynchronousChangeMessage();
+            const auto afterUndo = session.getKitDocument().getPadNumber ("kick", "pitch", 0.0);
+            const auto redone = bar->redo();
+            session.sendSynchronousChangeMessage();
+            const auto afterRedo = session.getKitDocument().getPadNumber ("kick", "pitch", 0.0);
+
+            expect (undone && std::abs (afterUndo - before) < 1.0e-9 && redone && std::abs (afterRedo - (before + 3.0)) < 1.0e-9,
+                    "undo and redo on the kit page step a kit edit back and forth, even one not saved yet");
+
+            session.setPadValue (0, "pitch", before);
+            session.saveKit (true);
+        }
+        else
+        {
+            expect (false, "the kit page has its document bar");
+        }
+
+        // Ctrl을 누른 채 친 키는 킷 화면에서 단축키다 (Ctrl+Z의 Z가 드럼을 치지 않게).
+        main.showPage (keysIndex);
+        main.showPage (kitIndex);
+        const auto pressesBefore = session.getKeyPressCount();
+        session.handleKey (key ("ControlLeft"), true);
+        session.handleKey (key ("KeyZ"), true);
+        session.handleKey (key ("KeyZ"), false);
+        session.handleKey (key ("ControlLeft"), false);
+        const auto zPlayed = session.getKeyPressCount() > pressesBefore + 1;
+        main.showPage (mixerIndex);
+        session.handleKey (key ("ControlLeft"), true);
+        session.handleKey (key ("KeyZ"), true);
+        session.handleKey (key ("KeyZ"), false);
+        session.handleKey (key ("ControlLeft"), false);
+        expect (! zPlayed && session.getKeyPressCount() >= pressesBefore + 2, "Ctrl+Z on the kit page is a shortcut, on other pages the keys still play");
+    }
+
+    // 화면 안 되돌리기 (키 배열): 동작을 지운 것을 되돌린다.
+    {
+        main.showPage (keysIndex);
+        auto* bar = findFirst<DocumentBar> (keysPage);
+
+        if (bar != nullptr)
+        {
+            bar->checkFile();
+            const auto linesBefore = session.getKeymapDocument().getNumBindings();
+            session.getKeymapDocument().removeBinding (0);
+            session.markKeymapEdited();
+            const auto undone = bar->undo();
+            session.sendSynchronousChangeMessage();
+            expect (undone && session.getKeymapDocument().getNumBindings() == linesBefore, "undo on the keys page brings back a removed key action");
+        }
+        else
+        {
+            expect (false, "the keys page has its document bar");
+        }
+    }
+
+    // 믹서: 이펙트 칸을 접으면 이펙트 조절이 숨고 패드 줄이 더 들어간다.
+    {
+        main.showPage (mixerIndex);
+
+        if (auto* mixer = dynamic_cast<MixerPage*> (&mixerPage))
+        {
+            const auto wasShown = mixer->areEffectsShown();
+            mixer->setEffectsShown (true);
+            const auto withEffects = mixer->getNumVisibleStrips();
+            auto* eqLow = findById<juce::Slider> (mixerPage, "eqLow");
+            const auto eqShown = eqLow != nullptr && eqLow->isVisible();
+            mixer->setEffectsShown (false);
+            const auto folded = mixer->getNumVisibleStrips();
+            expect (eqShown && eqLow != nullptr && ! eqLow->isVisible() && folded >= withEffects,
+                    "folding the mixer's effects hides them and leaves at least as many pad strips in view");
+            mixer->setEffectsShown (wasShown);
+        }
+        else
+        {
+            expect (false, "the mixer page is found");
         }
     }
 

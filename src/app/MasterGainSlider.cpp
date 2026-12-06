@@ -3,7 +3,7 @@
 namespace
 {
 
-constexpr int valueBoxWidth = 44;
+constexpr int valueBoxWidth = 50;
 constexpr int valueBoxHeight = 22;
 
 } // namespace
@@ -15,12 +15,17 @@ MasterGainSlider::MasterGainSlider (Session& sessionToUse)
     setTextBoxStyle (juce::Slider::TextBoxRight, false, valueBoxWidth, valueBoxHeight);
     setRange (0.0, AudioHost::maxMasterGain, 0.01);
     setNumDecimalPlacesToDisplay (2);
+
+    // 배율은 화면마다 같은 꼴로: ×1.60 (패드 음량 ×1.00, 반주 음량 ×0.70과 같다)
+    textFromValueFunction = [] (double value) { return ko ("×") + juce::String (value, 2); };
+    valueFromTextFunction = [] (const juce::String& text) { return text.retainCharacters ("0123456789.").getDoubleValue(); };
     setDoubleClickReturnValue (true, AudioHost::defaultMasterGain);
     setScrollWheelEnabled (false);
     setTooltip (ko ("전체 음량: 드럼과 메트로놈. 두 번 누르면 ") + juce::String (AudioHost::defaultMasterGain, 1));
     ui::noFocus (*this);
 
     setValue (session.getMasterGain(), juce::dontSendNotification);
+    updateText();
 
     onValueChange = [this] { session.setMasterGain (static_cast<float> (getValue())); };
 
@@ -53,4 +58,5 @@ void MasterGainSlider::timerCallback()
 {
     if (! isMouseButtonDown() && std::abs (getValue() - session.getMasterGain()) > 0.001)
         setValue (session.getMasterGain(), juce::dontSendNotification);
+    updateText();
 }

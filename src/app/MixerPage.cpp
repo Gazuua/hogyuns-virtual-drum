@@ -7,11 +7,15 @@
 namespace
 {
 
-constexpr int stripWidth = 64;
+constexpr int minStripWidth = 52, maxStripWidth = 64;    // 패드 줄 폭: 되도록 모든 줄이 들어가게 이 안에서 고른다
 constexpr int groupGap = 12;             // 악기 무리 사이
 constexpr int groupCaptionHeight = 20;   // 무리 이름 줄
-constexpr int masterWidth = 320;
-constexpr int captionWidth = 76;         // 오른쪽 칸의 항목 이름 폭
+constexpr int fxWidth = 300;             // 이펙트 칸 (펼쳤을 때)
+constexpr int fxFoldedWidth = 48;        // 이펙트 칸 (접었을 때)
+constexpr int captionWidth = 76;         // 이펙트 칸의 항목 이름 폭
+constexpr int legendWidth = 48;          // 패드 줄 왼쪽의 범례 (음량, 팬, 리버브)
+constexpr int knobRow = 26;              // 팬 · 리버브 손잡이 한 줄
+constexpr int stripButtons = 24;         // 뮤트 · 솔로
 
 /** 패드 줄을 묶는 악기 무리. 색과 같은 규칙(hvd::instrumentOfPad)으로 고른다. */
 enum Group
@@ -38,9 +42,9 @@ int groupOf (const juce::String& padId)
     }
 }
 
-/** 패드 이름 버튼: 누르면 그 패드를 들어 본다. 오른쪽 위의 작은 ▶가 그것을 알린다.
-    이름은 설명 글자로 띄어쓰기에서만 두 줄로 나눈다 (낱말 가운데서 끊지 않는다). 긴 낱말은 한 단계 작게 쓰고,
-    두 줄이면 첫 줄은 ▶ 자리를 비운다. */
+/** 패드 이름 버튼: 누르면 그 패드를 들어 본다. 폭이 넉넉하면 오른쪽 위의 작은 ▶가 그것을 알린다 (좁으면 툴팁만).
+    이름은 설명 글자로 띄어쓰기와 '+' 뒤에서만 두 줄로 나눈다. 그래도 넘치면 한 단계 작게 쓰고,
+    한 낱말이 한 줄에 안 들어가면(사이드스틱) 글자 가운데서 나눈다. */
 class PreviewButton final : public juce::TextButton
 {
 public:
@@ -51,22 +55,40 @@ public:
 
         const auto& t = ui::theme();
         const auto ink = isEnabled() ? t.textOn (fill) : t.disabledText;
+        const auto showTip = getWidth() >= 60;
 
         constexpr auto tipSpace = 9, tipReserve = 12;    // ▶ 자리, 그 둘레를 띄운 폭
-        const auto tip = juce::Rectangle<float> (4.0f, 6.0f).withPosition (static_cast<float> (getWidth() - tipSpace), 5.0f);
-        juce::Path triangle;
-        triangle.addTriangle (tip.getTopLeft(), tip.getBottomLeft(), { tip.getRight(), tip.getCentreY() });
-        g.setColour (ink.withAlpha (highlighted ? 0.9f : 0.5f));
-        g.fillPath (triangle);
+
+        if (showTip)
+        {
+            const auto tip = juce::Rectangle<float> (4.0f, 6.0f).withPosition (static_cast<float> (getWidth() - tipSpace), 5.0f);
+            juce::Path triangle;
+            triangle.addTriangle (tip.getTopLeft(), tip.getBottomLeft(), { tip.getRight(), tip.getCentreY() });
+            g.setColour (ink.withAlpha (highlighted ? 0.9f : 0.5f));
+            g.fillPath (triangle);
+        }
 
         const auto area = getLocalBounds().reduced (2, 2);
-        const auto name = getButtonText();
+        const auto name = getButtonText().replace ("+", "+ ");
+        const auto firstWidth = showTip ? area.getWidth() - tipReserve : area.getWidth();
+
         auto f = ui::font (ui::type::caption);
+        auto lines = ui::wrapText (name, f, area.getWidth(), 2, firstWidth);
 
-        if (longestWord (name, f) > area.getWidth())
+        if (! fits (lines, f, area.getWidth()))
+        {
             f = ui::font (ui::type::small);
+            lines = ui::wrapText (name, f, area.getWidth(), 2, firstWidth);
+        }
 
-        const auto lines = ui::wrapText (name, f, area.getWidth(), 2, area.getWidth() - tipReserve);
+        // 한 낱말이 너무 길면 글자 가운데서 두 줄로
+        if (! fits (lines, f, area.getWidth()) && lines.size() == 1)
+        {
+            const auto word = lines[0].trim();
+            const auto half = (word.length() + 1) / 2;
+            lines = juce::StringArray (word.substring (0, half), word.substring (half));
+        }
+
         const auto lineHeight = juce::roundToInt (f.getHeight());
         auto y = area.getCentreY() - lineHeight * lines.size() / 2;
 
@@ -78,25 +100,22 @@ public:
             auto line = juce::Rectangle<int> (area.getX(), y, area.getWidth(), lineHeight);
 
             // 두 줄의 첫 줄: 가운데에 두어도 ▶에 닿지 않으면 그대로, 닿으면 ▶ 자리를 빼고 그 안에 둔다.
-            if (i == 0 && lines.size() > 1 && ui::textWidth (f, lines[i]) > area.getWidth() - 2 * tipReserve)
+            if (showTip && i == 0 && lines.size() > 1 && ui::textWidth (f, lines[i]) > area.getWidth() - 2 * tipReserve)
                 line = line.withTrimmedRight (tipReserve);
 
-            ui::drawTextLine (g, lines[i], line, juce::Justification::centred);
+            ui::drawTextLine (g, lines[i].trim(), line, juce::Justification::centred);
             y += lineHeight;
         }
     }
 
 private:
-    static int longestWord (const juce::String& text, const juce::Font& f)
+    static bool fits (const juce::StringArray& lines, const juce::Font& f, int width)
     {
-        juce::StringArray words;
-        words.addTokens (text, " \n", {});
-        auto widest = 0;
+        for (const auto& line : lines)
+            if (ui::textWidth (f, line.trim()) > width)
+                return false;
 
-        for (const auto& word : words)
-            widest = juce::jmax (widest, ui::textWidth (f, word));
-
-        return widest;
+        return true;
     }
 };
 
@@ -179,10 +198,10 @@ public:
     {
         ui::setupButton (*this, nameButton, name, [this] { owner.session.previewPad (pad, 0.9f); });
         nameButton.setColour (juce::TextButton::buttonColourId, ui::theme().padTint (ui::padColour (id)));
-        nameButton.setTooltip (name + ko ("  ·  들어 보기"));
+        nameButton.setTooltip (name + ko (" · 들어 보기"));
 
         fader.setSliderStyle (juce::Slider::LinearVertical);
-        fader.setTextBoxStyle (juce::Slider::TextBoxBelow, false, stripWidth - 8, 18);
+        fader.setTextBoxStyle (juce::Slider::TextBoxBelow, false, minStripWidth - 6, 18);
         // 패드 음량은 0 ~ 10배. 1.0이 가운데에 오게 해서 자주 쓰는 0 ~ 2를 세밀하게 움직인다.
         fader.setRange (0.0, static_cast<double> (hvd::maxPadVolume), 0.01);
         fader.setSkewFactorFromMidPoint (1.0);
@@ -206,13 +225,16 @@ public:
         send.setPopupDisplayEnabled (false, false, nullptr);
         pan.setTooltip (ko ("팬"));
         send.setTooltip (ko ("리버브로 보내는 양"));
-        pan.addMouseListener (this, false);
-        send.addMouseListener (this, false);
 
-        ui::setupLabel (*this, panCaption, {}, ui::Text::caption);
-        ui::setupLabel (*this, sendCaption, {}, ui::Text::caption);
-        panCaption.setJustificationType (juce::Justification::centred);
-        sendCaption.setJustificationType (juce::Justification::centred);
+        // 손잡이 오른쪽에 값 ("C", "L20", "100%"). 무엇인지는 왼쪽 범례에 한 번 적는다.
+        ui::setupLabel (*this, panCaption, {}, ui::Text::small);
+        ui::setupLabel (*this, sendCaption, {}, ui::Text::small);
+        panCaption.setFont (ui::numberFont (ui::type::small));
+        sendCaption.setFont (ui::numberFont (ui::type::small));
+        panCaption.setBorderSize ({});
+        sendCaption.setBorderSize ({});
+        panCaption.setJustificationType (juce::Justification::centredLeft);
+        sendCaption.setJustificationType (juce::Justification::centredLeft);
         panCaption.setInterceptsMouseClicks (false, false);
         sendCaption.setInterceptsMouseClicks (false, false);
 
@@ -221,8 +243,8 @@ public:
         muteButton.setClickingTogglesState (true);
         soloButton.setClickingTogglesState (true);
         muteButton.setColour (juce::TextButton::buttonOnColourId, ui::theme().danger);    // 켜지면 빨간 바탕
-        muteButton.setTooltip (ko ("뮤트: 이 패드의 소리를 끈다"));
-        soloButton.setTooltip (ko ("솔로: 이 패드만 듣는다"));
+        muteButton.setTooltip (ko ("뮤트"));
+        soloButton.setTooltip (ko ("솔로 · 이 패드만 듣기"));
 
         const auto bind = [this] (juce::Slider& slider, const char* field)
         {
@@ -265,11 +287,14 @@ public:
     /** 리버브 양이 0이면 보내기 손잡이는 소리를 바꾸지 못하므로 흐리게 둔다 (움직일 수는 있다). */
     void setReverbOn (bool on)
     {
-        const auto alpha = on ? 1.0f : 0.45f;
-        send.setAlpha (alpha);
-        sendCaption.setAlpha (alpha);
-        send.setTooltip (on ? ko ("리버브로 보내는 양") : ko ("리버브로 보내는 양  ·  리버브 양이 0이라 지금은 들리지 않는다"));
+        send.setAlpha (on ? 1.0f : 0.45f);
+        sendCaption.setColour (juce::Label::textColourId, on ? ui::theme().muted : ui::theme().disabledText);
+        send.setTooltip (on ? ko ("리버브로 보내는 양") : ko ("리버브로 보내는 양 · 리버브 양이 0이라 지금은 안 들림"));
     }
+
+    /** 범례(MixerPage)가 줄을 맞추는 자리: 이 줄 안에서 팬 · 리버브 손잡이의 세로 가운데. */
+    static int panRowCentre (int height)     { return height - stripButtons - ui::space::small - knobRow - ui::space::tight - knobRow / 2; }
+    static int sendRowCentre (int height)    { return height - stripButtons - ui::space::small - knobRow / 2; }
 
     void resized() override
     {
@@ -277,18 +302,21 @@ public:
         nameButton.setBounds (area.removeFromTop (40));
         area.removeFromTop (ui::space::small);
 
-        auto buttons = area.removeFromBottom (24);
+        auto buttons = area.removeFromBottom (stripButtons);
         muteButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
         soloButton.setBounds (buttons.reduced (1, 0));
         area.removeFromBottom (ui::space::small);
 
-        auto knobs = area.removeFromBottom (48);
-        auto left = knobs.removeFromLeft (knobs.getWidth() / 2);
-        panCaption.setBounds (left.removeFromBottom (16).expanded (2, 0));
-        pan.setBounds (left);
-        sendCaption.setBounds (knobs.removeFromBottom (16).expanded (2, 0));
-        send.setBounds (knobs);
+        // 손잡이 두 줄: 팬, 리버브 (손잡이 오른쪽에 값)
+        auto sendRow = area.removeFromBottom (knobRow);
         area.removeFromBottom (ui::space::tight);
+        auto panRow = area.removeFromBottom (knobRow);
+        constexpr int knobSize = 18;
+        pan.setBounds (panRow.removeFromLeft (knobSize).withSizeKeepingCentre (knobSize, knobSize));
+        panCaption.setBounds (panRow.withTrimmedLeft (1));
+        send.setBounds (sendRow.removeFromLeft (knobSize).withSizeKeepingCentre (knobSize, knobSize));
+        sendCaption.setBounds (sendRow.withTrimmedLeft (1));
+        area.removeFromBottom (ui::space::small);
 
         fader.setBounds (area);
 
@@ -298,19 +326,16 @@ public:
         meter.setBounds (track.getCentreX() + 4, track.getY(), 3, track.getHeight());
     }
 
-    void mouseEnter (const juce::MouseEvent& event) override    { hovered = event.eventComponent; updateCaptions(); }
-    void mouseExit (const juce::MouseEvent&) override            { hovered = nullptr; updateCaptions(); }
-
     LevelMeter meter;
     const int pad;
     const int group;
 
 private:
-    /** 손잡이 아래에는 값을 적고, 마우스를 올린 동안에만 무엇인지 적는다. */
+    /** 손잡이 옆의 값: 팬 "C" · "L20", 리버브로 보내는 양 "100%". */
     void updateCaptions()
     {
-        panCaption.setText (hovered == &pan ? ko ("팬") : ui::formatPan (pan.getValue()), juce::dontSendNotification);
-        sendCaption.setText (hovered == &send ? ko ("리버브") : juce::String (send.getValue(), 2), juce::dontSendNotification);
+        panCaption.setText (ui::formatPan (pan.getValue()), juce::dontSendNotification);
+        sendCaption.setText (ui::formatPercent (send.getValue() * 100.0), juce::dontSendNotification);
     }
 
     MixerPage& owner;
@@ -319,7 +344,6 @@ private:
     juce::TextButton muteButton, soloButton;
     juce::Slider fader, pan, send;
     juce::Label panCaption, sendCaption;
-    juce::Component* hovered = nullptr;
 };
 
 //==============================================================================
@@ -332,11 +356,14 @@ MixerPage::MixerPage (Session& sessionToUse)
     addAndMakeVisible (viewport);
 
     ui::setupLabel (*this, masterCaption, ko ("전체 음량"), ui::Text::caption);
+    masterCaption.setJustificationType (juce::Justification::centredRight);
     addAndMakeVisible (masterSlider);
     addAndMakeVisible (masterMeter);
+    masterMeter.setInterceptsMouseClicks (false, false);
 
     ui::setupLabel (*this, kitTitle, {}, ui::Text::section);
-    kitTitle.setTooltip (ko ("패드 줄과 이펙트 값은 이 킷에 저장된다"));
+    kitTitle.setFont (ui::font (ui::type::section, true));
+    kitTitle.setTooltip (ko ("패드 줄과 이펙트 값은 이 킷에 저장"));
     ui::setupLabel (*this, eqTitle, "EQ", ui::Text::heading);
     ui::setupLabel (*this, compTitle, ko ("컴프레서"), ui::Text::heading);
     ui::setupLabel (*this, reverbTitle, ko ("리버브"), ui::Text::heading);
@@ -345,7 +372,8 @@ MixerPage::MixerPage (Session& sessionToUse)
     compTitle.setTooltip (ko ("큰 소리를 눌러 단단하게"));
     reverbTitle.setTooltip (ko ("공간의 울림"));
 
-    const char* const captionTexts[] = { "저음", "중음", "고음", "세기", "양", "공간", "고음 감쇠" };
+    // 컴프레서도 리버브처럼 "양" (타격 세기와 헷갈리지 않게)
+    const char* const captionTexts[] = { "저음", "중음", "고음", "양", "양", "공간", "고음 감쇠" };
 
     for (std::size_t i = 0; i < captions.size(); ++i)
         ui::setupLabel (*this, captions[i], ko (captionTexts[i]), ui::Text::caption);
@@ -373,12 +401,19 @@ MixerPage::MixerPage (Session& sessionToUse)
 
     // 이펙트 켜기/끄기: 값은 그대로 두고 잠깐 꺼서 견줘 듣는다 (파일에는 적지 않는다).
     ui::setupToggle (*this, fxToggle, ko ("이펙트"), [this] { setFxBypassed (! fxToggle.getToggleState()); }, true);
-    fxToggle.setTooltip (ko ("끄면 값은 두고 이펙트만 잠깐 뺀다. 믹서를 떠나면 다시 켜진다"));
+    fxToggle.setTooltip (ko ("잠깐 끄기 · 믹서를 떠나면 다시 켜짐"));
     fxToggle.setComponentID ("fxToggle");
 
     ui::setupButton (*this, resetFxButton, ko ("초기화"), [this] { resetFx(); });
     ui::setButtonKind (resetFxButton, ui::ButtonKind::danger);
+    ui::setButtonIcon (resetFxButton, ui::Icon::refresh);
     resetFxButton.setTooltip (ko ("EQ, 컴프레서, 리버브를 처음 값으로"));
+
+    // 이펙트 칸 접기 · 펼치기
+    foldButton.onClick = [this] { setEffectsShown (! effectsShown); };
+    foldButton.setComponentID ("effectsFold");
+    addAndMakeVisible (foldButton);
+    effectsShown = static_cast<bool> (session.getSetting ("mixerEffects", false));
 
     session.addChangeListener (this);
     rebuild();
@@ -403,66 +438,168 @@ void MixerPage::pageHidden()
 
 void MixerPage::paint (juce::Graphics& g)
 {
-    // 채널 줄들과 오른쪽 칸
-    auto area = getLocalBounds();
-    ui::fillPanel (g, area.removeFromRight (masterWidth));
-    area.removeFromRight (ui::space::medium);
-    ui::fillPanel (g, area);
+    const auto& t = ui::theme();
 
-    g.setColour (ui::theme().border);
-    g.fillRect (masterDivider);
+    // 패드 줄들과 오른쪽 이펙트 칸
+    ui::fillPanel (g, stripsPanel);
+    ui::fillPanel (g, fxPanel);
+
+    // 범례: 패드 줄의 음량, 팬, 리버브 자리에 한 번씩
+    if (! legendArea.isEmpty() && ! strips.empty())
+    {
+        const auto top = viewport.getY() + groupCaptionHeight;
+        const auto height = juce::jmax (200, viewport.getHeight() - 14) - groupCaptionHeight;
+        g.setFont (ui::font (ui::type::caption));
+        g.setColour (t.muted);
+
+        const auto put = [&] (const juce::String& text, int centreY)
+        {
+            g.drawText (text, juce::Rectangle<int> (legendArea.getX(), centreY - 9, legendArea.getWidth(), 18), juce::Justification::centredLeft, false);
+        };
+
+        put (ko ("음량"), top + 40 + ui::space::small + 14);
+        put (ko ("팬"), top + Strip::panRowCentre (height));
+        put (ko ("리버브"), top + Strip::sendRowCentre (height));
+    }
+
+    // 접은 이펙트 칸: 위에 [‹], 아래로 세로 글 "이펙트"
+    if (! effectsShown && ! fxPanel.isEmpty())
+    {
+        juce::Graphics::ScopedSaveState state (g);
+        const auto centre = fxPanel.toFloat().getCentre().withY (static_cast<float> (fxPanel.getY() + 48 + 60));
+        g.addTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::halfPi, centre.x, centre.y));
+        g.setColour (t.muted);
+        g.setFont (ui::font (ui::type::body));
+        g.drawText (ko ("이펙트"), juce::Rectangle<float> (120.0f, 20.0f).withCentre (centre), juce::Justification::centred, false);
+    }
+}
+
+void MixerPage::mouseUp (const juce::MouseEvent& event)
+{
+    // 접은 이펙트 칸은 어디를 눌러도 펼친다.
+    if (! effectsShown && event.eventComponent == this && fxPanel.contains (event.getPosition()) && event.mouseWasClicked())
+        setEffectsShown (true);
+}
+
+void MixerPage::setEffectsShown (bool shouldShow)
+{
+    if (effectsShown == shouldShow)
+        return;
+
+    effectsShown = shouldShow;
+    session.setSetting ("mixerEffects", effectsShown);
+    resized();
+    repaint();
+}
+
+int MixerPage::getNumVisibleStrips() const
+{
+    const auto visible = viewport.getViewArea();
+    auto count = 0;
+
+    for (const auto& strip : strips)
+        if (visible.contains (strip->getBounds()))
+            ++count;
+
+    return count;
 }
 
 void MixerPage::resized()
 {
     auto area = getLocalBounds();
-    auto master = area.removeFromRight (masterWidth).reduced (ui::space::large);
-    area.removeFromRight (ui::space::medium);
 
-    viewport.setBounds (area.reduced (ui::space::small, ui::space::medium));
+    fxPanel = area.removeFromRight (effectsShown ? fxWidth : fxFoldedWidth);
+    area.removeFromRight (ui::space::medium);
+    stripsPanel = area;
+
+    //==============================================================================
+    // 패드 줄 칸: 윗줄(킷 이름 …… 전체 음량), 왼쪽 범례, 패드 줄들
+    auto lane = stripsPanel.reduced (ui::space::large, ui::space::medium);
+    auto head = lane.removeFromTop (ui::space::control);
+    auto master = head.removeFromRight (juce::jmin (300, head.getWidth() / 2));
+    masterMeter.setBounds (master.withTrimmedLeft (captionWidth).withTrimmedRight (52).removeFromBottom (3));
+    masterCaption.setBounds (master.removeFromLeft (captionWidth));
+    masterSlider.setBounds (master);
+    kitTitle.setBounds (head);
+    lane.removeFromTop (ui::space::small);
+
+    legendArea = lane.removeFromLeft (legendWidth);
+    viewport.setBounds (lane.withTrimmedLeft (-ui::space::tight));
     layoutStrips();
 
-    // 오른쪽 칸: 전체 음량, 그 아래 킷의 이펙트
-    ui::placeLabelled (master, masterCaption, masterSlider, captionWidth);
-    masterMeter.setBounds (master.removeFromTop (4).withTrimmedLeft (captionWidth).withTrimmedRight (52));
-    master.removeFromTop (ui::space::large);
-    masterDivider = master.removeFromTop (1);
-    master.removeFromTop (ui::space::large);
+    //==============================================================================
+    // 이펙트 칸
+    const auto fxComponents = { static_cast<juce::Component*> (&fxToggle), static_cast<juce::Component*> (&eqTitle), static_cast<juce::Component*> (&compTitle),
+                                static_cast<juce::Component*> (&reverbTitle), static_cast<juce::Component*> (&reductionLabel), static_cast<juce::Component*> (&resetFxButton),
+                                static_cast<juce::Component*> (&eqLow), static_cast<juce::Component*> (&eqMid), static_cast<juce::Component*> (&eqHigh),
+                                static_cast<juce::Component*> (&comp), static_cast<juce::Component*> (&reverbLevel), static_cast<juce::Component*> (&reverbSize),
+                                static_cast<juce::Component*> (&reverbDamp) };
 
-    auto titleRow = master.removeFromTop (ui::space::control);
-    fxToggle.setBounds (titleRow.removeFromRight (84));
+    for (auto* component : fxComponents)
+        component->setVisible (effectsShown);
+
+    for (auto& caption : captions)
+        caption.setVisible (effectsShown);
+
+    foldButton.setIcon (effectsShown ? ui::Icon::chevronRight : ui::Icon::chevronLeft);
+    foldButton.setTooltip (effectsShown ? ko ("이펙트 접기") : ko ("이펙트 펼치기"));
+
+    if (! effectsShown)
+    {
+        foldButton.setBounds (fxPanel.withSizeKeepingCentre (ui::space::control, ui::space::control).withY (fxPanel.getY() + ui::space::medium));
+        return;
+    }
+
+    auto fx = fxPanel.reduced (ui::space::large, ui::space::medium);
+
+    // 윗줄: [이펙트 스위치] …… [›]
+    auto titleRow = fx.removeFromTop (ui::space::control);
+    foldButton.setBounds (titleRow.removeFromRight (ui::space::control));
     titleRow.removeFromRight (ui::space::small);
-    kitTitle.setBounds (titleRow);
-    master.removeFromTop (ui::space::small);
+    fxToggle.setBounds (titleRow.removeFromLeft (juce::jmin (titleRow.getWidth(), ui::idealButtonWidth (fxToggle) + 4)));
+    fx.removeFromTop (ui::space::medium);
 
-    eqTitle.setBounds (master.removeFromTop (24));
-    ui::placeLabelled (master, captions[0], eqLow, captionWidth);
-    ui::placeLabelled (master, captions[1], eqMid, captionWidth);
-    ui::placeLabelled (master, captions[2], eqHigh, captionWidth);
-    master.removeFromTop (ui::space::small);
+    eqTitle.setBounds (fx.removeFromTop (24));
+    ui::placeLabelled (fx, captions[0], eqLow, captionWidth);
+    ui::placeLabelled (fx, captions[1], eqMid, captionWidth);
+    ui::placeLabelled (fx, captions[2], eqHigh, captionWidth);
+    fx.removeFromTop (ui::space::small);
 
-    compTitle.setBounds (master.removeFromTop (24));
-    ui::placeLabelled (master, captions[3], comp, captionWidth);
-    reductionLabel.setBounds (master.removeFromTop (20).withTrimmedLeft (captionWidth));
-    master.removeFromTop (ui::space::tight);
+    compTitle.setBounds (fx.removeFromTop (24));
+    ui::placeLabelled (fx, captions[3], comp, captionWidth);
+    reductionLabel.setBounds (fx.removeFromTop (20).withTrimmedLeft (captionWidth));
+    fx.removeFromTop (ui::space::tight);
 
-    reverbTitle.setBounds (master.removeFromTop (24));
-    ui::placeLabelled (master, captions[4], reverbLevel, captionWidth);
-    ui::placeLabelled (master, captions[5], reverbSize, captionWidth);
-    ui::placeLabelled (master, captions[6], reverbDamp, captionWidth);
-    master.removeFromTop (ui::space::medium);
+    reverbTitle.setBounds (fx.removeFromTop (24));
+    ui::placeLabelled (fx, captions[4], reverbLevel, captionWidth);
+    ui::placeLabelled (fx, captions[5], reverbSize, captionWidth);
+    ui::placeLabelled (fx, captions[6], reverbDamp, captionWidth);
+    fx.removeFromTop (ui::space::medium);
 
-    resetFxButton.setBounds (master.removeFromTop (ui::space::control).removeFromLeft (96));
+    // [초기화]는 칸 맨 아래 (드문 일, 위험)
+    const auto resetWidth = ui::idealButtonWidth (resetFxButton);
+    resetFxButton.setBounds (fxPanel.reduced (ui::space::large, ui::space::medium).removeFromBottom (ui::space::control).removeFromLeft (resetWidth));
 }
 
 void MixerPage::layoutStrips()
 {
     const auto area = viewport.getLocalBounds();
     const auto height = juce::jmax (200, area.getHeight() - 14);    // 가로 스크롤 막대 자리
-    holder->spans.clear();
 
-    auto x = 0;
+    // 줄 폭: 모든 줄이 들어가면 그 폭(64까지), 아니면 가장 좁은 폭으로 두고 옆으로 넘긴다.
+    auto groups = 0;
     auto lastGroup = -1;
+
+    for (auto& strip : strips)
+        if (std::exchange (lastGroup, strip->group) != strip->group)
+            ++groups;
+
+    const auto count = juce::jmax (1, static_cast<int> (strips.size()));
+    stripWidth = juce::jlimit (minStripWidth, maxStripWidth, (area.getWidth() - groupGap * juce::jmax (0, groups - 1)) / count);
+
+    holder->spans.clear();
+    auto x = 0;
+    lastGroup = -1;
 
     for (auto& strip : strips)
     {
@@ -482,6 +619,7 @@ void MixerPage::layoutStrips()
 
     holder->setSize (juce::jmax (area.getWidth(), x), height);
     holder->repaint();
+    repaint (legendArea);
 }
 
 void MixerPage::rebuild()
@@ -494,7 +632,7 @@ void MixerPage::rebuild()
         for (const auto& pad : kit->pads)
             ids.add (juce::String (pad.id) + "|" + fromUtf8 (pad.name));
 
-    kitTitle.setText (kit != nullptr ? ko ("킷  ·  ") + fromUtf8 (kit->name) : ko ("킷 없음"), juce::dontSendNotification);
+    kitTitle.setText (kit != nullptr ? fromUtf8 (kit->name) : ko ("킷 없음"), juce::dontSendNotification);
 
     // 패드 구성(id와 이름)이 그대로면 값만 다시 읽는다. 끌고 있던 손잡이가 사라지지 않게 하기 위해서다.
     if (ids != stripIds || kit == nullptr)

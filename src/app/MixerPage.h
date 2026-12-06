@@ -21,7 +21,8 @@ private:
 };
 
 /** 믹서 화면. 패드마다 음량, 팬, 리버브 양, 뮤트, 솔로를 조절하고, 드럼 전체에 EQ, 컴프레서, 리버브를 건다.
-    패드 줄은 악기별(킥, 스네어, 하이햇, 탐, 심벌)로 묶어 놓는다. */
+    패드 줄은 악기별(킥, 스네어, 하이햇, 탐, 심벌)로 묶어 놓고, 왼쪽에 범례(음량, 팬, 리버브)를 한 번 둔다.
+    오른쪽 이펙트 칸은 접을 수 있다 (접으면 패드 줄이 더 들어간다. settings.json의 "mixerEffects"). */
 class MixerPage final : public ui::Page,
                         private juce::ChangeListener
 {
@@ -34,6 +35,14 @@ public:
     void pageHidden() override;
     void resized() override;
     void paint (juce::Graphics&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+    /** 이펙트 칸을 펼치거나 접는다 (설정에 남긴다). */
+    void setEffectsShown (bool shouldShow);
+    bool areEffectsShown() const noexcept    { return effectsShown; }
+
+    /** 지금 창에서 보이는 패드 줄 수 (자체 검사). */
+    int getNumVisibleStrips() const;
 
 private:
     class Strip;
@@ -61,7 +70,11 @@ private:
     std::unique_ptr<StripHolder> holder;
     bool updating = false;
     bool fxBypassed = false;    // 이펙트를 잠깐 끈 동안. 값은 그대로 두고 엔진에만 끈 값을 넘긴다 (저장하지 않는다)
+    bool effectsShown = false;  // 이펙트 칸을 펼쳤는지
+    int stripWidth = 64;        // 지금 패드 줄 폭
     int tickCount = 0;
+
+    juce::Rectangle<int> stripsPanel, fxPanel, legendArea;
 
     juce::Label masterCaption, kitTitle, eqTitle, compTitle, reverbTitle, reductionLabel;
     std::array<juce::Label, 7> captions;
@@ -70,7 +83,7 @@ private:
     LevelMeter masterMeter;
     juce::ToggleButton fxToggle;
     juce::TextButton resetFxButton;
-    juce::Rectangle<int> masterDivider;
+    ui::IconButton foldButton { ui::Icon::chevronRight, {} };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerPage)
 };
