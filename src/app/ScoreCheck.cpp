@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 #include "BackingLibrary.h"
 #include "PlayLog.h"
@@ -16,6 +18,7 @@
 #include "ScoreImport.h"
 #include "ScoreMidi.h"
 #include "ScorePage.h"
+#include "ScoreSheet.h"
 #include "Session.h"
 #include "Text.h"
 #include "core/ScoreEdit.h"
@@ -122,6 +125,86 @@ bool sameTimes (const std::vector<double>& a, const std::vector<double>& b)
             return false;
 
     return true;
+}
+
+/** 종이 악보 PDF를 읽어 본 것. ScoreSheet가 적는 꼴만 안다 (PDF를 두루 읽지는 못한다). */
+struct SheetPdf
+{
+    bool wellFormed = false;     // "%PDF-"로 시작해 "%%EOF"로 끝나고, 객체의 자리를 적은 표(xref)가 객체마다 제자리를 가리킨다
+    int numObjects = 0;
+    int numPages = 0;            // 쪽 묶음에 적힌 쪽 수
+    int numImages = 0;
+    int width = 0, height = 0;   // 첫 그림의 크기
+    int channels = 0;            // 1(DeviceGray) 또는 3(DeviceRGB)
+    juce::int64 unpacked = 0;    // 첫 그림의 화소를 풀었을 때의 바이트 수
+};
+
+SheetPdf readSheetPdf (const juce::File& file)
+{
+    SheetPdf pdf;
+    juce::MemoryBlock block;
+
+    if (! file.loadFileAsData (block))
+        return pdf;
+
+    const std::string data (static_cast<const char*> (block.getData()), block.getSize());
+
+    const auto isAt = [&data] (long long at, const std::string& text)
+    {
+        return at >= 0 && static_cast<std::size_t> (at) + text.size() <= data.size() && data.compare (static_cast<std::size_t> (at), text.size(), text) == 0;
+    };
+
+    const auto numberAfter = [&data] (const std::string& key, std::size_t from) -> long long
+    {
+        const auto at = data.find (key, from);
+        return at == std::string::npos ? -1 : std::atoll (data.c_str() + at + key.size());
+    };
+
+    // 꼬리말의 startxref가 표의 자리다. 표의 한 줄은 20바이트이고 맨 앞 열 자리가 그 객체의 자리다.
+    const auto tableAt = data.rfind ("startxref\n") != std::string::npos ? numberAfter ("startxref\n", data.rfind ("startxref\n")) : -1;
+    pdf.wellFormed = isAt (0, "%PDF-") && isAt (static_cast<long long> (data.size()) - 6, "%%EOF\n") && isAt (tableAt, "xref\n0 ");
+
+    if (pdf.wellFormed)
+    {
+        const auto count = static_cast<int> (numberAfter ("xref\n0 ", static_cast<std::size_t> (tableAt)));
+        const auto entries = static_cast<long long> (data.find ('\n', static_cast<std::size_t> (tableAt) + 5)) + 1;
+        pdf.numObjects = count - 1;
+        pdf.wellFormed = count > 1 && isAt (entries, "0000000000 65535 f \n") && isAt (entries + 20LL * count, "trailer\n");
+
+        for (int object = 1; object < count && pdf.wellFormed; ++object)
+        {
+            const auto entry = entries + 20LL * object;
+            pdf.wellFormed = isAt (entry + 10, " 00000 n \n") && isAt (std::atoll (data.c_str() + entry), std::to_string (object) + " 0 obj\n");
+        }
+    }
+
+    pdf.numPages = static_cast<int> (numberAfter ("/Type /Pages /Count ", 0));
+
+    for (auto at = data.find ("/Subtype /Image"); at != std::string::npos; at = data.find ("/Subtype /Image", at + 1))
+        ++pdf.numImages;
+
+    if (const auto image = data.find ("/Subtype /Image"); image != std::string::npos)
+    {
+        pdf.width = static_cast<int> (numberAfter ("/Width ", image));
+        pdf.height = static_cast<int> (numberAfter ("/Height ", image));
+
+        if (const auto space = data.find ("/ColorSpace ", image); space != std::string::npos)
+            pdf.channels = isAt (static_cast<long long> (space) + 12, "/DeviceGray") ? 1 : isAt (static_cast<long long> (space) + 12, "/DeviceRGB") ? 3 : 0;
+
+        const auto length = numberAfter ("/Length ", image);
+        const auto streamAt = data.find ("stream\n", image);
+
+        if (length > 0 && streamAt != std::string::npos && isAt (static_cast<long long> (streamAt) + 7 + length, "\nendstream"))
+        {
+            juce::MemoryInputStream packed (data.data() + streamAt + 7, static_cast<std::size_t> (length), false);
+            juce::GZIPDecompressorInputStream unpacker (&packed, false, juce::GZIPDecompressorInputStream::zlibFormat);
+            juce::MemoryOutputStream pixels;
+            pixels.writeFromInputStream (unpacker, -1);
+            pdf.unpacked = static_cast<juce::int64> (pixels.getDataSize());
+        }
+    }
+
+    return pdf;
 }
 
 } // namespace
@@ -828,6 +911,119 @@ bool checkScores (const juce::File& temp, juce::String& report)
 
         expect (laidOut && numHeads == static_cast<int> (scores.getCurrent()->notes.size()), "every note of the score is laid out, every beat has notes or a rest");
 
+        // 종이 악보 (⋯ 메뉴의 [내보내기]): 보기 악보를 A4 쪽들에 나눠 PDF와 그림으로 내보낸다.
+        {
+            // 쪽 나누기는 그리지 않고 셈한다. 48마디를 네 마디씩 놓으면 열두 줄이고, 첫 쪽에는 제목만큼 덜 들어가 두 쪽이 된다.
+            const auto layout = scoresheet::layoutFor (48, 4);
+            const auto paper = scoresheet::pageSize();
+            auto onPaper = layout.pages.size() == 2;
+
+            for (int p = 0; p < static_cast<int> (layout.pages.size()); ++p)
+            {
+                const auto tops = layout.rowTops (p);
+                onPaper = onPaper && ! tops.empty() && static_cast<int> (tops.size()) == layout.pages[static_cast<std::size_t> (p)].numRows
+                                  && tops.front() > 0.0f && tops.back() + layout.rowHeight < paper.y;
+
+                for (std::size_t i = 1; i < tops.size(); ++i)
+                    onPaper = onPaper && tops[i] - tops[i - 1] >= layout.rowHeight;
+            }
+
+            expect (layout.numRows == 12 && onPaper && layout.pages[0].numRows == layout.rowsOnFirstPage && layout.rowsOnFirstPage < layout.rowsOnOtherPages
+                        && layout.pages[1].firstRow == layout.pages[0].numRows && layout.pages[0].numRows + layout.pages[1].numRows == 12
+                        && layout.rowTops (0).front() > layout.rowTops (1).front(),
+                    "48 bars at four to a row are twelve rows on two pages of paper: fewer on the first (under the title), no row off the page");
+
+            const auto split = [] (int rows, int onFirst, int onOthers)
+            {
+                juce::StringArray pages;
+
+                for (const auto& page : scoresheet::splitRows (rows, onFirst, onOthers))
+                    pages.add (juce::String (page.firstRow) + "+" + juce::String (page.numRows));
+
+                return pages.joinIntoString (" ");
+            };
+
+            expect (split (12, 10, 11) == "0+10 10+2" && split (32, 10, 11) == "0+10 10+11 21+11" && split (10, 10, 11) == "0+10" && split (1, 10, 11) == "0+1",
+                    "rows fill the first page and then the others");
+            expect (split (11, 10, 11) == "0+9 9+2" && split (22, 10, 11) == "0+10 10+10 20+2" && split (3, 2, 2) == "0+2 2+1",
+                    "a last page of one row takes a row from the page before (when that page has three or more)");
+
+            const auto many = scoresheet::layoutFor (48, 8), few = scoresheet::layoutFor (48, 2);
+            expect (many.numRows == 6 && many.scale < 1.0f && many.rowHeight < layout.rowHeight && few.numRows == 24 && few.scale == 1.0f
+                        && few.rowHeight > layout.rowHeight && few.rowHeight < 1.2f * layout.rowHeight && scoresheet::layoutFor (1, 4).pages.size() == 1,
+                    "more bars to a row are drawn smaller; fewer bars get wider bars and notes only a little larger");
+
+            // PDF: 쪽마다 그 쪽의 그림 하나 (A4, 200dpi). 객체의 자리를 적은 표가 맞아야 읽힌다.
+            const auto pdfFile = root.getChildFile ("sheet.pdf");
+            scoresheet::Result made;
+            const auto began = juce::Time::getMillisecondCounterHiRes();
+            const auto pdfError = session.exportScoreAsPdf (pdfFile, &made);
+            const auto pdfMs = juce::Time::getMillisecondCounterHiRes() - began;
+            const auto pdf = readSheetPdf (pdfFile);
+
+            report << "a paper score as a PDF: " << (pdfError.isEmpty() ? juce::String ("written") : pdfError) << ", " << static_cast<int> (pdfFile.getSize() / 1024)
+                   << " KB, " << pdf.numPages << " pages, " << pdf.numObjects << " objects, pictures of " << pdf.width << " x " << pdf.height << " x " << pdf.channels
+                   << ", in " << juce::roundToInt (pdfMs) << " ms\n";
+            expect (pdfError.isEmpty() && made.numPages == 2 && made.numRows == 12 && made.files.size() == 1 && made.files[0] == pdfFile
+                        && pdf.wellFormed && pdf.numPages == 2 && pdf.numImages == 2,
+                    "the chosen score goes out as a PDF of two pages, its table of objects pointing at every object");
+            expect (pdf.width == 1654 && pdf.height == 2339 && pdf.channels == 3 && pdf.unpacked == 1654LL * 2339 * 3,
+                    "a page is a picture of A4 at 200 dpi: its pixels unpack to width x height x 3 (coloured heads)");
+
+            // 악보 화면에서 고른 것을 따른다: 한 줄의 마디 수, 음표 색 (색이 없으면 회색 한 채널로 적는다).
+            session.setSetting ("scoreColours", false);
+            session.setSetting ("scoreBarsPerRow", 2);
+            const auto plainError = session.exportScoreAsPdf (pdfFile, &made);
+            const auto plain = readSheetPdf (pdfFile);
+            session.setSetting ("scoreColours", true);
+            session.setSetting ("scoreBarsPerRow", 4);
+            expect (plainError.isEmpty() && made.numRows == 24 && made.numPages == static_cast<int> (few.pages.size()) && made.numPages > 2
+                        && plain.wellFormed && plain.numPages == made.numPages && plain.channels == 1 && plain.unpacked == 1654LL * 2339,
+                    "it follows the score page: two bars to a row make more pages, and with no coloured heads the pictures are grey");
+
+            // 그림: 쪽마다 PNG 한 장. 여러 쪽이면 이름에 쪽 번호가 붙고, 그 이름으로 전에 내보낸 한 장짜리는 치운다.
+            const auto pngFile = root.getChildFile ("sheet.png");
+            const auto firstPng = root.getChildFile ("sheet-1.png"), secondPng = root.getChildFile ("sheet-2.png");
+            pngFile.replaceWithText ("an older picture");
+            const auto pngError = session.exportScoreAsImages (pngFile, &made);
+            const auto picture = juce::ImageFileFormat::loadFrom (firstPng);
+            auto inked = 0;
+
+            for (int y = 0; y < picture.getHeight(); ++y)
+                inked += picture.getPixelAt (picture.getWidth() / 2, y).getBrightness() < 0.2f ? 1 : 0;
+
+            report << "a paper score as pictures: " << (pngError.isEmpty() ? juce::String ("written") : pngError) << ", " << made.files.size() << " files, "
+                   << picture.getWidth() << " x " << picture.getHeight() << ", " << inked << " dark pixels down the middle of the first page\n";
+            expect (pngError.isEmpty() && made.files.size() == 2 && made.files[0] == firstPng && made.files[1] == secondPng && ! pngFile.exists()
+                        && picture.isValid() && picture.getWidth() == 1240 && picture.getHeight() == 1754
+                        && juce::ImageFileFormat::loadFrom (secondPng).getBounds() == picture.getBounds(),
+                    "and as a PNG for each page (A4 at 150 dpi, 1240 x 1754), numbered when there are several");
+            expect (picture.isValid() && picture.getPixelAt (4, 4) == juce::Colours::white && inked >= 5 * layout.pages[0].numRows,
+                    "white paper, black ink: the five lines of every row cross the middle of the page");
+
+            // 한 마디짜리 악보: 한 쪽. 그림은 고른 이름 그대로 한 장이다.
+            hvd::Score oneBar;
+            oneBar.tempo = hvd::TempoMap (100.0, 0.0);
+            oneBar.numBars = 1;
+            oneBar.notes.push_back ({ 0, "kick", 1.0f, 0, {} });
+
+            scoresheet::Options sheetOptions;
+            sheetOptions.title = "one bar";
+            const auto onePdf = scoresheet::writePdf (oneBar, sheetOptions, root.getChildFile ("one bar.pdf"));
+            const auto onePng = scoresheet::writeImages (oneBar, sheetOptions, root.getChildFile ("one bar.png"));
+            const auto one = readSheetPdf (root.getChildFile ("one bar.pdf"));
+            expect (onePdf.error.isEmpty() && onePdf.numPages == 1 && onePdf.numRows == 1 && one.wellFormed && one.numPages == 1 && one.numImages == 1
+                        && onePng.error.isEmpty() && onePng.files.size() == 1 && juce::ImageFileFormat::loadFrom (root.getChildFile ("one bar.png")).getWidth() == 1240
+                        && ! root.getChildFile ("one bar-1.png").exists(),
+                    "a score of one bar is one page, and its picture keeps the name it was given");
+
+            // 쓸 수 없는 자리 (파일 아래)
+            const auto nowhere = pdfFile.getChildFile ("under a file.pdf");
+            expect (scoresheet::writePdf (oneBar, sheetOptions, nowhere).error.isNotEmpty()
+                        && scoresheet::writeImages (oneBar, sheetOptions, nowhere.withFileExtension ("png")).error.isNotEmpty() && pdfFile.existsAsFile(),
+                    "a place that cannot be written says so");
+        }
+
         page.scaleTempo (2.0);
         expect (std::abs (scores.getCurrent()->tempo.bpmAt (0.0) - 240.0) < 1.0e-6, "the double tempo button doubles the tempo of the score");
         page.scaleTempo (0.5);
@@ -1151,6 +1347,9 @@ bool checkScores (const juce::File& temp, juce::String& report)
         page.tick();
         expect (page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid() && ! page.getScoreView().isVisible(),
                 "the score page draws with no score chosen");
+        expect (session.exportScoreAsPdf (root.getChildFile ("none.pdf")).isNotEmpty() && session.exportScoreAsImages (root.getChildFile ("none.png")).isNotEmpty()
+                    && ! root.getChildFile ("none.pdf").exists() && ! root.getChildFile ("none.png").exists(),
+                "with no score chosen there is nothing to put on paper, and it says so");
         session.selectScore ("demo");
 
         PlayPage play (session);

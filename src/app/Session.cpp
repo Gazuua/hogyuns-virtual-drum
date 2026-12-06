@@ -13,6 +13,7 @@
 #include "SampleCache.h"
 #include "ScoreImport.h"
 #include "ScoreMidi.h"
+#include "ScoreSheet.h"
 #include "StartupTrace.h"
 #include "Text.h"
 #include "core/ScoreEdit.h"
@@ -1584,6 +1585,44 @@ juce::String Session::importScoreFromMidi (const juce::File& file, juce::String*
 
     const auto name = file.getFileNameWithoutExtension();
     return addScore (std::move (score), name);
+}
+
+namespace
+{
+
+/** 고른 악보를 종이 악보로 적는다. 제목은 악보의 이름, 한 줄의 마디 수와 음표 색은 악보 화면에서 고른 대로다. */
+juce::String exportSheet (const Session& session, const juce::File& file, bool asPdf, scoresheet::Result* made)
+{
+    const auto& scores = session.getScores();
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr)
+        return ko ("고른 악보가 없습니다");
+
+    scoresheet::Options options;
+    options.title = score->name.empty() ? scores.getCurrentName() : fromUtf8 (score->name);
+    options.barsPerRow = static_cast<int> (session.getSetting ("scoreBarsPerRow", 4));
+    options.coloured = static_cast<bool> (session.getSetting ("scoreColours", true));
+
+    auto result = asPdf ? scoresheet::writePdf (*score, options, file) : scoresheet::writeImages (*score, options, file);
+    const auto error = result.error;
+
+    if (made != nullptr)
+        *made = std::move (result);
+
+    return error;
+}
+
+} // namespace
+
+juce::String Session::exportScoreAsPdf (const juce::File& file, scoresheet::Result* made)
+{
+    return exportSheet (*this, file, true, made);
+}
+
+juce::String Session::exportScoreAsImages (const juce::File& file, scoresheet::Result* made)
+{
+    return exportSheet (*this, file, false, made);
 }
 
 void Session::setAutoplayVoices (hvd::ScoreVoices voices)

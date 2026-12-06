@@ -33,6 +33,8 @@
 #include "core/TrackPlayer.h"
 #include "core/TrackWaveform.h"
 
+namespace scoresheet { struct Result; }    // ScoreSheet.h
+
 /** 화면 뒤에서 돌아가는 프로그램 전체. 엔진, 오디오 출력, 키보드 입력, 킷과 키 배열 파일을 가지고 서로 잇는다.
 
     화면 쪽은 이 객체의 함수를 화면 스레드에서 부르고, 바뀐 것이 있으면 ChangeListener로 알림을 받는다.
@@ -366,6 +368,12 @@ public:
 
     /** 드럼 MIDI 파일을 새 악보로 들여와 고른다 (곡 없는 악보). 못 하면 이유를 돌려준다. note에는 알릴 것(모르는 음)이 담긴다. */
     juce::String importScoreFromMidi (const juce::File& file, juce::String* note = nullptr);
+
+    /** 지금 악보를 종이 악보(A4 세로)로 내보낸다: PDF 파일 하나, 또는 쪽마다 PNG 한 장 (여러 쪽이면 "<이름>-1.png" …).
+        한 줄의 마디 수와 음표 색은 악보 화면에서 고른 대로다 (설정의 "scoreBarsPerRow", "scoreColours").
+        못 하면 이유를 돌려준다. made에는 쪽 수와 쓴 파일들이 담긴다 (ScoreSheet.h). */
+    juce::String exportScoreAsPdf (const juce::File& file, scoresheet::Result* made = nullptr);
+    juce::String exportScoreAsImages (const juce::File& file, scoresheet::Result* made = nullptr);
 
     /** 자동연주가 대신 칠 악기 (hvd::ScoreVoice의 비트들, 설정의 "autoplayVoices"). 기본은 전부.
         킥만 고르면 킥은 드럼이 치고 나머지는 직접 친다. 받아 적는 동안의 자동연주도 따른다. 악보 영상은 늘 전부 친다. */

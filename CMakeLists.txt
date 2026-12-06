@@ -182,6 +182,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/ScoreMidi.cpp
     src/app/ScorePage.cpp
     src/app/ScorePlayer.cpp
+    src/app/ScoreSheet.cpp
     src/app/ScoreStore.cpp
     src/app/ScoreView.cpp
     src/app/RawKeyboard.cpp
