@@ -130,7 +130,7 @@ public:
     struct HeaderParts
     {
         juce::Rectangle<int> tabs, lamp, volume, slider, tempo, tap, metronome, settings;
-        bool valueBox = true, tapIcon = false;
+        bool valueBox = true, tapShort = false;    // tapShort: [탭 템포]를 [탭]으로 줄였다
     };
 
     HeaderParts getHeaderParts() const;
@@ -238,7 +238,7 @@ private:
     juce::TextButton tapButton;
     ui::SwitchChip metronomeChip;
     ui::IconButton settingsButton { ui::Icon::gear, {} };
-    bool tapIcon = false;
+    bool tapShort = false;    // [탭 템포]를 [탭]으로 줄였다
 
     // 상태 줄
     DocumentsLabel documentsLabel;

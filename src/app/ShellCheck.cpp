@@ -164,13 +164,25 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
             expect (overlaps.isEmpty(), label + ": the header parts do not overlap" + (overlaps.isEmpty() ? juce::String() : " (" + overlaps + ")"));
             expect (parts.lamp.getWidth() >= 125 && sliderLength >= 64,
                     label + ": the lamp keeps its words, " + juce::String (parts.lamp.getWidth()) + "px, volume slider " + juce::String (sliderLength) + "px"
-                        + (parts.valueBox ? juce::String() : ", no volume value") + (parts.tapIcon ? ", tap tempo as an icon" : ""));
+                        + (parts.valueBox ? juce::String() : ", no volume value") + (parts.tapShort ? ", tap tempo shortened" : ""));
 
             // 가운데에 두되, [■]가 붙어 넓으면 오른쪽 묶음에 groupGap(16)만큼 떨어져 멈춘다 ([■]는 화면이 정한다: ui::Page::canStopJob).
+            // 그렇게 밀려도 가운데에서 상태 등 폭의 절반보다 멀어지지 않는다.
             if (size.x == 1440)
-                expect ((std::abs (parts.lamp.getCentreX() - size.x / 2) <= 1 || parts.lamp.getRight() >= parts.volume.getX() - 17)
-                            && parts.valueBox && ! parts.tapIcon,
-                        label + ": the lamp sits in the middle (or as near as the right group lets it) and nothing is shortened");
+            {
+                const auto shift = std::abs (parts.lamp.getCentreX() - size.x / 2);
+                expect ((shift <= 1 || (parts.lamp.getRight() >= parts.volume.getX() - 17 && shift <= parts.lamp.getWidth() / 2))
+                            && parts.valueBox && ! parts.tapShort,
+                        label + ": the lamp sits in the middle (or as near as the right group lets it, " + juce::String (shift) + "px off) and nothing is shortened");
+            }
+        }
+
+        // 전체 음량 값 상자: 적은 글의 앞쪽 숫자만 읽는다 ("1,6"을 16으로 읽어 한도까지 키우지 않는다).
+        {
+            MasterGainSlider gain (session);
+            expect (std::abs (gain.getValueFromText (ko ("×1.60")) - 1.6) < 1.0e-9 && std::abs (gain.getValueFromText ("x2") - 2.0) < 1.0e-9
+                        && std::abs (gain.getValueFromText ("1,6") - 1.0) < 1.0e-9 && std::abs (gain.getValueFromText (" 1.25 ") - 1.25) < 1.0e-9,
+                    "the volume box reads the leading number of what is typed (1,6 is 1, not 16)");
         }
 
         // 메트로놈을 꺼도 고른 줄임은 그대로다 (상태 등이 뜨고 져도 같다).
@@ -179,7 +191,7 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
         main.previewJobs ({});
         main.resized();
         const auto after = main.getHeaderParts();
-        expect (after.valueBox == before.valueBox && after.tapIcon == before.tapIcon && after.tempo.getWidth() == before.tempo.getWidth()
+        expect (after.valueBox == before.valueBox && after.tapShort == before.tapShort && after.tempo.getWidth() == before.tempo.getWidth()
                     && after.slider.getWidth() == before.slider.getWidth() && after.lamp.isEmpty(),
                 "turning the metronome or the lamp off does not change how the header is shortened");
 

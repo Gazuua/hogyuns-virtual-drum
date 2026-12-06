@@ -34,10 +34,10 @@ constexpr int dotSize = 5, dotGap = 4;
 struct RightPlan
 {
     int slider;
-    bool valueBox, tapIcon, tapShown, bpmShown;
+    bool valueBox, tapShort, tapShown, bpmShown;
 };
 
-// 넓은 창부터: 음량 슬라이더를 줄이고, [탭 템포]를 아이콘으로, 음량 값을 빼고,
+// 넓은 창부터: 음량 슬라이더를 줄이고, [탭 템포]를 [탭]으로, 음량 값을 빼고,
 // 가장 좁으면(1000px쯤) [탭 템포]와 "BPM"도 뺀다 (탭 템포는 키 배열의 키로, 템포는 툴팁으로).
 // 슬라이더는 64px 아래로 줄이지 않는다 (0 ~ 3을 끌 길이가 남게).
 constexpr RightPlan rightPlans[] = { { 120, true, false, true, true },
@@ -944,6 +944,7 @@ void MainComponent::layoutHeader()
     // 오른쪽 묶음의 폭. 메트로놈 칩은 켜고 꺼도 박 점 자리가 늘 있다 (윗줄이 움직이지 않게).
     const auto bodyFont = ui::font (ui::type::body);
     const auto tapTextWidth = ui::textWidth (bodyFont, ko ("탭 템포")) + 24;
+    const auto tapShortWidth = juce::jmax (ui::size::control, ui::textWidth (bodyFont, ko ("탭")) + 20);
     const auto numberWidth = ui::textWidth (ui::numberFont (ui::type::number, true), "300") + 4;
     const auto bpmWidth = 3 + ui::textWidth (ui::numberFont (ui::type::small, true), "BPM") + 2;
     const auto tempoWidthOf = [&] (bool bpm) { return 2 + stepWidth + numberWidth + (bpm ? bpmWidth : 2) + stepWidth + 2; };
@@ -953,7 +954,7 @@ void MainComponent::layoutHeader()
     const auto widthOf = [&] (const RightPlan& plan, int metronomeWidth)
     {
         const auto volume = 16 + 6 + plan.slider + (plan.valueBox ? valueBoxWidth : 0);
-        const auto tap = plan.tapShown ? (plan.tapIcon ? ui::size::control : tapTextWidth) + ui::space::tight : 0;
+        const auto tap = plan.tapShown ? (plan.tapShort ? tapShortWidth : tapTextWidth) + ui::space::tight : 0;
         return volume + ui::space::medium + tempoWidthOf (plan.bpmShown) + tap + ui::space::small + metronomeWidth + 6 + ui::size::control;
     };
 
@@ -970,19 +971,10 @@ void MainComponent::layoutHeader()
         }
     }
 
-    tapIcon = plan.tapIcon;
+    // 좁으면 글을 줄인다 (아이콘만 두지 않는다: 초시계 아이콘은 악보 화면의 [박자 고치기]와 같아 헷갈린다).
+    tapShort = plan.tapShort;
     tapButton.setVisible (plan.tapShown);
-
-    if (tapIcon)
-    {
-        tapButton.setButtonText ({});
-        ui::setButtonIcon (tapButton, ui::Icon::tempo);
-    }
-    else
-    {
-        tapButton.setButtonText (ko ("탭 템포"));
-        ui::clearButtonIcon (tapButton);
-    }
+    tapButton.setButtonText (tapShort ? ko ("탭") : ko ("탭 템포"));
 
     // 오른쪽부터 놓는다.
     const auto centreY = headerBand.withTrimmedBottom (1).getCentreY();
@@ -999,7 +991,7 @@ void MainComponent::layoutHeader()
 
     if (plan.tapShown)
     {
-        place (tapButton, tapIcon ? ui::size::control : tapTextWidth);
+        place (tapButton, tapShort ? tapShortWidth : tapTextWidth);
         header.removeFromRight (ui::space::tight);
     }
     else
@@ -1078,7 +1070,7 @@ MainComponent::HeaderParts MainComponent::getHeaderParts() const
     parts.metronome = metronomeChip.getBounds();
     parts.settings = settingsButton.getBounds();
     parts.valueBox = masterSlider.getTextBoxPosition() != juce::Slider::NoTextBox;
-    parts.tapIcon = tapIcon;
+    parts.tapShort = tapShort;
     return parts;
 }
 
@@ -1163,7 +1155,7 @@ void MainComponent::updateTempoControls()
 
     // 키 배열이 정한 키를 툴팁에 적는다 ("탭 템포 (F1)").
     const auto mapping = session.getMapping();
-    const auto tapTip = shortcuts::withKey (ko ("탭 템포: 두 번 넘게 눌러 템포 정하기"), shortcuts::keymapKeyOf (mapping.get(), hvd::KeyAction::Type::tapTempo));
+    const auto tapTip = shortcuts::withKey (ko ("탭 템포 · 두 번 넘게 눌러 템포 정하기"), shortcuts::keymapKeyOf (mapping.get(), hvd::KeyAction::Type::tapTempo));
     const auto metronomeTip = shortcuts::withKey (ko ("메트로놈"), shortcuts::keymapKeyOf (mapping.get(), hvd::KeyAction::Type::metronome));
 
     if (tapButton.getTooltip() != tapTip)
