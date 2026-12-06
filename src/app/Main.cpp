@@ -647,15 +647,16 @@ bool checkKitLoading (const juce::File& kitFile, const juce::File& temp, juce::S
     return ok && sameAsFresh && changedSame && stats.unusedBytes <= sampleCacheUnusedBytes;
 }
 
-/** 440 Hz 사인파가 든 WAV 파일을 만든다. */
-bool writeSineWav (const juce::File& file, double seconds, double sampleRate)
+/** 440 Hz 사인파가 든 WAV 파일을 만든다. 크기는 levels의 값마다 secondsEach초씩 이어진다 (조용한 구간과 큰 구간이 있는 곡). */
+bool writeSineWav (const juce::File& file, std::initializer_list<float> levels, double secondsEach, double sampleRate)
 {
-    const auto frames = static_cast<int> (seconds * sampleRate);
+    const auto framesEach = juce::jmax (1, static_cast<int> (secondsEach * sampleRate));
+    const auto frames = framesEach * static_cast<int> (levels.size());
     juce::AudioBuffer<float> buffer (2, frames);
 
     for (int i = 0; i < frames; ++i)
     {
-        const auto value = 0.5f * static_cast<float> (std::sin (6.283185307179586 * 440.0 * i / sampleRate));
+        const auto value = levels.begin()[i / framesEach] * static_cast<float> (std::sin (6.283185307179586 * 440.0 * i / sampleRate));
         buffer.setSample (0, i, value);
         buffer.setSample (1, i, value);
     }
@@ -672,6 +673,12 @@ bool writeSineWav (const juce::File& file, double seconds, double sampleRate)
                                                                                      .withBitsPerSample (16));
 
     return writer != nullptr && writer->writeFromAudioSampleBuffer (buffer, 0, frames);
+}
+
+/** 크기가 고른(0.5) 사인파 WAV. */
+bool writeSineWav (const juce::File& file, double seconds, double sampleRate)
+{
+    return writeSineWav (file, { 0.5f }, seconds, sampleRate);
 }
 
 /** 믹서에서 음량을 0으로 내렸거나 세기 곡선이 0인 패드가 있어도 킷 재생 검사가 실패하지 않는지 (사용자가 고칠 수 있는 값이다). */
@@ -1362,6 +1369,231 @@ bool checkDrumless (const juce::File& temp, juce::String& report)
     // 반주 파일을 바로 열면 그대로 열린다 (옛 연주의 구간 연습).
     expect (session.loadTrack (backing).isEmpty() && session.isTrackDrumless() && session.getSongFile() == song,
             "a backing file opened directly plays as it is");
+
+    return ok;
+}
+
+/** 반주의 파형: 곡을 열면 만들어지고(조용한 구간과 큰 구간이 갈린다), 다른 곡이나 그 곡의 드럼 뺀 반주로 바꾸면 지금 트는 것의
+    파형이 되고, 곡을 닫으면 없어진다. 진행 막대가 그 파형을 그리는지도 본다. */
+bool checkTrackWaveform (const juce::File& temp, juce::String& report)
+{
+    report << "\n[track waveform]\n";
+    auto ok = true;
+
+    const auto expect = [&ok, &report] (bool condition, const char* what)
+    {
+        ok = ok && condition;
+        report << (condition ? "ok      " : "FAILED  ") << what << "\n";
+    };
+
+    const auto root = temp.getChildFile ("waveform");
+    const auto kitFolder = root.getChildFile ("kits").getChildFile ("default");
+    const auto keymapFile = root.getChildFile ("keymaps").getChildFile ("test.json");
+    const auto song = root.getChildFile ("music").getChildFile ("song.wav");
+    const auto other = root.getChildFile ("music").getChildFile ("other.wav");
+    const auto flat = root.getChildFile ("music").getChildFile ("flat.wav");
+    const auto backingsFolder = root.getChildFile ("backings");
+    const auto backing = backingsFolder.getChildFile (BackingLibrary::makeId (song) + ".backing.ogg");
+
+    kitFolder.getChildFile ("samples").createDirectory();
+    keymapFile.getParentDirectory().createDirectory();
+    song.getParentDirectory().createDirectory();
+    backingsFolder.createDirectory();
+
+    // 곡: 2초씩 조용하게(0.05), 크게(0.8), 무음. 그 곡의 드럼 뺀 반주로는 크기가 고른(0.25) 소리를 둔다.
+    auto written = writeSineWav (kitFolder.getChildFile ("samples").getChildFile ("kick.wav"), 0.2, 48000.0)
+                && kitFolder.getChildFile ("kit.json").replaceWithText (R"({"name": "small", "pads": [{"id": "kick", "name": "Kick", "samples": ["samples/kick.wav"]}]})")
+                && keymapFile.replaceWithText (R"({"name": "test", "tempo": 120, "bindings": [{"key": "Space", "pad": "kick", "velocity": 1.0}]})")
+                && writeSineWav (song, { 0.05f, 0.8f, 0.0f }, 2.0, 44100.0) && writeSineWav (other, 5.0, 44100.0)
+                && writeSineWav (flat, { 0.25f }, 6.0, 44100.0) && writeAsOgg (flat, backing);
+
+    {
+        auto* entry = new juce::DynamicObject();
+        entry->setProperty ("file", song.getFullPathName());
+        entry->setProperty ("size", song.getSize());
+        auto* index = new juce::DynamicObject();
+        index->setProperty (BackingLibrary::makeId (song), juce::var (entry));
+        written = written && backingsFolder.getChildFile ("index.json").replaceWithText (juce::JSON::toString (juce::var (index)));
+    }
+
+    expect (written, "a song with a quiet, a loud and a silent part, its backing, and another song are written");
+
+    Session::Options options;
+    options.dataRoot = root;
+    options.keymapFile = keymapFile;
+    options.rememberSettings = false;
+    options.startKeyboard = false;
+    options.backingsFolder = backingsFolder;
+
+    Session session (options);
+
+    // 곡의 from ~ to (0 ~ 1) 사이 칸들의 꼭대기 가운데 가장 작은 것과 큰 것
+    using Wave = std::shared_ptr<const hvd::TrackWaveform>;
+
+    const auto lowest = [] (const Wave& wave, double from, double to)
+    {
+        const auto count = static_cast<double> (wave->size());
+        return *std::min_element (wave->peaks.begin() + static_cast<int> (from * count), wave->peaks.begin() + static_cast<int> (to * count));
+    };
+
+    const auto highest = [] (const Wave& wave, double from, double to)
+    {
+        return hvd::TrackWaveform::highestBetween (wave->peaks, from, to);
+    };
+
+    const auto isSong = [&lowest, &highest] (const Wave& wave)
+    {
+        return wave != nullptr && wave->size() == 4000 && std::abs (wave->seconds - 6.0) < 0.01
+            && lowest (wave, 0.02, 0.31) > 0.04f && highest (wave, 0.02, 0.31) < 0.06f      // 조용한 구간
+            && lowest (wave, 0.36, 0.64) > 0.75f && highest (wave, 0.36, 0.64) < 0.81f      // 큰 구간
+            && highest (wave, 0.69, 0.98) == 0.0f                                           // 무음
+            && std::abs (wave->highestPeak - 0.8f) < 0.01f;
+    };
+
+    expect (session.getTrackWaveform() == nullptr, "no waveform while no track is open");
+
+    const auto opened = session.loadTrack (song).isEmpty();
+    const auto songWave = session.getTrackWaveform();
+    expect (opened && songWave != nullptr && songWave->size() == 4000 && std::abs (songWave->seconds - 6.0) < 0.01,
+            "opening a track makes its waveform");
+    expect (isSong (songWave), "the quiet, loud and silent parts are told apart");
+
+    if (songWave != nullptr)
+    {
+        auto levelsBelowPeaks = true;
+
+        for (std::size_t bin = 0; bin < songWave->size(); ++bin)
+            levelsBelowPeaks = levelsBelowPeaks && songWave->levels[bin] <= songWave->peaks[bin] + 1.0e-6f;
+
+        expect (levelsBelowPeaks && hvd::TrackWaveform::highestBetween (songWave->levels, 0.36, 0.64) > 0.4f, "the average level sits inside the peaks");
+    }
+
+    // 다른 곡을 열면 그 곡의 파형으로 바뀐다. 앞의 것은 들고 있는 쪽이 놓을 때까지 그대로다.
+    session.loadTrack (other);
+    const auto otherWave = session.getTrackWaveform();
+    expect (otherWave != nullptr && otherWave != songWave && std::abs (otherWave->seconds - 5.0) < 0.01
+                && lowest (otherWave, 0.0, 1.0) > 0.45f && highest (otherWave, 0.0, 1.0) < 0.51f && isSong (songWave),
+            "another track brings its own waveform");
+
+    // 드럼 빼기로 원곡과 반주를 바꿔 틀면 지금 트는 것의 파형이 된다.
+    session.loadTrack (song);
+    session.setDrumless (true);
+    session.poll();
+    const auto backingWave = session.getTrackWaveform();
+    expect (session.isTrackDrumless() && backingWave != nullptr && std::abs (backingWave->seconds - 6.0) < 0.05
+                && lowest (backingWave, 0.05, 0.95) > 0.2f && highest (backingWave, 0.05, 0.95) < 0.3f,
+            "swapping to the drumless backing shows the backing's waveform");
+
+    session.setDrumless (false);
+    expect (! session.isTrackDrumless() && session.getTrackWaveform() != backingWave && isSong (session.getTrackWaveform()),
+            "swapping back shows the song's again");
+
+    // 진행 막대: 큰 구간에서 파형이 높게, 조용한 구간에서 낮게 그려진다. 지나온 쪽과 남은 쪽은 색이 다르다.
+    // 그 곡의 악보(0.5초부터 2초마다 한 마디)도 두어 마디선이 파형 위에 함께 그려지게 한다.
+    // (곡의 길이는 오디오 스레드가 곡을 받아야 정해지므로, 장치 없이도 그려지게 여기서 준다.)
+    {
+        hvd::Score score;
+        score.tempo = hvd::TempoMap (120.0, 0.5);
+        score.songFile = song.getFullPathName().toStdString();
+        score.songSize = song.getSize();
+        score.numBars = 2;
+        session.addScore (std::move (score), "waveform");
+
+        TrackBar bar;
+        bar.setSize (600, 64);
+        bar.update (session);
+        bar.setState (0.0, 6.0, 0.0, 0.0, false);
+        auto image = bar.createComponentSnapshot (bar.getLocalBounds(), true, 1.0f);
+
+        const auto drawnIn = [&image] (int x)    // 그 세로줄에서 바탕과 다른 화소의 수
+        {
+            auto count = 0;
+
+            for (int y = 0; y < image.getHeight(); ++y)
+                count += image.getPixelAt (x, y) != ui::theme().surfaceSunken ? 1 : 0;
+
+            return count;
+        };
+
+        const auto quiet = drawnIn (100), loud = drawnIn (300), silent = drawnIn (500);
+        report << "bar columns drawn: quiet " << quiet << ", loud " << loud << ", silent " << silent << " of " << image.getHeight() << " px\n";
+        expect (bar.hasWaveform() && loud > 40 && quiet < loud / 4 && quiet >= silent && silent >= 1,
+                "the progress bar draws the waveform taller where the track is louder");
+        expect (session.isTrackOfScore() && drawnIn (50) == image.getHeight(), "the bar lines of the song's score are drawn over it");
+
+        bar.setState (3.0, 6.0, 0.0, 0.0, false);
+        image = bar.createComponentSnapshot (bar.getLocalBounds(), true, 1.0f);
+        expect (image.getPixelAt (260, 32) != image.getPixelAt (340, 32) && image.getPixelAt (260, 12) != image.getPixelAt (340, 12),
+                "the played side and the rest are drawn in different colours");
+
+        // 재생 중에는 재생선이 지나간 곳만 다시 그린다. 그곳만 다시 그린 그림이 통째로 그린 그림과 같아야 한다.
+        // 지나가는 곳에 파형의 큰 구간, 반복 구간의 시작(2.45초), 마디선(2.5초)이 다 들어 있다.
+        const auto sameImage = [] (const juce::Image& first, const juce::Image& second)
+        {
+            if (first.getBounds() != second.getBounds() || first.getFormat() != second.getFormat())
+                return false;
+
+            const juce::Image::BitmapData a (first, juce::Image::BitmapData::readOnly), b (second, juce::Image::BitmapData::readOnly);
+            const auto lineBytes = static_cast<std::size_t> (a.width) * static_cast<std::size_t> (a.pixelStride);
+
+            for (int y = 0; y < a.height; ++y)
+                if (std::memcmp (a.getLinePointer (y), b.getLinePointer (y), lineBytes) != 0)
+                    return false;
+
+            return true;
+        };
+
+        auto patchedRight = true;
+
+        for (const auto scale : { 1.0f, 1.25f, 1.5f, 2.0f })    // 화면 배율
+        {
+            bar.setState (2.4, 6.0, 2.45, 4.5, true);
+            auto patched = bar.createComponentSnapshot (bar.getLocalBounds(), true, scale);
+            const auto crossed = bar.areaBetween (2.4, 2.6);
+            bar.setState (2.6, 6.0, 2.45, 4.5, true);
+            const auto whole = bar.createComponentSnapshot (bar.getLocalBounds(), true, scale);
+            const auto changed = ! sameImage (patched, whole);
+
+            {
+                juce::Graphics g (patched);
+                g.addTransform (juce::AffineTransform::scale (scale));
+                g.reduceClipRegion (crossed);
+                bar.paintEntireComponent (g, true);
+            }
+
+            patchedRight = patchedRight && changed && crossed.getWidth() < 60 && sameImage (patched, whole);
+        }
+
+        expect (patchedRight, "repainting only what the playhead crossed gives the same picture as painting the bar whole");
+
+        // 그리는 데 걸리는 시간 (재생 중에는 재생선이 지나간 곳만 다시 그린다. 이것은 통째로 그릴 때다)
+        const auto paintStart = juce::Time::getMillisecondCounterHiRes();
+
+        for (int i = 0; i < 20; ++i)
+            image = bar.createComponentSnapshot (bar.getLocalBounds(), true, 1.0f);
+
+        report << "bar painted whole (600 x 64): " << juce::String ((juce::Time::getMillisecondCounterHiRes() - paintStart) / 20.0, 2) << " ms\n";
+
+        // 곡을 닫으면 파형도 없어진다.
+        session.unloadTrack();
+        bar.update (session);
+        expect (session.getTrackWaveform() == nullptr && ! bar.hasWaveform(), "closing the track clears the waveform");
+    }
+
+    // 파형을 만드는 데 걸리는 시간: 곡을 열 때 화면 스레드에서 곡을 한 번 훑는다 (곡 파일을 읽는 시간에 더해진다).
+    {
+        hvd::TrackData longTrack;
+        longTrack.samples.resize (static_cast<std::size_t> (240 * 44100) * 2);
+        auto seed = 12345u;
+
+        for (auto& sample : longTrack.samples)
+            sample = static_cast<std::int16_t> ((seed = seed * 1664525u + 1013904223u) >> 16);
+
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        const auto wave = hvd::makeTrackWaveform (longTrack);
+        report << "waveform of a 4 min track: " << juce::String (juce::Time::getMillisecondCounterHiRes() - start, 1) << " ms ("
+               << static_cast<int> (wave.size()) << " bins)\n";
+    }
 
     return ok;
 }
@@ -2573,6 +2805,7 @@ public:
         // --size <가로x세로>는 창 크기(기본 1120x760, 가장 작은 창은 1000x680).
         // --state <상태,상태>는 찍기 전에 만들 화면 상태다: tiles(연주 화면 타일 보기), edit(연주 화면의 배치 편집, 악보 화면의 편집), notice(문제 띠 한 줄), drumless(반주 화면의 [드럼 빼기]),
         // hover(악보를 고치는 중에 마우스를 빈 칸에 올린 모습).
+        // loop(--track의 곡에 구간 반복).
         // --score <demo|악보 파일>은 그 악보를 고른다. demo는 보기 악보이고 --track의 곡에 이어진다. 악보 파일은 사본을 쓰고,
         // --track을 주지 않으면 그 악보의 곡을 연다. 주지 않으면 악보가 없는 화면이다 (사용자의 악보 폴더는 읽지 않는다).
         if (const auto index = args.indexOf ("--screenshot"); index >= 0)
@@ -2904,6 +3137,7 @@ private:
         test->ok = checkBackups (test->temp, test->report) && test->ok;
         test->ok = checkBackingLibrary (test->temp, test->report) && test->ok;
         test->ok = checkDrumless (test->temp, test->report) && test->ok;
+        test->ok = checkTrackWaveform (test->temp, test->report) && test->ok;
         test->ok = checkScores (test->temp, test->report) && test->ok;
 
         // 4. 실제 화면 구성 요소로 킷, 키 배열, 오디오 장치를 연다
@@ -4127,6 +4361,8 @@ private:
                 done = (headless->getSession().setDrumless (true), true);    // --track으로 준 곡의 드럼 뺀 반주로 바꾼다 (없으면 만들기 시작한다)
             else if (state == "hover")
                 done = hoverOnScore (page);    // 악보를 고치는 중에 마우스를 빈 칸에 올린 모습 (놓일 음표와 악기 이름)
+            else if (auto& track = headless->getSession().getTrack(); state == "loop" && track.getLength() > 0.0)
+                done = (track.setLoop (track.getLength() * 0.25, track.getLength() * 0.45, true), true);    // 찍는 자리(3분의 1)를 걸친 구간을 반복한다
 
             if (! done)
             {

@@ -257,8 +257,9 @@ void TrackPage::resized()
     auto area = getLocalBounds();
 
     //==============================================================================
-    // 반주 (위쪽 전체 폭)
-    sections[0] = area.removeFromTop (236);
+    // 반주 (위쪽 전체 폭). 진행 막대는 파형이 읽히게 높이 둔다.
+    constexpr int barHeight = 64;
+    sections[0] = area.removeFromTop (206 + barHeight);
     auto track = sections[0].reduced (ui::space::large, ui::space::medium);
 
     auto row = track.removeFromTop (ui::space::control);
@@ -287,12 +288,12 @@ void TrackPage::resized()
         trackName.setBounds (row);
 
         track.removeFromTop (ui::space::medium);
-        row = track.removeFromTop (30);
-        playButton.setBounds (row.removeFromLeft (92));
+        row = track.removeFromTop (barHeight);
+        playButton.setBounds (row.removeFromLeft (92).withSizeKeepingCentre (92, 30));
         row.removeFromLeft (ui::space::small);
-        rewindButton.setBounds (row.removeFromLeft (84));
+        rewindButton.setBounds (row.removeFromLeft (84).withSizeKeepingCentre (84, 30));
         row.removeFromLeft (ui::space::medium);
-        bar.setBounds (row.reduced (0, 3));
+        bar.setBounds (row);
 
         track.removeFromTop (ui::space::medium);
         row = track.removeFromTop (46);

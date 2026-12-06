@@ -2059,6 +2059,9 @@ juce::String Session::setTrackFrom (const juce::File& file, bool keepPlace)
     if (data == nullptr)
         return error;
 
+    // 진행 막대에 그릴 파형. 곡을 한 번 훑는다 (4분짜리 곡에 12ms쯤). 아래에서 자리를 잇기 전에 만들어 둔다.
+    auto waveform = std::make_shared<const hvd::TrackWaveform> (hvd::makeTrackWaveform (*data));
+
     // 읽는 동안에도 앞의 곡은 흐른다. 바꾸는 순간의 자리에서 잇는다.
     const auto position = track.getPosition();
     const auto loopStart = track.getLoopStart(), loopEnd = track.getLoopEnd();
@@ -2082,6 +2085,7 @@ juce::String Session::setTrackFrom (const juce::File& file, bool keepPlace)
 
     ownedTracks.emplace_back (data.release());
     trackFile = file;
+    trackWaveform = std::move (waveform);
     sendChangeMessage();
     return {};
 }
@@ -2346,6 +2350,7 @@ void Session::unloadTrack()
     track.setPlaying (false);
     track.setTrack (nullptr);
     trackFile = juce::File();
+    trackWaveform.reset();
     drumlessProblem.clear();
     sendChangeMessage();
 }

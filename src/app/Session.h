@@ -31,6 +31,7 @@
 #include "core/ScoreQuantize.h"
 #include "core/SpscQueue.h"
 #include "core/TrackPlayer.h"
+#include "core/TrackWaveform.h"
 
 /** 화면 뒤에서 돌아가는 프로그램 전체. 엔진, 오디오 출력, 키보드 입력, 킷과 키 배열 파일을 가지고 서로 잇는다.
 
@@ -298,6 +299,9 @@ public:
 
     /** 지금 반주의 원곡 파일. 드럼 뺀 반주를 틀고 있어도 그 곡이다. 곡이 없으면 빈 File. */
     juce::File getSongFile() const                           { return backings.getOriginalFile (trackFile); }
+
+    /** 지금 틀고 있는 파일의 파형 (진행 막대의 바탕). 곡을 열거나 원곡과 드럼 뺀 반주를 바꿀 때 새로 만든다. 곡이 없으면 nullptr. */
+    const std::shared_ptr<const hvd::TrackWaveform>& getTrackWaveform() const noexcept    { return trackWaveform; }
 
     //==============================================================================
     // 드럼 빼기: 원곡 대신 그 곡의 드럼 뺀 반주(BackingLibrary)를 튼다. 고른 것은 설정("drumless")에 남아 다음에 여는 곡에도 쓴다.
@@ -603,6 +607,7 @@ private:
     // 반주
     std::vector<std::unique_ptr<const hvd::TrackData>> ownedTracks;
     juce::File trackFile;
+    std::shared_ptr<const hvd::TrackWaveform> trackWaveform;    // trackFile의 파형
     bool drumless = false;           // 드럼 뺀 반주로 틀기로 했는지 (설정의 "drumless")
     juce::String drumlessProblem;    // 지금 곡의 드럼 빼기가 되지 않은 까닭
 

@@ -33,7 +33,8 @@ void chooseAndLoad (Session&, std::unique_ptr<juce::FileChooser>& holder, std::f
 } // namespace transport
 
 //==============================================================================
-/** 반주의 재생 위치와 반복 구간을 보여 주는 막대. 클릭하거나 끌면 그 위치로 옮긴다. */
+/** 반주의 재생 위치와 반복 구간을 보여 주는 막대. 클릭하거나 끌면 그 위치로 옮긴다.
+    바탕에 곡의 파형을 그린다: 지나온 쪽은 진행 색, 남은 쪽은 옅은 무채색. 구간과 마디선은 그 위에 놓인다. */
 class TrackBar final : public juce::Component
 {
 public:
@@ -44,8 +45,16 @@ public:
     /** 재생기의 지금 상태로 맞춘다. */
     void update (const hvd::TrackPlayer&);
 
-    /** 재생기의 상태와 함께, 지금 곡이 고른 악보의 곡이면 그 악보의 마디선도 보인다 (박자가 곡에 맞게 놓였는지 눈으로 본다). */
+    /** 재생기의 상태와 함께 곡의 파형을 보이고, 지금 곡이 고른 악보의 곡이면 그 악보의 마디선도 보인다
+        (박자가 곡에 맞게 놓였는지 눈으로 본다). */
     void update (Session&);
+
+    /** 바탕에 그릴 파형. nullptr이면 그리지 않는다. */
+    void setWaveform (const std::shared_ptr<const hvd::TrackWaveform>& newWaveform);
+    bool hasWaveform() const noexcept    { return waveform != nullptr && waveform->size() > 0; }
+
+    /** 재생 위치가 from에서 to로 옮겨 갈 때 그림이 달라지는 곳. 자리만 바뀌면 setState가 이곳만 다시 그린다. */
+    juce::Rectangle<int> areaBetween (double fromSeconds, double toSeconds) const;
 
     std::function<void (double seconds)> onSeek;
 
@@ -55,6 +64,8 @@ public:
 
 private:
     void seekTo (const juce::MouseEvent& event);
+    float xOf (double seconds) const;
+    void drawWaveform (juce::Graphics&, float playheadX) const;
 
     double position = 0.0, length = 0.0, loopStart = 0.0, loopEnd = 0.0;
     bool loopEnabled = false;
@@ -62,6 +73,8 @@ private:
     std::vector<double> barSeconds;     // 마디가 시작하는 곡 안의 시각. 비어 있으면 마디선을 그리지 않는다
     std::uint32_t barsSerial = 0;       // 그 마디선을 만든 악보의 번호
     bool barsShown = false;
+
+    std::shared_ptr<const hvd::TrackWaveform> waveform;
 };
 
 //==============================================================================

@@ -71,18 +71,35 @@ TrackBar::TrackBar()
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
+float TrackBar::xOf (double seconds) const
+{
+    return length > 0.0 ? static_cast<float> (getWidth()) * static_cast<float> (juce::jlimit (0.0, 1.0, seconds / length)) : 0.0f;
+}
+
 void TrackBar::setState (double positionSeconds, double lengthSeconds, double loopStartSeconds, double loopEndSeconds, bool loopOn)
 {
-    if (positionSeconds == position && lengthSeconds == length && loopStartSeconds == loopStart
-        && loopEndSeconds == loopEnd && loopOn == loopEnabled)
+    const auto restSame = lengthSeconds == length && loopStartSeconds == loopStart && loopEndSeconds == loopEnd && loopOn == loopEnabled;
+
+    if (restSame && positionSeconds == position)
         return;
+
+    // 자리만 바뀌었으면 재생선이 지나간 곳만 다시 그린다 (재생 중에 파형과 마디선을 틱마다 통째로 그리지 않는다).
+    const auto crossed = restSame ? areaBetween (position, positionSeconds) : getLocalBounds();
 
     position = positionSeconds;
     length = lengthSeconds;
     loopStart = loopStartSeconds;
     loopEnd = loopEndSeconds;
     loopEnabled = loopOn;
-    repaint();
+    repaint (crossed);
+}
+
+juce::Rectangle<int> TrackBar::areaBetween (double fromSeconds, double toSeconds) const
+{
+    // 재생선(폭 2)과 그 가장자리의 번짐까지
+    const auto from = xOf (fromSeconds), to = xOf (toSeconds);
+    const auto left = juce::jmin (from, to) - 2.0f, right = juce::jmax (from, to) + 2.0f;
+    return juce::Rectangle<float> (left, 0.0f, right - left, static_cast<float> (getHeight())).getSmallestIntegerContainer();
 }
 
 void TrackBar::update (const hvd::TrackPlayer& track)
@@ -92,6 +109,8 @@ void TrackBar::update (const hvd::TrackPlayer& track)
 
 void TrackBar::update (Session& session)
 {
+    setWaveform (session.getTrackWaveform());
+
     // 마디선은 악보가 바뀌었을 때만 다시 센다.
     const auto* score = session.isTrackOfScore() ? session.getScores().getCurrent() : nullptr;
     const auto serial = session.getScores().getSerial();
@@ -117,38 +136,65 @@ void TrackBar::update (Session& session)
     update (session.getTrack());
 }
 
+void TrackBar::setWaveform (const std::shared_ptr<const hvd::TrackWaveform>& newWaveform)
+{
+    if (newWaveform == waveform)
+        return;
+
+    waveform = newWaveform;
+    repaint();
+}
+
 void TrackBar::paint (juce::Graphics& g)
 {
     const auto& t = ui::theme();
     const auto bounds = getLocalBounds().toFloat();
     const auto radius = juce::jmin (6.0f, t.controlRadius, bounds.getHeight() * 0.5f);
+
+    // 막대의 둥근 모양 밖으로는 아무것도 나가지 않는다 (끝에 닿은 구간과 파형).
+    juce::Path outline;
+    outline.addRoundedRectangle (bounds, radius);
+    g.reduceClipRegion (outline);
+
     g.setColour (t.surfaceSunken);
-    g.fillRoundedRectangle (bounds, radius);
+    g.fillRect (bounds);
 
     if (length <= 0.0)
         return;
 
-    const auto toX = [&bounds, this] (double seconds)
-    {
-        return bounds.getX() + bounds.getWidth() * static_cast<float> (juce::jlimit (0.0, 1.0, seconds / length));
-    };
+    const auto x = xOf (position);
+    const auto wave = hasWaveform();
+    const auto loop = loopEnd > loopStart ? juce::Rectangle<float> (xOf (loopStart), 0.0f, xOf (loopEnd) - xOf (loopStart), bounds.getHeight())
+                                          : juce::Rectangle<float>();
 
-    // 반복 구간
-    if (loopEnd > loopStart)
+    // 반복 구간의 바탕
+    if (! loop.isEmpty())
     {
-        g.setColour (t.accent.withAlpha (loopEnabled ? 0.35f : 0.15f));
-        g.fillRect (juce::Rectangle<float> (toX (loopStart), bounds.getY(), toX (loopEnd) - toX (loopStart), bounds.getHeight()));
+        g.setColour (t.accent.withAlpha (loopEnabled ? 0.30f : 0.13f));
+        g.fillRect (loop);
     }
 
-    // 지나온 부분
-    const auto x = toX (position);
-    g.setColour (t.info.withAlpha (0.35f));
-    g.fillRoundedRectangle (bounds.withRight (x), radius);
+    // 지나온 부분. 파형이 있으면 바탕은 옅게만 깔고 파형의 색으로 가른다.
+    g.setColour (t.info.withAlpha (wave ? 0.14f : 0.35f));
+    g.fillRect (bounds.withRight (x));
+
+    if (wave)
+        drawWaveform (g, x);
+
+    // 반복 구간의 테두리: 파형이 빽빽한 곳에서도 어디부터 어디까지인지 보인다.
+    if (! loop.isEmpty())
+    {
+        g.setColour (t.accent.withAlpha (loopEnabled ? 0.9f : 0.4f));
+        g.fillRect (loop.withHeight (juce::jmax (2.0f, bounds.getHeight() * 0.05f)));
+        g.fillRect (loop.withWidth (1.0f));
+        g.fillRect (loop.withLeft (loop.getRight() - 1.0f));
+    }
 
     // 악보의 마디선: 너무 촘촘하면 2, 4, 8마디마다. 네 번째마다(악보의 한 줄) 조금 진하게.
     if (barSeconds.size() > 1)
     {
-        const auto perBar = (toX (barSeconds.back()) - toX (barSeconds.front())) / static_cast<float> (barSeconds.size() - 1);
+        const auto perBar = (xOf (barSeconds.back()) - xOf (barSeconds.front())) / static_cast<float> (barSeconds.size() - 1);
+        const auto clip = g.getClipBounds().toFloat().expanded (1.0f, 0.0f);
         auto step = 1;
 
         while (perBar * static_cast<float> (step) < 4.0f && step < 64)
@@ -159,16 +205,91 @@ void TrackBar::paint (juce::Graphics& g)
             if (barSeconds[bar] < 0.0 || barSeconds[bar] > length)
                 continue;
 
+            const auto lineX = xOf (barSeconds[bar]);
+
+            if (lineX < clip.getX() || lineX > clip.getRight())    // 재생선이 지나간 곳만 다시 그릴 때
+                continue;
+
             const auto strong = (bar / static_cast<std::size_t> (step)) % 4 == 0;
             g.setColour (t.text.withAlpha (strong ? 0.34f : 0.16f));
-            g.fillRect (toX (barSeconds[bar]) - 0.5f, bounds.getY() + (strong ? 0.0f : bounds.getHeight() * 0.35f), 1.0f,
+            g.fillRect (lineX - 0.5f, strong ? 0.0f : bounds.getHeight() * 0.35f, 1.0f,
                         strong ? bounds.getHeight() : bounds.getHeight() * 0.65f);
         }
     }
 
     // 지금 위치
     g.setColour (t.text);
-    g.fillRect (x - 1.0f, bounds.getY(), 2.0f, bounds.getHeight());
+    g.fillRect (x - 1.0f, 0.0f, 2.0f, bounds.getHeight());
+}
+
+void TrackBar::drawWaveform (juce::Graphics& g, float playheadX) const
+{
+    const auto& t = ui::theme();
+    const auto width = static_cast<float> (getWidth()), height = static_cast<float> (getHeight());
+
+    // 다시 그릴 곳에만(양옆으로 한 줄씩 더), 실제 화소 한 줄마다 기둥 하나를 세운다.
+    const auto clip = g.getClipBounds().toFloat();
+    const auto step = 1.0f / juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const auto first = juce::jmax (0, static_cast<int> (std::floor (clip.getX() / step)) - 1);
+    const auto end = juce::jmin (static_cast<int> (std::ceil (width / step)), static_cast<int> (std::ceil (clip.getRight() / step)) + 1);
+
+    if (end <= first)
+        return;
+
+    // 곡에서 가장 큰 꼭대기가 막대의 높이(위아래 여백을 뺀)를 채운다.
+    const auto centre = height * 0.5f;
+    const auto reach = juce::jmax (1.0f, centre - juce::jmin (5.0f, height * 0.12f));
+    const auto gain = waveform->highestPeak > 0.0f ? reach / waveform->highestPeak : 0.0f;
+    const auto perColumn = static_cast<double> (step) / static_cast<double> (width);     // 기둥 하나가 덮는 곡의 비율
+    const auto split = juce::jlimit (first, end, juce::roundToInt (playheadX / step));   // 여기부터 남은 쪽
+    const auto xAt = [step] (int column) { return static_cast<float> (column) * step; };
+
+    // 한 겹(꼭대기 또는 평균 크기)의 from ~ to 기둥을 가운데 줄의 위아래로 마주 보게 이은 모양. least는 조용한 곳에도 남길 높이.
+    const auto shapeOf = [&] (const std::vector<float>& values, int from, int to, float least)
+    {
+        juce::Path shape;
+
+        if (to <= from)
+            return shape;
+
+        std::vector<float> reaches (static_cast<std::size_t> (to - from));
+
+        for (int column = from; column < to; ++column)
+            reaches[static_cast<std::size_t> (column - from)]
+                = juce::jmax (least, gain * hvd::TrackWaveform::highestBetween (values, column * perColumn, (column + 1) * perColumn));
+
+        shape.startNewSubPath (xAt (from), centre);
+
+        for (int column = from; column < to; ++column)    // 위쪽을 왼쪽에서 오른쪽으로
+        {
+            const auto top = centre - reaches[static_cast<std::size_t> (column - from)];
+            shape.lineTo (xAt (column), top);
+            shape.lineTo (xAt (column + 1), top);
+        }
+
+        for (int column = to; --column >= from;)          // 아래쪽을 되짚어
+        {
+            const auto bottom = centre + reaches[static_cast<std::size_t> (column - from)];
+            shape.lineTo (xAt (column + 1), bottom);
+            shape.lineTo (xAt (column), bottom);
+        }
+
+        shape.closeSubPath();
+        return shape;
+    };
+
+    // 꼭대기는 옅게, 평균 크기는 그 안에 진하게: 꼭대기가 눌린 곡도 큰 구간과 작은 구간이 갈려 보인다.
+    // 지나온 쪽은 진행 색, 남은 쪽은 무채색. 조용한 곳에는 가운데 줄이 남는다.
+    const auto fill = [&] (juce::Colour colour, float peakAlpha, float levelAlpha, int from, int to)
+    {
+        g.setColour (colour.withAlpha (peakAlpha));
+        g.fillPath (shapeOf (waveform->peaks, from, to, 0.5f));
+        g.setColour (colour.withAlpha (levelAlpha));
+        g.fillPath (shapeOf (waveform->levels, from, to, 0.0f));
+    };
+
+    fill (t.info, 0.30f, 0.62f, first, split);
+    fill (t.textFaint, 0.22f, 0.42f, split, end);
 }
 
 void TrackBar::seekTo (const juce::MouseEvent& event)
@@ -270,7 +391,7 @@ void TrackStrip::resized()
     row.removeFromLeft (ui::space::small);
     timeLabel.setBounds (row.removeFromRight (140));
     row.removeFromRight (ui::space::small);
-    bar.setBounds (row.withSizeKeepingCentre (row.getWidth(), 12));
+    bar.setBounds (row.withSizeKeepingCentre (row.getWidth(), 24));    // 파형이 읽히는 높이. 줄(28)보다 조금 낮다
 }
 
 void TrackStrip::paint (juce::Graphics& g)
