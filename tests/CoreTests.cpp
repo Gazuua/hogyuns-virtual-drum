@@ -4491,6 +4491,356 @@ void testTempoFit()
     }
 }
 
+/** 박자 찾기 검사에 쓰는 연주를 박 격자(truth) 위에 만든다: 박 번호로 적은 패턴을 그 격자의 시각에 놓고 흔든다. */
+struct PlayedOnGrid
+{
+    PlayedOnGrid (hvd::TempoMap truthToUse, double jitterMs, std::uint32_t seed)
+        : truth (std::move (truthToUse)), jitterSeconds (jitterMs * 0.001), state (seed)
+    {
+    }
+
+    /** 평균 0, 표준편차 1인 값: 고른 난수 넷을 더해 종 모양에 가깝게. */
+    double scatter()
+    {
+        auto sum = 0.0;
+
+        for (int i = 0; i < 4; ++i)
+        {
+            state = state * 1664525u + 1013904223u;
+            sum += static_cast<double> (state >> 8) / 16777216.0 - 0.5;
+        }
+
+        return sum * 1.7320508;    // 넷을 더한 것의 표준편차는 √(4/12)
+    }
+
+    void add (double beat, hvd::DrumPart part)
+    {
+        hits.push_back ({ truth.secondsAt (beat) + leanSeconds + jitterSeconds * scatter(), part });
+    }
+
+    hvd::TempoMap truth;
+    double jitterSeconds;          // 치는 때의 흔들림 (표준편차)
+    double leanSeconds = 0.0;      // 연주자가 그만큼 늦게 친다 (음수면 일찍)
+    std::uint32_t state;
+    std::vector<hvd::TempoFitHit> hits;
+};
+
+/** 네 박 마디 하나를 친다. firstBeat는 그 마디의 첫 박, bar는 몇째 마디인지 (네 마디마다 크래시로 시작하고 필인으로 끝난다).
+    style: 0 8비트, 1 16비트, 2 킥이 박마다(하이햇은 엇박), 3 하프타임, 4 엇박 킥과 4분음표 라이드, 5 셔플. */
+void playBarInFour (PlayedOnGrid& played, double firstBeat, int bar, int style)
+{
+    using hvd::DrumPart;
+    const auto add = [&] (double beats, DrumPart part) { played.add (firstBeat + beats, part); };
+    const auto opening = bar % 4 == 0, closing = bar % 4 == 3;
+    const auto until = closing ? 2.999 : 3.999;    // 필인이 있는 마디는 넷째 박의 심벌을 뺀다
+
+    if (opening)
+        add (0.0, DrumPart::crash);
+
+    switch (style)
+    {
+        case 0:
+        case 3:
+            for (auto at = opening ? 0.5 : 0.0; at < until; at += 0.5)
+                add (at, DrumPart::hihat);
+            break;
+
+        case 1:
+            for (auto at = opening ? 0.25 : 0.0; at < until; at += 0.25)
+                add (at, DrumPart::hihat);
+            break;
+
+        case 2:
+            for (auto at = 0.5; at < until; at += 1.0)
+                add (at, DrumPart::hihat);
+            break;
+
+        case 4:
+            for (auto at = opening ? 1.0 : 0.0; at < until; at += 1.0)
+                add (at, DrumPart::ride);
+            break;
+
+        default:
+            for (int beat = 0; beat < (closing ? 3 : 4); ++beat)
+            {
+                if (! (opening && beat == 0))
+                    add (beat, DrumPart::hihat);
+
+                add (beat + 2.0 / 3.0, DrumPart::hihat);
+            }
+            break;
+    }
+
+    switch (style)
+    {
+        case 0:
+            add (0.0, DrumPart::kick);
+            add (2.0, DrumPart::kick);
+            add (1.0, DrumPart::snare);
+
+            if (bar % 2 == 1)
+                add (2.5, DrumPart::kick);
+            break;
+
+        case 1:
+            add (0.0, DrumPart::kick);
+            add (1.75, DrumPart::kick);
+            add (2.0, DrumPart::kick);
+            add (1.0, DrumPart::snare);
+            break;
+
+        case 2:
+            for (int beat = 0; beat < 3; ++beat)
+                add (beat, DrumPart::kick);
+
+            add (1.0, DrumPart::snare);
+            break;
+
+        case 3:
+            add (0.0, DrumPart::kick);
+            add (2.0, DrumPart::snare);
+
+            if (bar % 2 == 1)
+                add (1.5, DrumPart::kick);
+            break;
+
+        case 4:
+            add (0.0, DrumPart::kick);
+            add (0.75, DrumPart::kick);
+            add (2.5, DrumPart::kick);
+            add (1.0, DrumPart::snare);
+            break;
+
+        default:
+            add (0.0, DrumPart::kick);
+            add (2.0, DrumPart::kick);
+            add (1.0, DrumPart::snare);
+
+            if (bar % 2 == 1)
+                add (1.0 + 2.0 / 3.0, DrumPart::kick);
+            break;
+    }
+
+    // 넷째 박: 스네어(하프타임이 아니면)와 킥(박마다 치는 패턴), 또는 필인
+    if (closing && style == 5)
+    {
+        add (3.0, DrumPart::snare);
+        add (3.0 + 1.0 / 3.0, DrumPart::tomHigh);
+        add (3.0 + 2.0 / 3.0, DrumPart::tomFloor);
+    }
+    else if (closing)
+    {
+        add (3.0, DrumPart::snare);
+        add (3.25, DrumPart::snare);
+        add (3.5, DrumPart::tomHigh);
+        add (3.75, DrumPart::tomFloor);
+    }
+    else
+    {
+        if (style != 3)
+            add (3.0, DrumPart::snare);
+
+        if (style == 2)
+            add (3.0, DrumPart::kick);
+    }
+}
+
+/** 세 박 마디 하나를 친다. style: 0 왈츠(킥 1, 스네어 2·3), 1 킥 1과 2의 엇박·스네어 3, 2 4분음표 라이드에 킥 1·스네어 3,
+    3 16분음표 하이햇에 킥 1·스네어 2·킥 3. */
+void playBarInThree (PlayedOnGrid& played, double firstBeat, int bar, int style)
+{
+    using hvd::DrumPart;
+    const auto add = [&] (double beats, DrumPart part) { played.add (firstBeat + beats, part); };
+    const auto opening = bar % 4 == 0, closing = bar % 4 == 3;
+    const auto until = closing ? 1.999 : 2.999;
+    const auto step = style == 2 ? 1.0 : style == 3 ? 0.25 : 0.5;
+
+    if (opening)
+        add (0.0, DrumPart::crash);
+
+    for (auto at = opening ? step : 0.0; at < until; at += step)
+        add (at, style == 2 ? DrumPart::ride : DrumPart::hihat);
+
+    add (0.0, DrumPart::kick);
+
+    if (style == 0 || style == 3)
+        add (1.0, DrumPart::snare);
+
+    if (style == 1)
+        add (1.5, DrumPart::kick);
+
+    if (closing)
+    {
+        // 필인: 셋째 박을 16분음표로
+        add (2.0, DrumPart::snare);
+        add (2.25, DrumPart::snare);
+        add (2.5, DrumPart::tomHigh);
+        add (2.75, DrumPart::tomFloor);
+    }
+    else
+    {
+        add (2.0, style == 3 ? DrumPart::kick : DrumPart::snare);
+    }
+}
+
+/** 찾은 격자의 박이 참값에서 얼마나 벗어나는지. */
+struct GridError
+{
+    double worstMs = 0.0, rmsMs = 0.0;
+    bool sameBars = true;    // 참값의 마디줄이 찾은 격자에서도 마디줄이다
+};
+
+/** truth의 박마다(firstBeat ~ lastBeat) 그 시각을 찾은 격자의 박 번호로 바꿔, 가장 가까운 박까지의 거리를 잰다.
+    찾은 격자의 박이 참값의 박과 같은 길이일 때 쓴다 (두 배·절반으로 찾았으면 엇박이 크게 벗어난 것으로 나온다). */
+GridError measureGrid (const hvd::TempoMap& found, const hvd::TempoMap& truth, int firstBeat, int lastBeat)
+{
+    GridError error;
+    auto squares = 0.0;
+
+    for (int beat = firstBeat; beat <= lastBeat; ++beat)
+    {
+        const auto seconds = truth.secondsAt (beat);
+        const auto place = found.beatAt (seconds);
+        const auto apart = std::abs (place - std::round (place)) * found.beatSecondsAt (seconds) * 1000.0;
+
+        error.worstMs = std::max (error.worstMs, apart);
+        squares += apart * apart;
+
+        if (beat % truth.beatsPerBar == 0)
+        {
+            const auto number = static_cast<long long> (std::llround (place));
+            error.sameBars = error.sameBars && found.beatsPerBar == truth.beatsPerBar && ((number % found.beatsPerBar) + found.beatsPerBar) % found.beatsPerBar == 0;
+        }
+    }
+
+    error.rmsMs = std::sqrt (squares / std::max (1, lastBeat - firstBeat + 1));
+    return error;
+}
+
+std::string describeFit (const hvd::TempoFit& fit, const GridError& error)
+{
+    char text[200];
+    const auto& anchors = fit.map.getAnchors();
+    auto slowest = fit.map.bpmAt (0.0), fastest = slowest;
+
+    for (const auto& anchor : anchors)
+    {
+        slowest = std::min (slowest, anchor.bpm);
+        fastest = std::max (fastest, anchor.bpm);
+    }
+
+    std::snprintf (text, sizeof (text), "%d/4, %d cells a beat, %d anchors %.2f ~ %.2f BPM, beats off by %.1f ms at worst (rms %.1f), median %.1f ms",
+                   fit.map.beatsPerBar, fit.division, static_cast<int> (anchors.size()), slowest, fastest, error.worstMs, error.rmsMs, fit.medianAbsMs);
+    return text;
+}
+
+void testTempoFitMeter()
+{
+    // 세 박 마디: 패턴 넷을 템포 셋으로, 18ms쯤 흔들어 60마디. 마디의 박 수, 템포, 마디줄을 모두 찾아야 한다.
+    for (int style = 0; style < 4; ++style)
+    {
+        for (const auto bpm : { 96.0, 132.0, 168.0 })
+        {
+            hvd::TempoMap truth (bpm, 0.8);
+            truth.beatsPerBar = 3;
+            PlayedOnGrid played (truth, 18.0, 500u + static_cast<std::uint32_t> (style * 10) + static_cast<std::uint32_t> (bpm));
+
+            for (int bar = 0; bar < 60; ++bar)
+                playBarInThree (played, bar * 3.0, bar, style);
+
+            const auto fit = hvd::fitTempo (played.hits);
+            const auto error = measureGrid (fit.map, truth, 0, 180);
+
+            CHECK (fit.found && fit.map.beatsPerBar == 3 && fit.division == 4 && fit.map.getAnchors().size() == 1);
+            CHECK (isNear (static_cast<float> (fit.map.bpmAt (0.0)), static_cast<float> (bpm), 0.05f));
+            CHECK (error.sameBars && error.worstMs < 8.0);
+
+            if (bpm == 132.0)
+                measure ("tempo fit, 3/4 style " + std::to_string (style) + " at 132 BPM: " + describeFit (fit, error));
+        }
+    }
+
+    // 네 박 마디는 세 박으로 읽히지 않는다: 패턴 여섯을 템포 셋으로.
+    for (int style = 0; style < 6; ++style)
+    {
+        for (const auto bpm : { 92.0, 126.0, 174.0 })
+        {
+            hvd::TempoMap truth (bpm, 1.3);
+            PlayedOnGrid played (truth, 20.0, 900u + static_cast<std::uint32_t> (style * 10) + static_cast<std::uint32_t> (bpm));
+
+            for (int bar = 0; bar < 64; ++bar)
+                playBarInFour (played, bar * 4.0, bar, style);
+
+            const auto fit = hvd::fitTempo (played.hits);
+            CHECK (fit.found && fit.map.beatsPerBar == 4);
+            CHECK (fit.division == (style == 5 ? 3 : 4) || (style == 5 && bpm > 150.0));    // 빠른 셔플은 셋잇단 자리가 흔들림에 묻힌다 (전부터 그렇다)
+
+            // 하프타임과 킥이 박마다 오는 패턴은 박이 두 배·절반으로 읽힐 수 있다 (전부터 그렇다). 나머지는 템포와 마디줄까지 본다.
+            if (style != 2 && style != 3)
+            {
+                const auto error = measureGrid (fit.map, truth, 0, 256);
+                CHECK (isNear (static_cast<float> (fit.map.bpmAt (0.0)), static_cast<float> (bpm), 0.05f));
+                CHECK (error.sameBars && error.worstMs < 8.0);
+            }
+        }
+    }
+
+    // 알고 있는 템포가 엉뚱한 박을 가리킬 때: 170 BPM의 8비트(칸은 8분음표)에 113.33 BPM(칸 셋이 한 박)을 주면,
+    // 그 박에는 아무것도 모이지 않고 칸 둘의 박에는 킥·스네어가 모이므로 따르지 않는다.
+    {
+        hvd::TempoMap truth (170.0, 1.3);
+        PlayedOnGrid played (truth, 18.0, 4141u);
+
+        for (int bar = 0; bar < 64; ++bar)
+            playBarInFour (played, bar * 4.0, bar, 0);
+
+        hvd::TempoFitOptions options;
+        options.hintBpm = 170.0 * 2.0 / 3.0;
+        const auto fit = hvd::fitTempo (played.hits, options);
+        const auto error = measureGrid (fit.map, truth, 0, 256);
+        CHECK (fit.found && fit.division == 4 && fit.map.beatsPerBar == 4 && isNear (static_cast<float> (fit.map.bpmAt (0.0)), 170.0f, 0.05f));
+        CHECK (error.sameBars && error.worstMs < 8.0);
+
+        // 셔플은 칸 셋이 한 박이 맞다: 그 템포를 주면 그대로 따른다.
+        hvd::TempoMap swung (126.0, 0.7);
+        PlayedOnGrid shuffled (swung, 18.0, 4142u);
+
+        for (int bar = 0; bar < 64; ++bar)
+            playBarInFour (shuffled, bar * 4.0, bar, 5);
+
+        options.hintBpm = 126.0;
+        const auto swing = hvd::fitTempo (shuffled.hits, options);
+        CHECK (swing.found && swing.division == 3 && swing.map.beatsPerBar == 4 && isNear (static_cast<float> (swing.map.bpmAt (0.0)), 126.0f, 0.05f));
+    }
+
+    // 6/8 느낌 (점4분음표 박에 8분음표 셋, 킥이 첫 박·스네어가 둘째 박): 세 박이 아니라 점4분음표가 박인 네 박 마디,
+    // 박을 셋으로 나눈 것으로 나온다 (6/8 두 마디가 한 마디).
+    {
+        hvd::TempoMap truth (88.0, 0.5);    // 박 = 점4분음표
+        PlayedOnGrid played (truth, 18.0, 4242u);
+
+        for (int bar = 0; bar < 96; ++bar)
+        {
+            const auto at = bar * 2.0;
+
+            for (int eighth = 0; eighth < 6; ++eighth)
+                played.add (at + eighth / 3.0, bar % 8 == 0 && eighth == 0 ? hvd::DrumPart::crash : hvd::DrumPart::hihat);
+
+            played.add (at, hvd::DrumPart::kick);
+            played.add (at + 1.0, hvd::DrumPart::snare);
+
+            if (bar % 2 == 1)
+                played.add (at + 2.0 / 3.0, hvd::DrumPart::kick);
+        }
+
+        const auto fit = hvd::fitTempo (played.hits);
+        const auto error = measureGrid (fit.map, truth, 0, 190);
+        CHECK (fit.found && fit.map.beatsPerBar == 4 && fit.division == 3);
+        CHECK (isNear (static_cast<float> (fit.map.bpmAt (0.0)), 88.0f, 0.05f) && error.worstMs < 8.0);
+        measure ("tempo fit, 6/8 at a dotted quarter of 88: " + describeFit (fit, error));
+    }
+}
+
 hvd::ScoreNote makeNote (std::int64_t tick, const char* pad, std::uint8_t flags = 0, int numExtras = 0)
 {
     hvd::ScoreNote note;
@@ -7153,6 +7503,7 @@ int hvd::runCoreTests (std::string& log)
         testPracticeStats,
         testTempoMap,
         testTempoFit,
+        testTempoFitMeter,
         testScoreModel,
         testQuantize,
         testQuantizeBeatCells,
