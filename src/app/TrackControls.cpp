@@ -151,10 +151,14 @@ void TrackBar::paint (juce::Graphics& g)
     const auto bounds = getLocalBounds().toFloat();
     const auto radius = juce::jmin (6.0f, t.controlRadius, bounds.getHeight() * 0.5f);
 
-    // 막대의 둥근 모양 밖으로는 아무것도 나가지 않는다 (끝에 닿은 구간과 파형).
-    juce::Path outline;
-    outline.addRoundedRectangle (bounds, radius);
-    g.reduceClipRegion (outline);
+    // 둥근 양 끝을 그릴 때는 막대의 모양으로 자른다 (끝에 닿은 구간과 파형이 모서리 밖으로 나가지 않게).
+    // 재생선이 지나간 가운데 토막만 다시 그릴 때는 자르지 않는다. 그 일은 틱마다 있고, 모양으로 자르기는 네모로 자르기보다 무겁다.
+    if (const auto clip = g.getClipBounds().toFloat(); clip.getX() < radius || clip.getRight() > bounds.getRight() - radius)
+    {
+        juce::Path outline;
+        outline.addRoundedRectangle (bounds, radius);
+        g.reduceClipRegion (outline);
+    }
 
     g.setColour (t.surfaceSunken);
     g.fillRect (bounds);

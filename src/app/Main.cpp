@@ -1527,7 +1527,7 @@ bool checkTrackWaveform (const juce::File& temp, juce::String& report)
                 "the played side and the rest are drawn in different colours");
 
         // 재생 중에는 재생선이 지나간 곳만 다시 그린다. 그곳만 다시 그린 그림이 통째로 그린 그림과 같아야 한다.
-        // 지나가는 곳에 파형의 큰 구간, 반복 구간의 시작(2.45초), 마디선(2.5초)이 다 들어 있다.
+        // 가운데(파형의 큰 구간, 반복 구간의 시작 2.45초, 마디선 2.5초가 든 곳)와 둥근 양 끝에서, 화면 배율마다 본다.
         const auto sameImage = [] (const juce::Image& first, const juce::Image& second)
         {
             if (first.getBounds() != second.getBounds() || first.getFormat() != second.getFormat())
@@ -1543,25 +1543,36 @@ bool checkTrackWaveform (const juce::File& temp, juce::String& report)
             return true;
         };
 
+        struct Move { double from, to; };
         auto patchedRight = true;
 
-        for (const auto scale : { 1.0f, 1.25f, 1.5f, 2.0f })    // 화면 배율
+        for (const auto scale : { 1.0f, 1.25f, 1.5f, 2.0f })
         {
-            bar.setState (2.4, 6.0, 2.45, 4.5, true);
-            auto patched = bar.createComponentSnapshot (bar.getLocalBounds(), true, scale);
-            const auto crossed = bar.areaBetween (2.4, 2.6);
-            bar.setState (2.6, 6.0, 2.45, 4.5, true);
-            const auto whole = bar.createComponentSnapshot (bar.getLocalBounds(), true, scale);
-            const auto changed = ! sameImage (patched, whole);
-
+            for (const auto move : { Move { 2.4, 2.6 }, Move { 0.0, 0.03 }, Move { 5.96, 6.0 } })
             {
-                juce::Graphics g (patched);
-                g.addTransform (juce::AffineTransform::scale (scale));
-                g.reduceClipRegion (crossed);
-                bar.paintEntireComponent (g, true);
-            }
+                bar.setState (move.from, 6.0, 2.45, 4.5, true);
+                auto patched = bar.createComponentSnapshot (bar.getLocalBounds(), true, scale);
+                const auto crossed = bar.areaBetween (move.from, move.to).getIntersection (bar.getLocalBounds());
+                bar.setState (move.to, 6.0, 2.45, 4.5, true);
+                const auto whole = bar.createComponentSnapshot (bar.getLocalBounds(), true, scale);
+                const auto changed = ! sameImage (patched, whole);
 
-            patchedRight = patchedRight && changed && crossed.getWidth() < 60 && sameImage (patched, whole);
+                // 창에서는 그 자리에 깔린 화면이 먼저 다시 그려진다. 여기서는 비운다.
+                patched.clear ((crossed.toFloat() * scale).getSmallestIntegerContainer());
+
+                {
+                    juce::Graphics g (patched);
+                    g.addTransform (juce::AffineTransform::scale (scale));
+                    g.reduceClipRegion (crossed);
+                    bar.paintEntireComponent (g, true);
+                }
+
+                if (! (changed && crossed.getWidth() < 60 && sameImage (patched, whole)))
+                {
+                    patchedRight = false;
+                    report << "not the same picture: scale " << scale << ", playhead from " << move.from << " s to " << move.to << " s\n";
+                }
+            }
         }
 
         expect (patchedRight, "repainting only what the playhead crossed gives the same picture as painting the bar whole");
