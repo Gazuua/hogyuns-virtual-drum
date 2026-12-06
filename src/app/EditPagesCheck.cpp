@@ -6,6 +6,7 @@
 #include "DocumentBar.h"
 #include "Documents.h"
 #include "KeyboardView.h"
+#include "KeysPage.h"
 #include "KitArt.h"
 #include "KitPage.h"
 #include "KitView.h"
@@ -544,6 +545,25 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
             const auto undone = bar->undo();
             session.sendSynchronousChangeMessage();
             expect (undone && session.getKeymapDocument().getNumBindings() == linesBefore, "undo on the keys page brings back a removed key action");
+
+            // [누른 키 따라가기]를 켠 동안에도 Ctrl+Z는 키 배열 화면의 되돌리기다 (쉬는 것은 F3 · Home · Esc 같은 앱 단축키뿐).
+            if (auto* keys = dynamic_cast<KeysPage*> (&keysPage))
+            {
+                const auto wasFollowing = keys->getFollowButton().getToggleState();
+                keys->getFollowButton().setToggleState (true, juce::dontSendNotification);
+                bar->checkFile();
+                session.getKeymapDocument().removeBinding (0);
+                session.markKeymapEdited();
+                const auto watching = keysPage.isWatchingKeys() && ! session.playsControlKeys();
+                main.keyPressed (juce::KeyPress ('z', juce::ModifierKeys::ctrlModifier, 0));
+                session.sendSynchronousChangeMessage();
+                expect (watching && session.getKeymapDocument().getNumBindings() == linesBefore, "Ctrl+Z undoes on the keys page while it follows pressed keys");
+                keys->getFollowButton().setToggleState (wasFollowing, juce::dontSendNotification);
+            }
+            else
+            {
+                expect (false, "the keys page is found");
+            }
         }
         else
         {
@@ -672,6 +692,49 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
         const auto late = root.getChildFile ("late.json");
         late.replaceWithText (R"json({ "pads": [ { "id": "kick", "name": "inner" } ], "name": "Late \"quoted\" (x)" })json");
         expect (readDocumentName (late) == "Late \"quoted\" (x)", "a document name after other names is read");
+    }
+
+    // 킷 화면의 [복제]가 끝나면 킷을 바꾸지 않아도(알림으로 넘어간 갈래) 킷 화면 목록에 새 킷이 있다.
+    // 킷을 다시 읽은 것이 아니므로 documentsSerial은 그대로다 (연주 화면이 그림을 다시 만들지 않는다).
+    // 다른 화면에 있는 동안 밖에서 더한 킷 폴더도 킷 화면을 열면 목록에 있다.
+    {
+        report << "\n[kit list after a copy]\n";
+        main.showPage (kitIndex);
+        auto* bar = findFirst<DocumentBar> (kitPage);
+        auto* combo = bar != nullptr ? findFirst<juce::ComboBox> (*bar) : nullptr;
+        const auto listed = [combo] (const juce::String& name)
+        {
+            if (combo != nullptr)
+                for (int i = 0; i < combo->getNumItems(); ++i)
+                    if (combo->getItemText (i) == name)
+                        return true;
+
+            return false;
+        };
+
+        const auto kitBefore = session.getKitFolderName();
+        const auto serialBefore = session.getDocumentsSerial();
+        const auto started = session.startKitCopy ("Listed copy").isEmpty();
+
+        for (int i = 0; i < 500 && session.isCopyingKit(); ++i)
+        {
+            juce::Thread::sleep (10);
+            session.poll();
+        }
+
+        session.sendSynchronousChangeMessage();
+        const auto notice = session.takeKitCopyNotice();    // 화면의 알림은 띄우지 않는다 (킷도 바꾸지 않은 채)
+        expect (started && notice.has_value() && notice->ok && listed ("Listed copy") && session.getKitFolderName() == kitBefore
+                    && session.getDocumentsSerial() == serialBefore,
+                "after a copy finishes on the kit page, the new kit is in its list without switching or reloading the kit");
+
+        main.showPage (mixerIndex);
+        const auto outside = root.getChildFile ("kits").getChildFile ("outside");
+        outside.createDirectory();
+        outside.getChildFile ("kit.json").replaceWithText (otherKitText.replace ("Other kit", "Outside kit"));
+        const auto hiddenStale = ! listed ("Outside kit");
+        main.showPage (kitIndex);
+        expect (hiddenStale && listed ("Outside kit"), "a kit folder added while the kit page was hidden is listed once it is shown");
     }
 
     return ok;

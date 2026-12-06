@@ -105,15 +105,20 @@ public:
         return height;
     }
 
-    /** 한 줄에 다 들어가지 않는 줄의 키 (검사용: 넘치면 끝이 줄임표로 잘린다). */
+    /** 한 줄에 다 들어가지 않는 줄의 키, 묶음 제목 (검사용: 넘치면 끝이 줄임표로 잘린다). */
     juce::StringArray getClippedRows() const
     {
         juce::StringArray clipped;
 
         for (const auto& row : rows)
+        {
             if (ui::textWidth (ui::numberFont (ui::type::body, true), row.keys) > keysWidth
                 || ui::textWidth (ui::font (ui::type::body), lineText (row)) > getWidth() - keysWidth)
                 clipped.add (row.keys);
+
+            if (titleWidth (row) + noteWidth (row) > getWidth())
+                clipped.addIfNotAlreadyThere (row.section);
+        }
 
         return clipped;
     }
@@ -129,10 +134,18 @@ public:
             if (row.section != section)
             {
                 section = row.section;
-                auto header = area.removeFromTop (sectionHeight);
+                auto header = area.removeFromTop (sectionHeight).withTrimmedTop (8);
                 g.setColour (t.muted);
-                g.setFont (ui::font (ui::type::caption, true));
-                g.drawText (section, header.withTrimmedTop (8), juce::Justification::centredLeft, false);
+                g.setFont (titleFont());
+                g.drawText (section, header, juce::Justification::centredLeft, false);
+
+                // 꼬리말: 제목 뒤에 옅게
+                if (row.sectionNote.isNotEmpty())
+                {
+                    g.setColour (t.faint);
+                    g.setFont (noteFont());
+                    g.drawText (noteText (row), header.withTrimmedLeft (titleWidth (row)), juce::Justification::centredLeft, false);
+                }
             }
 
             auto line = area.removeFromTop (rowHeight);
@@ -152,6 +165,12 @@ private:
     {
         return row.off ? row.what + ko ("  ·  꺼짐 (") + row.why + ")" : row.what;
     }
+
+    static juce::Font titleFont()    { return ui::font (ui::type::caption, true); }
+    static juce::Font noteFont()     { return ui::font (ui::type::caption); }
+    static juce::String noteText (const shortcuts::Row& row)    { return row.sectionNote.isEmpty() ? juce::String() : ui::separator() + row.sectionNote; }
+    static int titleWidth (const shortcuts::Row& row)           { return ui::textWidth (titleFont(), row.section); }
+    static int noteWidth (const shortcuts::Row& row)            { return row.sectionNote.isEmpty() ? 0 : ui::textWidth (noteFont(), noteText (row)); }
 
     static constexpr int rowHeight = 24, sectionHeight = 30, keysWidth = 170;
     std::vector<shortcuts::Row> rows;
@@ -1094,9 +1113,18 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     // 키 배열 화면의 [키 지정]이나 페달 등록이 키를 기다리는 동안에는 그 키가 지정될 키다 (입력 스레드가 받는다).
     // 단축키로도 쓰면 지정하면서 곡이 멈추거나 소리가 꺼진다. 입력 스레드가 키를 먼저 받아 기다림이 끝났을 수 있어
     // 끝난 뒤 잠깐(keysQuietUntil)도 쉰다.
-    // 키 배열 화면에서 [누른 키 따라가기]로 키를 살펴보는 동안도 같다 (F3을 눌러 보는 것만으로 곡이 멈추지 않게).
-    if (session.isKeyCaptureArmed() || session.isPedalLearning() || juce::Time::currentTimeMillis() < keysQuietUntil || page.isWatchingKeys())
+    if (session.isKeyCaptureArmed() || session.isPedalLearning() || juce::Time::currentTimeMillis() < keysQuietUntil)
         return true;
+
+    // 키 배열 화면에서 [누른 키 따라가기]로 키를 살펴보는 동안은 앱 단축키(F3 · Home · Esc 등)를 쉰다 (F3을 눌러 보는 것만으로 곡이 멈추지 않게).
+    // Ctrl을 누른 채 친 키(Ctrl+Z · Ctrl+Y)는 화면에 넘긴다 (Ctrl이 드럼 키이면 화면이 받지 않는다).
+    if (page.isWatchingKeys())
+    {
+        if (key.getModifiers().isCtrlDown())
+            page.shortcutPressed (key);
+
+        return true;
+    }
 
     // Esc는 보고 있는 화면에 먼저 넘긴다 (고른 마디 풀기, 편집 마치기, 고른 구간 풀기). 화면이 쓰지 않았으면 소리를 끈다.
     // Esc를 드럼 키로 쓰는 키 배열이면 아무것도 하지 않는다 (연주된다).
@@ -1425,19 +1453,29 @@ void MainComponent::noticeFinishedWork()
                 ui::showMessage (ko ("킷을 바꾸지 못했습니다"), error, ui::NoticeKind::warning);
         };
 
+        const auto done = ko ("킷을 복제했습니다 · ") + copied->text;
+
         if (! copied->ok)
         {
             ui::showMessage (ko ("킷을 복제하지 못했습니다"), copied->text, ui::NoticeKind::warning);
         }
-        else if (takesCopiedKitNow (*copied, currentPage == pageIndexFromName ("kit"), session.getKitFolderName()))
-        {
-            ui::notify (ko ("킷을 복제했습니다 · ") + copied->text, ui::NoticeKind::done);
-            switchTo (copied->folder);
-        }
         else
         {
-            ui::notify (ko ("킷을 복제했습니다 · ") + copied->text, ui::NoticeKind::done, ko ("바꾸기"),
-                        [switchTo, folder = copied->folder] { switchTo (folder); });
+            switch (copiedKitStepOf (*copied, currentPage, session.getKitFolderName()))
+            {
+                case CopiedKitStep::switchNow:
+                    ui::notify (done, ui::NoticeKind::done);
+                    switchTo (copied->folder);
+                    break;
+
+                case CopiedKitStep::tellOnly:
+                    ui::notify (done + ko (" · 킷 화면에서 고를 수 있습니다"), ui::NoticeKind::done);
+                    break;
+
+                case CopiedKitStep::offerSwitch:
+                    ui::notify (done, ui::NoticeKind::done, ko ("바꾸기"), [switchTo, folder = copied->folder] { switchTo (folder); });
+                    break;
+            }
         }
     }
 

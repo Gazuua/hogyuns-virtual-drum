@@ -518,9 +518,18 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
             "the kit page's copy runs in the background, one at a time, then names the copy and tells once, keeping the kit in use");
 
     // 바로 바꾸는 것은 킷 화면에서 기다리고 있고 복사한 킷이 아직 골라져 있을 때만. 아니면 알림의 [바꾸기]로.
-    expect (notice.has_value() && MainComponent::takesCopiedKitNow (*notice, true, source)
-                && ! MainComponent::takesCopiedKitNow (*notice, false, source) && ! MainComponent::takesCopiedKitNow (*notice, true, "another kit"),
+    // 연주 화면에서는 [바꾸기]도 달지 않는다 (알림이 보면대 머리줄 위에 떠, 연주 중에 잘못 눌러 킷이 바뀌지 않게).
+    using Step = MainComponent::CopiedKitStep;
+    const auto kitPage = MainComponent::pageIndexFromName ("kit");
+    const auto playPage = MainComponent::pageIndexFromName ("play");
+    const auto mixerPage = MainComponent::pageIndexFromName ("mixer");
+    expect (notice.has_value() && MainComponent::copiedKitStepOf (*notice, kitPage, source) == Step::switchNow
+                && MainComponent::copiedKitStepOf (*notice, mixerPage, source) == Step::offerSwitch
+                && MainComponent::copiedKitStepOf (*notice, kitPage, "another kit") == Step::offerSwitch,
             "a finished copy is switched to at once only on the kit page with its source still chosen, otherwise by the notice's button");
+    expect (notice.has_value() && MainComponent::copiedKitStepOf (*notice, playPage, source) == Step::tellOnly
+                && MainComponent::copiedKitStepOf (*notice, playPage, "another kit") == Step::tellOnly,
+            "on the play page the notice only tells, with no button to switch the kit while playing");
     expect (session.selectKit (notice.has_value() ? notice->folder : juce::String()).isEmpty() && session.getKitFolderName() == "small copy two"
                 && session.getKitDocument().getName() == "small copy two",
             "the notice's button switches to the copy");

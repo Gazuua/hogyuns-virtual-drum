@@ -188,8 +188,11 @@ void Session::finishKitCopy()
     }
 
     // 킷은 바꾸지 않는다 (복사하는 동안 연주하고 있을 수 있다). 바꾸기는 알림을 받은 화면이 정한다.
+    // 킷 목록만 늘었다고 알린다 (documentsSerial을 올리면 연주 화면이 그림을 다시 만든다).
     if (error.isNotEmpty())
         copying.deleteRecursively();
+    else
+        ++kitListSerial;
 
     kitCopyNotice = error.isEmpty() ? KitCopyNotice { kitCopyName, true, kitCopyFolder, kitCopySource } : KitCopyNotice { error, false, {}, {} };
     sendChangeMessage();

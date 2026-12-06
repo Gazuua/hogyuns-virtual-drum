@@ -178,12 +178,12 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
             }
         }
 
-        // 전체 음량 값 상자: 적은 글의 앞쪽 숫자만 읽는다 ("1,6"을 16으로 읽어 한도까지 키우지 않는다).
+        // 전체 음량 값 상자: 적은 글의 앞쪽 숫자만 읽고 쉼표는 소수점이다 ("1,6"을 16으로 읽어 한도까지 키우지 않는다).
         {
             MasterGainSlider gain (session);
             expect (std::abs (gain.getValueFromText (ko ("×1.60")) - 1.6) < 1.0e-9 && std::abs (gain.getValueFromText ("x2") - 2.0) < 1.0e-9
-                        && std::abs (gain.getValueFromText ("1,6") - 1.0) < 1.0e-9 && std::abs (gain.getValueFromText (" 1.25 ") - 1.25) < 1.0e-9,
-                    "the volume box reads the leading number of what is typed (1,6 is 1, not 16)");
+                        && std::abs (gain.getValueFromText ("1,6") - 1.6) < 1.0e-9 && std::abs (gain.getValueFromText (" 1.25 ") - 1.25) < 1.0e-9,
+                    "the volume box reads the leading number of what is typed, a comma as the decimal point (1,6 is 1.6, not 16)");
         }
 
         // 메트로놈을 꺼도 고른 줄임은 그대로다 (상태 등이 뜨고 져도 같다).
@@ -445,6 +445,8 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
         expect (ctrlSpaceRow != nullptr && ctrlSpaceRow->off == spaceIsDrum && (! spaceIsDrum || ctrlSpaceRow->why.isNotEmpty())
                     && f4Row == nullptr && arrowRow != nullptr && arrowRow->off == arrowsAreDrums && arrowsOff,
                 "the shortcut list shows keys that are off and why, and arrow keys bound to drums as off");
+        expect (ctrlSpaceRow != nullptr && ctrlSpaceRow->sectionNote.contains (ko ("따라가는 동안은 꺼짐")),
+                "the shortcut list notes that the keys anywhere rest while the keys page follows pressed keys");
 
         // 곡의 길이는 오디오 스레드가 곡을 받은 뒤에 알려진다. 장치가 열리지 않았으면 이 검사는 건너뛴다.
         const auto song = temp.getChildFile ("shell-song.wav");

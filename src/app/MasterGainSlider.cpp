@@ -48,8 +48,8 @@ juce::String MasterGainSlider::getTextFromValue (double value)
 
 double MasterGainSlider::getValueFromText (const juce::String& text)
 {
-    // 앞의 ×(또는 x)를 떼고 앞쪽 숫자만 읽는다: "×1.6"은 1.6, "1,6"은 1 (숫자를 이어 붙여 16으로 읽지 않는다).
-    return text.trim().trimCharactersAtStart (ko ("×xX ")).initialSectionContainingOnly ("0123456789.").getDoubleValue();
+    // 앞의 ×(또는 x)를 떼고 앞쪽 숫자만 읽는다: "×1.6"은 1.6. 쉼표는 소수점으로 읽는다: "1,6"도 1.6 (이어 붙여 16으로 읽지 않는다).
+    return text.trim().trimCharactersAtStart (ko ("×xX ")).replaceCharacter (',', '.').initialSectionContainingOnly ("0123456789.").getDoubleValue();
 }
 
 void MasterGainSlider::timerCallback()

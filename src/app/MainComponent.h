@@ -91,11 +91,18 @@ public:
     static int pageIndexFromName (const juce::String& name);
     static juce::String pageNameOf (int index);
 
-    /** 다른 스레드의 킷 복제가 끝났을 때 그 킷으로 바로 바꾸는지: 킷 화면에서 기다리고 있고 복사한 킷이 아직 골라져 있을 때만
-        (전처럼 복제한 킷을 고치게). 아니면 연주 중일 수 있어 알림의 [바꾸기]로 넘긴다. */
-    static bool takesCopiedKitNow (const Session::KitCopyNotice& copied, bool kitPageShown, const juce::String& currentKit)
+    /** 다른 스레드의 킷 복제가 끝났을 때 할 일.
+        switchNow: 킷 화면에서 기다리고 있고 복사한 킷이 아직 골라져 있으면 바로 바꾼다 (전처럼 복제한 킷을 고치게).
+        tellOnly: 연주 화면이면 [바꾸기] 없이 알리기만 한다. 알림이 보면대 머리줄 위에 떠, 그 자리를 누르려다 연주 중에 킷이 바뀌지 않게.
+        offerSwitch: 다른 화면에서는 알림의 [바꾸기]로 바꾼다. */
+    enum class CopiedKitStep { switchNow, offerSwitch, tellOnly };
+
+    static CopiedKitStep copiedKitStepOf (const Session::KitCopyNotice& copied, int page, const juce::String& currentKit)
     {
-        return copied.ok && kitPageShown && currentKit == copied.source;
+        if (copied.ok && page == pageIndexFromName ("kit") && currentKit == copied.source)
+            return CopiedKitStep::switchNow;
+
+        return page == pageIndexFromName ("play") ? CopiedKitStep::tellOnly : CopiedKitStep::offerSwitch;
     }
 
     void refreshStatus();

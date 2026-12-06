@@ -347,7 +347,8 @@ DocumentBar::Source KitPage::makeDocumentSource()
     source.select = [this] (const juce::String& name) { return session.selectKit (name); };
     source.label = [this] (const juce::String& folder) { return readDocumentName (session.getKitsFolder().getChildFile (folder).getChildFile ("kit.json")); };
     source.copyName = [this] { return session.getKitDocument().getName() + ko (" 사본"); };
-    // 샘플까지 복사해 몇 초에서 몇십 초 걸린다: 다른 스레드에서 하고 진행은 윗줄 상태 등에 (다 되면 그 킷으로 바뀐다)
+    // 샘플까지 복사해 몇 초에서 몇십 초 걸린다: 다른 스레드에서 하고 진행은 윗줄 상태 등에.
+    // 다 되면 이 화면에서 원본 킷을 고른 채 기다렸을 때만 그 킷으로 바뀐다. 아니면 알림으로 (MainComponent::copiedKitStepOf).
     source.duplicate = [this] (const juce::String& name) { return session.startKitCopy (name); };
     source.displayName = [this] { return session.getKitDocument().getName(); };
     source.renameNote = ko ("목록과 상태 줄에 보일 킷 이름을 적으세요. 폴더 이름은 그대로입니다.");
@@ -375,6 +376,9 @@ KitPage::~KitPage()
 
 void KitPage::pageShown()
 {
+    // 킷 목록은 보일 때마다 다시 읽는다 (밖에서 더한 킷 폴더도. 이름은 파일마다 기억해 두어 빠르다).
+    documents.refresh();
+
     if (stageStale)
         renderStage();
 
@@ -1158,6 +1162,7 @@ void KitPage::rebuild()
 {
     const juce::ScopedValueSetter<bool> guard (updating, true);
     shownDocuments = session.getDocumentsSerial();
+    shownKitList = session.getKitListSerial();
 
     documents.refresh();
 

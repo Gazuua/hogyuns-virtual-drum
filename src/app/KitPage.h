@@ -46,11 +46,19 @@ public:
     void showSampleFiles (bool shouldShow);
 
 private:
-    /** 킷이 바뀌었을 때만 다시 채운다. 반주나 영상 알림에 다시 채우면 고치던 값이 파일 값으로 돌아간다. */
+    /** 킷이 바뀌었을 때만 다시 채운다. 반주나 영상 알림에 다시 채우면 고치던 값이 파일 값으로 돌아간다.
+        킷 폴더만 늘었으면(복제가 끝남) 목록만 다시 읽는다. */
     void changeListenerCallback (juce::ChangeBroadcaster*) override
     {
         if (session.getDocumentsSerial() != shownDocuments)
+        {
             rebuild();
+        }
+        else if (session.getKitListSerial() != shownKitList)
+        {
+            shownKitList = session.getKitListSerial();
+            documents.refresh();
+        }
     }
 
     int getNumRows() override;
@@ -134,6 +142,7 @@ private:
 
     Session& session;
     std::uint32_t shownDocuments = 0;    // 마지막으로 다시 채운 때의 Session::getDocumentsSerial()
+    std::uint32_t shownKitList = 0;      // 마지막으로 목록을 읽은 때의 Session::getKitListSerial()
     DocumentBar documents;
     int selectedPad = 0;
     bool updating = false;

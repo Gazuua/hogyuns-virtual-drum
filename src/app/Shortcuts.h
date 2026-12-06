@@ -57,6 +57,7 @@ struct Row
     juce::String what;       // "반주 재생 · 멈춤"
     bool off = false;
     juce::String why;        // "드럼 키" ...
+    juce::String sectionNote;    // 묶음 제목 뒤에 옅게 붙는 꼬리말 (그 묶음의 줄마다 같은 글)
 };
 
 std::vector<Row> rows (const hvd::Mapping*);

@@ -238,12 +238,14 @@ std::vector<Row> rows (const hvd::Mapping* mapping)
     std::vector<Row> list;
 
     // 키마다 한 줄. 꺼진 키도 까닭과 함께 보인다.
+    // 키 배열 화면에서 [누른 키 따라가기]를 켠 동안은 모두 쉰다 (MainComponent::keyPressed): 묶음 제목 뒤에 적는다.
     const auto everywhere = ko ("어디서나");
+    const auto whileWatching = ko ("키 배열 화면에서 누른 키를 따라가는 동안은 꺼짐");
 
     for (const auto& def : keyDefs())
     {
         const auto why = whyOff (def, mapping);
-        list.push_back ({ everywhere, def.name, ko (whatOf (def.action)), why.isNotEmpty(), why });
+        list.push_back ({ everywhere, def.name, ko (whatOf (def.action)), why.isNotEmpty(), why, whileWatching });
     }
 
     // 키 배열이 정한 키 (키 배열 화면에서 바꾼다)
