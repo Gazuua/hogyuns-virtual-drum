@@ -10,7 +10,7 @@
 #include "Widgets.h"
 
 /** 윗줄 가운데 상태 등에 띄울 '돌아가는 일'. 세션을 한 번 읽은 것(Jobs)에서 띄울 하나를 고른다 (choose).
-    앞선 차례: 받아 적기 > 녹음 > MIDI 기록 > 녹화 > 영상 만들기 > 드럼 빼기 > 자동연주 > 다시 듣기.
+    앞선 차례: 받아 적기 > 녹음 > MIDI 기록 > 녹화 > 영상 만들기 > 드럼 빼기 > 킷 복제 > 자동연주 > 다시 듣기.
     여럿이 돌면 앞선 하나와 "+n"이고, 툴팁에 전부 적는다. 그 일을 멈출 버튼이 지금 화면에 없을 때만 [■]를 붙인다. */
 namespace statusjobs
 {
@@ -23,11 +23,12 @@ enum class Job
     videoMarking,       // 녹화 (누른 때부터 친 것을 영상으로)
     makingVideo,        // 영상 만드는 중
     makingBacking,      // 드럼 빼는 중
+    copyingKit,         // 킷 복제 중 (샘플까지 복사)
     autoplay,           // 자동연주
     takePlayback        // MIDI 기록 다시 듣기
 };
 
-inline constexpr int numJobs = 8;
+inline constexpr int numJobs = 9;
 
 /** 세션에서 읽은 지금 상태. */
 struct Jobs
@@ -44,6 +45,7 @@ struct Jobs
     double markSeconds = 0.0;
     float videoProgress = 0.0f;     // 0 ~ 1
     float backingProgress = -1.0f;  // 0 ~ 1, 모르면 음수
+    float kitCopyProgress = 0.0f;   // 0 ~ 1
     juce::String autoplayVoices;    // 자동연주가 대신 치는 악기 ("킥"). 전부면 빈 글
 
     bool is (Job job) const noexcept    { return running[static_cast<std::size_t> (job)]; }

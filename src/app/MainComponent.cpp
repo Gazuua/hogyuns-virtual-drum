@@ -1245,6 +1245,9 @@ statusjobs::Jobs MainComponent::readJobs()
         jobs.backingProgress = progress.fraction > 0.0f ? progress.fraction : -1.0f;
     }
 
+    jobs.set (Job::copyingKit, session.isCopyingKit());
+    jobs.kitCopyProgress = session.getKitCopyProgress();
+
     // 받아 적는 동안의 자동연주는 받아 적기에 딸린 것이라 따로 세지 않는다.
     jobs.set (Job::autoplay, session.isScoreAutoplaying() && ! session.isScoreRecording());
 
@@ -1346,6 +1349,10 @@ void MainComponent::stopLampJob()
         case Job::makingBacking:
             break;
 
+        case Job::copyingKit:
+            session.cancelKitCopy();
+            break;
+
         case Job::autoplay:
             session.stopScore();
             break;
@@ -1383,6 +1390,15 @@ void MainComponent::noticeFinishedWork()
                 ui::notify (ko ("영상을 만들었습니다 · ") + file.getFileName(), ui::NoticeKind::done, ko ("폴더 열기"), [file] { file.revealToUser(); });
             }
         }
+    }
+
+    // 킷 복제가 끝났다 (다른 스레드에서 복사하는 동안 화면은 상태 등에 진행을 보였다).
+    if (const auto copied = session.takeKitCopyNotice())
+    {
+        if (copied->ok)
+            ui::notify (ko ("킷을 복제했습니다 · ") + copied->text, ui::NoticeKind::done);
+        else
+            ui::showMessage (ko ("킷을 복제하지 못했습니다"), copied->text, ui::NoticeKind::warning);
     }
 
     // 받아 적기가 저절로 끝났는데(곡이 끝남) 악보를 만들지 못했으면 어느 화면에서든 알린다.

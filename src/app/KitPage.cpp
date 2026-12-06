@@ -347,11 +347,8 @@ DocumentBar::Source KitPage::makeDocumentSource()
     source.select = [this] (const juce::String& name) { return session.selectKit (name); };
     source.label = [this] (const juce::String& folder) { return readDocumentName (session.getKitsFolder().getChildFile (folder).getChildFile ("kit.json")); };
     source.copyName = [this] { return session.getKitDocument().getName() + ko (" 사본"); };
-    source.duplicate = [this] (const juce::String& name)
-    {
-        const ui::WaitCursor wait;    // 샘플까지 복사해 몇 초에서 몇십 초 걸린다
-        return session.duplicateKit (name);
-    };
+    // 샘플까지 복사해 몇 초에서 몇십 초 걸린다: 다른 스레드에서 하고 진행은 윗줄 상태 등에 (다 되면 그 킷으로 바뀐다)
+    source.duplicate = [this] (const juce::String& name) { return session.startKitCopy (name); };
     source.displayName = [this] { return session.getKitDocument().getName(); };
     source.renameNote = ko ("목록과 상태 줄에 보일 킷 이름을 적으세요. 폴더 이름은 그대로입니다.");
     source.rename = [this] (const juce::String& name)

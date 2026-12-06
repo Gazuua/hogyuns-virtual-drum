@@ -100,6 +100,9 @@ juce::String Session::selectKit (const juce::String& folderName)
 
 juce::String Session::duplicateKit (const juce::String& newName)
 {
+    if (kitCopier.isBusy())
+        return ko ("킷을 복제하는 중입니다");
+
     const auto folderName = toFileName (newName);
 
     if (folderName.isEmpty())
@@ -122,6 +125,74 @@ juce::String Session::duplicateKit (const juce::String& newName)
     }
 
     return selectKit (folderName);
+}
+
+juce::String Session::startKitCopy (const juce::String& newName)
+{
+    if (kitCopier.isBusy())
+        return ko ("킷을 복제하는 중입니다");
+
+    const auto folderName = toFileName (newName);
+
+    if (folderName.isEmpty())
+        return ko ("이름을 적어 주세요");
+
+    if (getKitsFolder().getChildFile (folderName).exists())
+        return ko ("같은 이름의 킷이 이미 있습니다: ") + folderName;
+
+    // duplicateKit과 같이 숨긴 폴더에 다 복사한 뒤 이름을 바꾼다 (도중에 꺼져도 반쯤 복사된 킷이 목록에 나오지 않는다).
+    const auto copying = getKitsFolder().getChildFile (".copying");
+    copying.deleteRecursively();
+
+    if (! copying.createDirectory() || ! kitCopier.start (kitFolder, copying))
+        return ko ("킷 폴더를 복사하지 못했습니다");
+
+    kitCopyName = newName.trim();
+    kitCopyFolder = folderName;
+    sendChangeMessage();
+    return {};
+}
+
+void Session::finishKitCopy()
+{
+    const auto result = kitCopier.takeResult();
+
+    if (! result.has_value())
+        return;
+
+    const auto copying = getKitsFolder().getChildFile (".copying");
+    const auto target = getKitsFolder().getChildFile (kitCopyFolder);
+
+    if (result->cancelled)
+    {
+        copying.deleteRecursively();
+        sendChangeMessage();
+        return;
+    }
+
+    auto error = result->error;
+
+    if (error.isEmpty())
+    {
+        KitDocument copy;
+
+        if (copy.load (copying.getChildFile ("kit.json")))
+        {
+            copy.setName (kitCopyName);
+            copy.save();
+        }
+
+        if (target.exists() || ! copying.moveFileTo (target))
+            error = ko ("킷 폴더를 옮기지 못했습니다");
+    }
+
+    if (error.isEmpty())
+        error = selectKit (kitCopyFolder);
+    else
+        copying.deleteRecursively();
+
+    kitCopyNotice = error.isEmpty() ? KitCopyNotice { kitCopyName, true } : KitCopyNotice { error, false };
+    sendChangeMessage();
 }
 
 juce::String Session::exportKit (const juce::File& zipFile) const

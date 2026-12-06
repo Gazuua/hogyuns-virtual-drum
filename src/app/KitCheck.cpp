@@ -495,6 +495,23 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
                 && kitsFolder.getChildFile ("small copy").getChildFile ("samples").getChildFile ("kick.wav").existsAsFile() && ! leftover.exists(),
             "a kit is copied whole under its name, and a half-done copy is not listed");
 
+    // 화면의 [복제]는 다른 스레드에서 복사한다 (화면이 멈추지 않는다). poll()이 마무리하고 그 킷으로 바꾸며 알림 글을 한 번 내준다.
+    const auto started = session.startKitCopy ("small copy two").isEmpty() && session.isCopyingKit();
+    const auto secondRefused = session.startKitCopy ("small copy three").isNotEmpty();
+
+    for (int i = 0; i < 500 && session.isCopyingKit(); ++i)
+    {
+        juce::Thread::sleep (10);
+        session.poll();
+    }
+
+    const auto notice = session.takeKitCopyNotice();
+    report << "copy in the background: notice " << (notice.has_value() ? notice->text : juce::String ("none")) << "\n";
+    expect (started && secondRefused && ! session.isCopyingKit() && notice.has_value() && notice->ok && session.getKitFolderName() == "small copy two"
+                && kitsFolder.getChildFile ("small copy two").getChildFile ("samples").getChildFile ("kick.wav").existsAsFile()
+                && session.getKitDocument().getName() == "small copy two" && ! session.takeKitCopyNotice().has_value(),
+            "the kit page's copy runs in the background, one at a time, then names the copy, switches to it and tells once");
+
     return ok;
 }
 

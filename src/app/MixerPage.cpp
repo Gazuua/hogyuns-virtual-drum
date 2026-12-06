@@ -321,8 +321,8 @@ public:
         panArea = panRow;
         sendArea = sendRow;
         // 값 글("L100", "100%")이 다 들어가는 만큼만 키운다. 값 글을 끌어도 돌므로 작아도 잡기 어렵지 않다.
-        const auto captionWidth = ui::textWidth (sendCaption.getFont(), "100%") + 2;
-        const auto knobSize = juce::jlimit (18, 24, panRow.getWidth() - captionWidth);
+        const auto valueWidth = ui::textWidth (sendCaption.getFont(), "100%") + 2;
+        const auto knobSize = juce::jlimit (18, 24, panRow.getWidth() - valueWidth);
         pan.setBounds (panRow.removeFromLeft (knobSize).withSizeKeepingCentre (knobSize, knobSize));
         panCaption.setBounds (panRow.withTrimmedLeft (1));
         send.setBounds (sendRow.removeFromLeft (knobSize).withSizeKeepingCentre (knobSize, knobSize));

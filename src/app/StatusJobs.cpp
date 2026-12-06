@@ -12,7 +12,7 @@ namespace
 using Kind = ui::StatusLamp::Kind;
 
 constexpr Job order[numJobs] = { Job::scoreRecording, Job::wavRecording, Job::takeRecording, Job::videoMarking,
-                                 Job::makingVideo, Job::makingBacking, Job::autoplay, Job::takePlayback };
+                                 Job::makingVideo, Job::makingBacking, Job::copyingKit, Job::autoplay, Job::takePlayback };
 
 juce::String percentOf (float fraction)
 {
@@ -78,6 +78,13 @@ ui::StatusLamp::State stateOf (Job job, const Jobs& jobs)
 
             return state;
 
+        case Job::copyingKit:
+            state.icon = ui::Icon::copy;
+            state.text = ko ("킷 복제 중");
+            state.tail = percentOf (jobs.kitCopyProgress);
+            state.progress = juce::jlimit (0.0f, 1.0f, jobs.kitCopyProgress);
+            return state;
+
         case Job::autoplay:
             state.icon = ui::Icon::play;
             state.text = ko ("자동연주 중");
@@ -103,6 +110,7 @@ juce::String stopTooltipOf (Job job)
         case Job::videoMarking:     return ko ("녹화 정지");
         case Job::makingVideo:      return ko ("영상 만들기 취소");
         case Job::makingBacking:    return {};
+        case Job::copyingKit:       return ko ("킷 복제 취소");
         case Job::autoplay:         return ko ("자동연주 멈춤");
         case Job::takePlayback:     return ko ("다시 듣기 멈춤");
     }

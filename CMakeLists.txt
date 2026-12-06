@@ -173,6 +173,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/KeyboardView.cpp
     src/app/KeysPage.cpp
     src/app/KitCheck.cpp
+    src/app/KitCopier.cpp
     src/app/KitLoader.cpp
     src/app/KitArt.cpp
     src/app/KitPage.cpp

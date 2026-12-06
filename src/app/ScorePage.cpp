@@ -1214,9 +1214,9 @@ void ScorePage::resized()
     layoutDocumentRow (area.removeFromTop (36));
     area.removeFromTop (ui::space::small + 2);
 
-    // 아래 줄: 반주 (연주 화면과 같은 자리)
-    trackStrip.setBounds (area.removeFromBottom (48).removeFromTop (ui::space::control));
-    area.removeFromBottom (ui::space::tight);
+    // 아래 줄: 반주 (연주 화면과 같은 띠: 높이 size::transport, 위로 8px)
+    trackStrip.setBounds (area.removeFromBottom (juce::jmin (ui::size::transport, area.getHeight() / 5)));
+    area.removeFromBottom (8);
 
     stand = area;
     layoutStand();

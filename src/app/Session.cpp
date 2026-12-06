@@ -184,6 +184,7 @@ void Session::poll()
     sessionLog.flushIfDue();
 
     backings.poll();
+    finishKitCopy();
 
     // 드럼 뺀 반주를 다 만들었거나 만들지 못했다.
     {

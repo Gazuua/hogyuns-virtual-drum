@@ -20,6 +20,7 @@
 #include "ScoreStore.h"
 #include "SessionLog.h"
 #include "TakeRecorder.h"
+#include "KitCopier.h"
 #include "KitLoader.h"
 #include "VideoExport.h"
 #include "core/Engine.h"
@@ -111,8 +112,24 @@ public:
     /** 다른 킷으로 바꾼다. 읽지 못하면 지금 킷을 그대로 두고 이유를 돌려준다. */
     juce::String selectKit (const juce::String& folderName);
 
-    /** 지금 킷을 통째로 복사해 새 킷을 만들고 그 킷으로 바꾼다. 실패하면 이유를 돌려준다. */
+    /** 지금 킷을 통째로 복사해 새 킷을 만들고 그 킷으로 바꾼다. 실패하면 이유를 돌려준다 (화면 스레드에서 끝까지 복사한다). */
     juce::String duplicateKit (const juce::String& newName);
+
+    /** 같은 복제를 다른 스레드에서 한다 (샘플까지 복사해 몇십 초 걸려도 화면이 멈추지 않는다. 진행은 상태 등).
+        다 되면 poll()이 새 이름을 적고 그 킷으로 바꾸고, 알림 글을 takeKitCopyNotice로 한 번 내준다. 시작하지 못하면 이유를 돌려준다. */
+    juce::String startKitCopy (const juce::String& newName);
+    bool isCopyingKit() const noexcept                        { return kitCopier.isBusy(); }
+    float getKitCopyProgress() const noexcept                 { return kitCopier.getProgress(); }
+    void cancelKitCopy() noexcept                             { kitCopier.cancel(); }
+
+    /** 끝난 복제의 알림 (한 번만): 다 됐으면 ok와 킷 이름, 못 했으면 까닭. 취소했으면 없다. */
+    struct KitCopyNotice
+    {
+        juce::String text;
+        bool ok = false;
+    };
+
+    std::optional<KitCopyNotice> takeKitCopyNotice()          { return std::exchange (kitCopyNotice, std::nullopt); }
 
     /** 지금 킷을 ZIP 파일 하나로 내보낸다 / ZIP 파일에서 킷을 가져와 그 킷으로 바꾼다. */
     juce::String exportKit (const juce::File& zipFile) const;
@@ -699,6 +716,12 @@ private:
     std::uint64_t recordingPassKey = 0;     // 그 토막의 표: 반주의 요청 번호와 바퀴 수, 곡 없이 칠 때는 시작한 횟수
     double recordingCommittedAt = 0.0;      // 마지막으로 얹은 때 (ms)
     juce::String recordingMessage;
+
+    // 다른 스레드의 킷 복제 (startKitCopy). 마무리는 poll()의 finishKitCopy.
+    void finishKitCopy();
+    KitCopier kitCopier;
+    juce::String kitCopyName, kitCopyFolder;
+    std::optional<KitCopyNotice> kitCopyNotice;
     double recordingIgnoreBefore = 0.0;     // 카운트인 중에 이 시각(악보의 시각)보다 앞에서 친 것은 적지 않는다
     bool recordingTrimBars = false;         // 빈 악보에 받아 적었다: 마칠 때 마디 수를 친 데까지로 줄인다
 
