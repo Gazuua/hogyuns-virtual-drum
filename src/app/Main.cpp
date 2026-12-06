@@ -15,6 +15,7 @@
 #include "ScoreCheck.h"
 #include "ScoreFile.h"
 #include "ScorePage.h"
+#include "ScoreSheet.h"
 #include "SfzImport.h"
 #include "StartupTrace.h"
 #include "Text.h"
@@ -66,7 +67,8 @@ juce::File findDataRoot (bool* found = nullptr)
 }
 
 /** 창 없이(--mousecheck는 작은 검사 창으로) 한 가지 일만 하고 끝나는 도구·검사 옵션. */
-constexpr const char* toolOptions[] = { "--loudness", "--video", "--makescore", "--scorevideo", "--coretests", "--mousecheck", "--selftest", "--screenshot" };
+constexpr const char* toolOptions[] = { "--loudness", "--video", "--makescore", "--scorevideo", "--scoresheet", "--coretests", "--mousecheck", "--selftest",
+                                        "--screenshot" };
 
 /** 평소처럼 켤 때도 쓰는 옵션. */
 constexpr const char* windowOptions[] = { "--theme", "--keymap" };
@@ -2638,6 +2640,16 @@ public:
             return;
         }
 
+        // --scoresheet <보고서> --out <PDF 또는 PNG 파일> [--score <demo|악보 파일>] [--per-row <한 줄 마디 수>] [--plain]:
+        // 악보를 종이 악보로 내보낸다 (악보 화면 ⋯ 메뉴의 [내보내기]와 같은 길). 파일 이름이 .pdf면 PDF, 아니면 쪽마다 PNG 한 장.
+        // --score를 주지 않으면 보기 악보. --plain은 음표 머리를 색 없이. 사용자의 악보 폴더와 설정은 읽지 않는다.
+        if (const auto index = args.indexOf ("--scoresheet"); index >= 0)
+        {
+            const auto valueOf = [&args] (const char* name) { const auto at = args.indexOf (name); return at >= 0 ? args[at + 1] : juce::String(); };
+            makeScoreSheet (args[index + 1], resolvePath (valueOf ("--out")), valueOf ("--score"), valueOf ("--per-row").getIntValue(), args.contains ("--plain"));
+            return;
+        }
+
         // --video <보고서> --out <MP4> [--log <연주 로그>] [--take <번호>] [--from <초>] [--to <초>] [--size <가로x세로>] [--fps <30|60>]:
         // 연주 로그의 한 구간을 영상으로 만든다 (VideoExport.h). --take는 그 로그에서 곡에 맞춰 친 연주의 번호(1부터, 오래된 것부터),
         // --from과 --to는 로그의 시각(t)이다. 로그를 주지 않으면 가장 최근 것.
@@ -4350,6 +4362,75 @@ private:
         screenshotScores.deleteRecursively();
         setApplicationReturnValue (exitCode);
         quit();
+    }
+
+    /** --scoresheet: 창 없이 세션을 열어 악보 하나를 종이 악보(PDF나 PNG)로 내보내고 끝낸다. 악보는 임시 폴더에 둔다. */
+    void makeScoreSheet (const juce::String& reportPath, const juce::File& output, const juce::String& scoreArgument, int barsPerRow, bool plain)
+    {
+        auto options = headlessOptions();
+        screenshotScores = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                               .getChildFile ("hvd-score-sheet-scores-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()));
+        options.scoresFolder = screenshotScores;
+
+        headless = std::make_unique<MainComponent> (options);
+        auto& session = headless->getSession();
+        session.getAudio().setOutputMuted (true);
+
+        // 악보 화면에서 고르는 것들. 이 실행의 설정은 파일에 남지 않는다.
+        if (barsPerRow > 0)
+            session.setSetting ("scoreBarsPerRow", barsPerRow);
+
+        session.setSetting ("scoreColours", ! plain);
+
+        hvd::Score score;
+        juce::String failure;
+
+        if (scoreArgument.isEmpty() || scoreArgument == "demo")
+            score = makeDemoScore ({});
+        else if (! readScoreFile (resolvePath (scoreArgument), score))
+            failure = "score not read: " + scoreArgument;
+
+        const auto numBars = score.barCount();
+
+        if (failure.isEmpty() && (output == juce::File() || output.isDirectory()))
+            failure = "no file to write (is --out given, and is it a file name?)";
+
+        if (failure.isEmpty())
+            failure = session.addScore (std::move (score), "sheet");
+
+        scoresheet::Result made;
+        const auto began = juce::Time::getMillisecondCounterHiRes();
+
+        if (failure.isEmpty())
+            failure = output.hasFileExtension ("pdf") ? session.exportScoreAsPdf (output, &made) : session.exportScoreAsImages (output, &made);
+
+        const auto seconds = (juce::Time::getMillisecondCounterHiRes() - began) / 1000.0;
+        juce::String report;
+
+        if (failure.isNotEmpty())
+        {
+            report << "FAILED: " << failure << "\n";
+        }
+        else
+        {
+            const auto layout = scoresheet::layoutFor (numBars, static_cast<int> (session.getSetting ("scoreBarsPerRow", 4)));
+            juce::StringArray rowsOnPages;
+
+            for (const auto& page : layout.pages)
+                rowsOnPages.add (juce::String (page.numRows));
+
+            report << numBars << " bars, " << layout.barsPerRow << " to a row, " << (plain ? "plain" : "coloured") << " heads\n"
+                   << "pages " << made.numPages << ", rows " << made.numRows << " (" << rowsOnPages.joinIntoString (", ") << "), row height "
+                   << juce::String (layout.rowHeight * 0.254f, 1) << " mm, drawn at " << juce::String (layout.scale, 3) << "x\n";
+
+            for (const auto& file : made.files)
+                report << "file " << file.getFileName() << " " << juce::String (static_cast<double> (file.getSize()) / 1024.0, 1) << " KB\n";
+
+            report << "made in " << juce::String (seconds, 2) << " s\nALL OK\n";
+        }
+
+        writeReport (reportPath, report);
+        finishScoreVideo (failure.isEmpty() ? 0 : 1);
     }
 
     /** --screenshot --state의 상태를 만든다. 화면의 단추를 누른 것과 같은 길이다. 못 만든 것이 있으면 종료 코드가 1이다. */
