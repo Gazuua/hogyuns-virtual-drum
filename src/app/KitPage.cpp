@@ -1,13 +1,26 @@
 #include "KitPage.h"
 
+#include "KitLayout.h"
 #include "SfzImport.h"
+#include "core/KeyCode.h"
+#include "core/PadKinds.h"
 
 namespace
 {
 
-constexpr int listWidth = 250;
 constexpr int captionHeight = 20;       // 조절 항목의 이름 줄
-constexpr int valueBoxWidth = 72;       // 슬라이더 값 상자 ("가운데", "+1.5 반음")
+constexpr int valueBoxWidth = 72;       // 슬라이더 값 상자 ("×1.00", "+1.5 반음")
+constexpr int cardGap = 12;             // 카드 사이
+constexpr int headerHeight = 40;        // 오른쪽 칸의 머리줄
+constexpr int dropHeight = 44;          // 끌어 놓는 자리
+constexpr int arrowWidth = 40;          // 소리 넘기기 ‹ ›
+constexpr int stageWidth = 960, stageHeight = 480;    // 무대 미리보기를 그리는 그림의 크기
+
+// 카드 높이: 보통 / 줄였을 때
+constexpr int soundFull = 204, soundCompact = 150;
+constexpr int controlsFull = 152, controlsCompact = 100;
+constexpr int mixerHeight = 48;
+constexpr int samplesWithLayers = 108, samplesRow = 48;
 
 /** 피치 값을 "0 반음", "+1.5 반음", "-2 반음" 꼴로. */
 juce::String pitchText (double value)
@@ -23,8 +36,108 @@ juce::String pitchText (double value)
     return (value > 0.05 ? "+" : "") + text + ko (" 반음");
 }
 
+/** 팬을 말로: "가운데", "왼쪽 20", "오른쪽 100". */
+juce::String panWords (double pan)
+{
+    const auto percent = juce::roundToInt (pan * 100.0);
+
+    if (percent == 0)
+        return ko ("가운데");
+
+    return (percent < 0 ? ko ("왼쪽 ") : ko ("오른쪽 ")) + juce::String (std::abs (percent));
+}
+
+/** 목록을 나누는 악기 묶음. 크래시와 차이나는 한 묶음이다. */
+int groupOf (const juce::String& padId)
+{
+    const auto instrument = hvd::instrumentOfPad (padId.toStdString());
+    return instrument == hvd::Instrument::china ? static_cast<int> (hvd::Instrument::crash) : static_cast<int> (instrument);
+}
+
+/** 카드: card 면, 1px line 테두리, 반경 10. */
+void fillCard (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    if (area.isEmpty())
+        return;
+
+    const auto& t = ui::theme();
+    g.setColour (t.card);
+    g.fillRoundedRectangle (area.toFloat(), t.radius.card);
+    g.setColour (t.line);
+    g.drawRoundedRectangle (area.toFloat().reduced (0.5f), t.radius.card, 1.0f);
+}
+
+/** 키 이름표 하나 (field 면 + 테두리, 11px 굵게). 그린 폭을 돌려준다. */
+int drawKeyChip (juce::Graphics& g, const juce::String& text, int x, int centreY, juce::Colour fill, juce::Colour edge, juce::Colour ink)
+{
+    const auto f = ui::font (ui::type::small, true);
+    const auto width = ui::textWidth (f, text) + 12;
+    const auto chip = juce::Rectangle<float> (static_cast<float> (x), static_cast<float> (centreY) - 10.0f, static_cast<float> (width), 20.0f);
+
+    g.setColour (fill);
+    g.fillRoundedRectangle (chip, 5.0f);
+    g.setColour (edge);
+    g.drawRoundedRectangle (chip.reduced (0.5f), 5.0f, 1.0f);
+    g.setColour (ink);
+    g.setFont (f);
+    g.drawText (text, chip, juce::Justification::centred, false);
+    return width;
+}
+
+int keyChipWidth (const juce::String& text)
+{
+    return ui::textWidth (ui::font (ui::type::small, true), text) + 12;
+}
+
 } // namespace
 
+//==============================================================================
+void KitPage::SoundPicker::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    const auto& t = ui::theme();
+    const auto area = getLocalBounds().toFloat();
+    const auto enabled = isEnabled();
+
+    g.setColour (enabled ? t.field : t.disabledFill);
+    g.fillRoundedRectangle (area, t.radius.chip);
+
+    if (enabled && (highlighted || down))
+    {
+        g.setColour (down ? t.pressed : t.hover);
+        g.fillRoundedRectangle (area, t.radius.chip);
+    }
+
+    g.setColour (t.line);
+    g.drawRoundedRectangle (area.reduced (0.5f), t.radius.chip, 1.0f);
+
+    auto inner = getLocalBounds().reduced (16, 0).withTrimmedRight (-2);
+    const auto chevron = inner.removeFromRight (16).toFloat();
+    ui::icons::draw (g, ui::Icon::chevronDown, chevron.withSizeKeepingCentre (16.0f, 16.0f), enabled ? t.muted : t.disabledText);
+    inner.removeFromRight (ui::space::small);
+
+    const auto twoLines = detail.isNotEmpty() && getHeight() >= 44;
+    const auto titleFont = ui::font (twoLines ? ui::type::title : ui::type::body, twoLines);
+
+    if (twoLines)
+    {
+        auto lines = inner.withSizeKeepingCentre (inner.getWidth(), 22 + 2 + 16);
+        g.setColour (enabled ? t.text : t.disabledText);
+        g.setFont (titleFont);
+        ui::drawTextLine (g, title, lines.removeFromTop (22));
+        lines.removeFromTop (2);
+        g.setColour (enabled ? t.muted : t.disabledText);
+        g.setFont (ui::font (ui::type::caption));
+        ui::drawTextLine (g, detail, lines);
+    }
+    else
+    {
+        g.setColour (enabled ? t.text : t.disabledText);
+        g.setFont (titleFont);
+        ui::drawTextLine (g, title, inner);
+    }
+}
+
+//==============================================================================
 KitPage::KitPage (Session& sessionToUse)
     : session (sessionToUse),
       documents (makeDocumentSource())
@@ -39,20 +152,26 @@ KitPage::KitPage (Session& sessionToUse)
 
     //==============================================================================
     // 패드 목록
-    padList.setRowHeight (28);
+    padList.setRowHeight (26);
+    padList.setOutlineThickness (0);
+    padList.setColour (juce::ListBox::backgroundColourId, juce::Colour());    // 칸 바탕이 비치게
     ui::noFocus (padList);
     addAndMakeVisible (padList);
 
-    ui::setupButton (*this, addPadButton, ko ("추가"), [this] { addPad(); });
+    ui::setupButton (*this, addPadButton, ko ("패드 추가"), [this] { addPad(); });
+    ui::setButtonIcon (addPadButton, ui::Icon::plus);
     ui::setupButton (*this, removePadButton, ko ("삭제"), [this] { removePad(); });
-    addPadButton.setTooltip (ko ("새 패드"));
-    removePadButton.setTooltip (ko ("고른 패드를 킷에서 지웁니다"));
+    ui::setButtonIcon (removePadButton, ui::Icon::trash);
+    removePadButton.setTooltip (ko ("고른 패드를 킷에서 지우기"));
 
     //==============================================================================
-    // 제목 줄: [킥] [이름 바꾸기]  ……  들어 보기 [약][중][강]
-    ui::setupLabel (*this, padTitle, {}, ui::Text::section);
+    // 머리줄: ● 킥 [✎ 이름 바꾸기]  치는 키 [Z][X]  ……  들어 보기 [약|중|강]
+    ui::setupLabel (*this, padTitle, {}, ui::Text::title);
+    padTitle.setFont (ui::font (ui::type::display, true));
     padTitle.addMouseListener (this, false);    // 두 번 누르면 이름 바꾸기
     ui::setupButton (*this, renamePadButton, ko ("이름 바꾸기"), [this] { renamePad(); });
+    ui::setButtonIcon (renamePadButton, ui::Icon::edit);
+    renamePadButton.setTooltip (ko ("이름 바꾸기 · 이름을 두 번 눌러도 됨"));
 
     ui::setupLabel (*this, previewCaption, ko ("들어 보기"), ui::Text::caption);
     previewCaption.setJustificationType (juce::Justification::centredRight);
@@ -62,39 +181,49 @@ KitPage::KitPage (Session& sessionToUse)
     softButton.setTooltip (ko ("약하게"));
     mediumButton.setTooltip (ko ("중간"));
     hardButton.setTooltip (ko ("세게"));
+
     // 믹서에서 건 뮤트·솔로 때문에 이 패드가 들리지 않으면 들어 보기 옆에 알린다.
     ui::setupLabel (*this, silencedNote, {}, ui::Text::warning);
     silencedNote.setJustificationType (juce::Justification::centredRight);
-    silencedNote.setTooltip (ko ("믹서에서 풉니다"));
+    silencedNote.setTooltip (ko ("믹서에서 풀기"));
 
     softButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     mediumButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     hardButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
 
     //==============================================================================
-    // 모아 둔 소리 가운데 하나를 고른다. 화살표 버튼으로 차례로 넘기며 들어 볼 수 있다.
+    // 소리: [‹] [소리 이름 ▾] [›] 1 / 15. 넘기며 들어 본다. 넘긴 뒤에는 [처음 소리로].
     ui::setupLabel (*this, soundCaption, ko ("소리"), ui::Text::caption);
-    ui::setupCombo (*this, soundCombo, [this]
-    {
-        if (! updating && soundCombo.getSelectedItemIndex() >= 0)
-            chooseSound (soundCombo.getSelectedItemIndex());
-    });
-    // 직접 고른 샘플(번호 -1)에서는 [<]가 마지막 소리로, [>]가 첫 소리로 간다.
-    ui::setupButton (*this, previousSoundButton, "<", [this]
+    soundPicker.onClick = [this] { showSoundMenu(); };
+    ui::noFocus (soundPicker);
+    addAndMakeVisible (soundPicker);
+
+    // 직접 고른 샘플(번호 -1)에서는 [‹]가 마지막 소리로, [›]가 첫 소리로 간다.
+    ui::setupButton (*this, previousSoundButton, {}, [this]
     {
         const auto index = session.getKitDocument().getPadSoundIndex (selectedPadId());
         chooseSound (index < 0 ? -1 : index - 1);
     });
-    ui::setupButton (*this, nextSoundButton, ">", [this] { chooseSound (session.getKitDocument().getPadSoundIndex (selectedPadId()) + 1); });
+    ui::setupButton (*this, nextSoundButton, {}, [this] { chooseSound (session.getKitDocument().getPadSoundIndex (selectedPadId()) + 1); });
+    ui::setButtonIcon (previousSoundButton, ui::Icon::chevronLeft);
+    ui::setButtonIcon (nextSoundButton, ui::Icon::chevronRight);
     previousSoundButton.setComponentID ("previousSound");
+    nextSoundButton.setComponentID ("nextSound");
     previousSoundButton.setTooltip (ko ("앞 소리"));
     nextSoundButton.setTooltip (ko ("다음 소리"));
     ui::setupLabel (*this, soundCount, {}, ui::Text::caption);
-    soundCount.setJustificationType (juce::Justification::centred);
-    soundCount.setTooltip (ko ("모아 둔 소리 가운데 몇 번째인지"));
+    soundCount.setFont (ui::numberFont (ui::type::body));
+    soundCount.setTooltip (ko ("모아 둔 소리 가운데 몇 번째"));
 
     ui::setupToggle (*this, familyButton, ko ("같은 악기 함께"), {}, true);
+    ui::setToggleStyle (familyButton, ui::ToggleStyle::checkbox);
     familyButton.setTooltip (ko ("같은 악기의 패드도 함께 바꾸기 (하이햇, 스네어 등)"));
+
+    ui::setupButton (*this, firstSoundButton, ko ("처음 소리로"), [this] { goBackToFirstSound(); });
+    ui::setButtonIcon (firstSoundButton, ui::Icon::undo);
+    ui::setButtonKind (firstSoundButton, ui::ButtonKind::quiet);
+    firstSoundButton.setComponentID ("firstSound");
+    firstSoundButton.setVisible (false);
 
     //==============================================================================
     // 조절 항목. 두 개씩 한 줄: 음량 · 피치 / 시작 · 세기 곡선. 팬과 리버브는 믹서에서 고친다.
@@ -113,7 +242,7 @@ KitPage::KitPage (Session& sessionToUse)
     const FieldSpec specs[] = {
         { "volume", "음량", "0 ~ 10배", 0.0, static_cast<double> (hvd::maxPadVolume), 0.01, 1.0, "", 2, 1.0 },
         { "pitch", "피치", "반음 단위", -12.0, 12.0, 0.1, 0.0, "", 1, 0.0 },
-        { "startMs", "시작", "앞부분을 건너뛴다", 0.0, 200.0, 0.5, 0.0, "ms", 1, 0.0 },
+        { "startMs", "시작", "앞부분 건너뛰기", 0.0, 200.0, 0.5, 0.0, "ms", 1, 0.0 },
         { "velocityCurve", "세기 곡선", "클수록 약한 타가 더 작게", 0.2, 2.5, 0.05, 1.0, "", 2, 0.0 },
     };
 
@@ -126,7 +255,7 @@ KitPage::KitPage (Session& sessionToUse)
         field.slider.setComponentID (spec.name);
         ui::setupLabel (*this, field.caption, ko (spec.caption), ui::Text::caption);
         ui::setupSlider (*this, field.slider, spec.minimum, spec.maximum, spec.step, spec.defaultValue, ko (spec.suffix), spec.decimals);
-        field.slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, valueBoxWidth, 22);
+        field.slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, valueBoxWidth, 26);
         field.caption.setTooltip (ko (spec.tip));
         field.slider.setTooltip (ko (spec.tip));
 
@@ -154,33 +283,57 @@ KitPage::KitPage (Session& sessionToUse)
         field.slider.updateText();
 
     //==============================================================================
-    // 샘플: 한 줄 요약과 [파일 보기]. 펼치면 세기 구간마다 한 줄과 바꾸기·더하기 버튼
-    ui::setupLabel (*this, samplesCaption, ko ("샘플"), ui::Text::caption);
+    // 믹서 값 줄 (읽기만)과 [믹서에서 열기]
+    ui::setupButton (*this, mixerButton, ko ("믹서에서 열기"), [this]
+    {
+        if (showPageNamed != nullptr)
+            showPageNamed ("mixer");
+    });
+    ui::setButtonKind (mixerButton, ui::ButtonKind::quiet);
+    mixerButton.setTooltip (ko ("팬 · 리버브 · 뮤트 · 솔로는 믹서에서"));
+
+    //==============================================================================
+    // 샘플: 머리줄(요약, [파일 보기], [펼치기]), 세기 단계 막대. 펼치면 세기 구간마다 한 줄과 바꾸기·더하기 버튼
+    ui::setupLabel (*this, samplesCaption, ko ("샘플"), ui::Text::heading);
     samplesCaption.setTooltip (ko ("세기 구간마다 한 줄, 같은 줄은 번갈아 냄"));
-    ui::setupLabel (*this, samplesSummary, {}, ui::Text::body);
-    ui::setupButton (*this, filesButton, ko ("파일 보기"), [this]
+    ui::setupLabel (*this, samplesSummary, {}, ui::Text::caption);
+    ui::setupButton (*this, filesButton, ko ("파일 보기"), [this] { revealSamples(); });
+    ui::setButtonIcon (filesButton, ui::Icon::folder);
+    filesButton.setTooltip (ko ("샘플 폴더 열기"));
+    ui::setupButton (*this, expandButton, ko ("펼치기"), [this]
     {
         filesShown = ! filesShown;
-        filesButton.setButtonText (filesShown ? ko ("접기") : ko ("파일 보기"));
+        expandButton.setButtonText (filesShown ? ko ("접기") : ko ("펼치기"));
+        ui::setButtonIcon (expandButton, filesShown ? ui::Icon::chevronUp : ui::Icon::chevronDown);
         layoutEditor();
+        repaint();
     });
+    ui::setButtonIcon (expandButton, ui::Icon::chevronDown);
+    expandButton.setTooltip (ko ("파일 목록"));
 
     ui::setupLabel (*this, samplesText, {}, ui::Text::detail);
     samplesText.setJustificationType (juce::Justification::topLeft);
 
     ui::setupButton (*this, replaceButton, ko ("샘플 바꾸기"), [this] { chooseSamples (false); });
     ui::setupButton (*this, appendButton, ko ("샘플 더하기"), [this] { chooseSamples (true); });
-    replaceButton.setTooltip (ko ("소리 파일을 여기나 목록의 패드 위에 끌어 놓아도 바뀝니다"));
-    appendButton.setTooltip (ko ("Ctrl을 누른 채 끌어 놓아도 더해집니다"));
+    replaceButton.setTooltip (ko ("소리 파일을 고르면 이 패드의 샘플이 그것으로 바뀜"));
+    appendButton.setTooltip (ko ("고른 파일을 지금 샘플에 더하기"));
 
     // 버튼 종류: 드문 일은 조용하게, 지우는 일은 위험 표시
-    ui::setButtonKind (renamePadButton, ui::ButtonKind::quiet);
-    ui::setButtonKind (filesButton, ui::ButtonKind::quiet);
+    for (auto* button : { &renamePadButton, &filesButton, &expandButton, &addPadButton })
+        ui::setButtonKind (*button, ui::ButtonKind::quiet);
+
     ui::setButtonKind (removePadButton, ui::ButtonKind::danger);
+
+    dropArea.onClick = [this] (bool append) { if (selectedPadId().isNotEmpty()) chooseSamples (append); };
+    addAndMakeVisible (dropArea);
+
+    // 무대 미리보기: 이름과 키는 그 패드 것만 따로 그린다.
+    previewView.setShowingLabels (false);
+    previewView.setSize (stageWidth, stageHeight);
 
     session.addChangeListener (this);
     rebuild();
-
 }
 
 DocumentBar::Source KitPage::makeDocumentSource()
@@ -207,6 +360,12 @@ DocumentBar::Source KitPage::makeDocumentSource()
     source.file = [this] { return session.getKitFile(); };
     source.restore = [this] (const juce::File& backup) { return session.restoreKitBackup (backup); };
     source.backups = &session.getBackups();
+    source.replaceText = [this] (const juce::String& text)
+    {
+        const ui::WaitCursor wait;    // 킷을 다시 읽는다
+        return session.replaceKitText (text);
+    };
+    source.flush = [this] { session.flushKitEdit(); };
     return source;
 }
 
@@ -215,11 +374,383 @@ KitPage::~KitPage()
     session.removeChangeListener (this);
 }
 
+void KitPage::pageShown()
+{
+    showPad();
+    session.setControlShortcuts (true);    // Ctrl+Z 등을 누르는 동안 Z가 드럼을 치지 않게
+}
+
+void KitPage::pageHidden()
+{
+    session.setControlShortcuts (false);
+}
+
+void KitPage::shortcutPressed (const juce::KeyPress& key)
+{
+    const auto control = key.getModifiers().isCtrlDown();
+    const auto code = key.getKeyCode();
+
+    if (control && (code == 'Z' || code == 'z'))
+        key.getModifiers().isShiftDown() ? documents.redo() : documents.undo();
+    else if (control && (code == 'Y' || code == 'y'))
+        documents.redo();
+}
+
+//==============================================================================
 void KitPage::paint (juce::Graphics& g)
 {
+    const auto& t = ui::theme();
+
     // 패드 목록과 편집 칸
     ui::fillPanel (g, listPanel);
     ui::fillPanel (g, editorPanel);
+
+    // 목록 머리: "패드" 23
+    if (! listHeader.isEmpty())
+    {
+        auto header = listHeader;
+        g.setColour (t.text);
+        g.setFont (ui::font (ui::type::heading, true));
+        g.drawText (ko ("패드"), header.removeFromLeft (header.getWidth() / 2), juce::Justification::centredLeft, false);
+        g.setColour (t.faint);
+        g.setFont (ui::numberFont (ui::type::caption));
+        g.drawText (juce::String (getNumRows()), header, juce::Justification::centredRight, false);
+    }
+
+    paintHeader (g);
+
+    fillCard (g, soundCard);
+    fillCard (g, controlsCard);
+    fillCard (g, mixerCard);
+    fillCard (g, samplesCard);
+
+    // 소리 카드: 무대 미리보기와 그 설명
+    if (! previewArea.isEmpty())
+    {
+        paintPreview (g, previewArea);
+
+        if (! noteArea.isEmpty())
+        {
+            g.setColour (t.faint);
+            g.setFont (ui::font (ui::type::caption));
+            ui::drawTextLine (g, ko ("오른쪽은 무대에서 이 패드의 자리"), noteArea);
+        }
+    }
+
+    paintMixerRow (g);
+    paintLayers (g);
+}
+
+void KitPage::paintHeader (juce::Graphics& g) const
+{
+    if (headerArea.isEmpty())
+        return;
+
+    const auto& t = ui::theme();
+    const auto id = selectedPadId();
+
+    // 패드 색 점
+    if (id.isNotEmpty())
+    {
+        g.setColour (ui::padColour (id));
+        g.fillEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre ({ static_cast<float> (headerArea.getX()) + 5.5f,
+                                                                           static_cast<float> (headerArea.getCentreY()) }));
+    }
+
+    // 치는 키: "치는 키" [Z] [X] [페달 2] (자리가 모자라면 뒤를 "+n"으로)
+    if (keysArea.isEmpty() || padKeys.isEmpty())
+        return;
+
+    auto area = keysArea;
+    const auto captionFont = ui::font (ui::type::caption);
+    const auto caption = ko ("치는 키");
+    g.setColour (t.muted);
+    g.setFont (captionFont);
+    g.drawText (caption, area.removeFromLeft (ui::textWidth (captionFont, caption) + 6), juce::Justification::centredLeft, false);
+
+    auto x = area.getX();
+    const auto right = area.getRight();
+
+    for (int i = 0; i < padKeys.size(); ++i)
+    {
+        const auto rest = padKeys.size() - i;
+        const auto width = keyChipWidth (padKeys[i]);
+        const auto moreWidth = rest > 1 ? keyChipWidth ("+" + juce::String (rest - 1)) + 4 : 0;
+
+        if (x + width + moreWidth > right)
+        {
+            drawKeyChip (g, "+" + juce::String (rest), x, area.getCentreY(), t.field, t.lineStrong, t.muted);
+            break;
+        }
+
+        x += drawKeyChip (g, padKeys[i], x, area.getCentreY(), t.field, t.lineStrong, t.text) + 4;
+    }
+}
+
+void KitPage::paintPreview (juce::Graphics& g, juce::Rectangle<int> area) const
+{
+    const auto& t = ui::theme();
+    const auto box = area.toFloat();
+
+    juce::Path clip;
+    clip.addRoundedRectangle (box, t.radius.chip);
+
+    // 고른 패드가 그림의 어디에 있는지: 그림에 따로 없는 패드(하이햇 스플래시 등)는 대신 보이는 패드의 자리
+    auto target = juce::isPositiveAndBelow (selectedPad, static_cast<int> (shownAs.size())) ? shownAs[static_cast<std::size_t> (selectedPad)] : selectedPad;
+    juce::Rectangle<float> spot;
+
+    for (const auto& hit : previewView.getHitAreas())
+    {
+        const auto& item = previewView.getItems()[static_cast<std::size_t> (hit.index)];
+
+        if (item.pad == target && ! item.fixed)
+        {
+            spot = hit.bounds;
+            break;
+        }
+    }
+
+    {
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (clip);
+        g.setColour (t.well);
+        g.fillRect (box);
+
+        if (spot.isEmpty() || ! previewStage.isValid())
+        {
+            g.setColour (t.faint);
+            g.setFont (ui::font (ui::type::caption));
+            g.drawText (ko ("그림에 없음"), box, juce::Justification::centred, false);
+        }
+        else
+        {
+            // 패드 둘레를 미리보기 칸의 비율로 잘라 온다 (패드가 칸의 절반쯤).
+            const auto side = juce::jmax (spot.getWidth(), spot.getHeight()) * 2.1f;
+            auto crop = juce::Rectangle<float> (side * box.getWidth() / box.getHeight(), side).withCentre (spot.getCentre());
+            const auto stageBounds = juce::Rectangle<float> (static_cast<float> (stageWidth), static_cast<float> (stageHeight));
+
+            if (crop.getWidth() > stageBounds.getWidth() || crop.getHeight() > stageBounds.getHeight())
+                crop = crop.withSizeKeepingCentre (juce::jmin (crop.getWidth(), stageBounds.getWidth()), juce::jmin (crop.getHeight(), stageBounds.getHeight()));
+
+            crop = crop.constrainedWithin (stageBounds);
+
+            const auto scale = box.getWidth() / crop.getWidth();
+            const auto toBox = juce::AffineTransform::translation (-crop.getX(), -crop.getY()).scaled (scale, box.getHeight() / crop.getHeight())
+                                                     .translated (box.getX(), box.getY());
+            g.drawImageTransformed (previewStage, juce::AffineTransform::scale (static_cast<float> (stageWidth) / static_cast<float> (previewStage.getWidth()))
+                                                     .followedBy (toBox));
+
+            // 스포트: 고른 패드 밖은 어둡게, 둘레에 어두운 테와 흰 고리
+            const auto ring = spot.expanded (spot.getWidth() * 0.06f, spot.getHeight() * 0.06f).transformedBy (toBox);
+            juce::Path outside;
+            outside.addRectangle (box);
+            outside.addEllipse (ring);
+            outside.setUsingNonZeroWinding (false);
+            g.setColour (t.background.withAlpha (0.5f));
+            g.fillPath (outside);
+
+            g.setColour (t.background);
+            g.drawEllipse (ring, 5.0f);
+            g.setColour (t.on);
+            g.drawEllipse (ring, 2.0f);
+
+            // 그 패드를 치는 키 (무대의 키 캡 색)
+            if (! padKeys.isEmpty())
+            {
+                // 칸에 들어가는 만큼만 (넷까지)
+                auto widths = 0, shown = 0;
+
+                for (int i = 0; i < juce::jmin (4, padKeys.size()); ++i)
+                {
+                    const auto next = widths + keyChipWidth (padKeys[i]) + (i > 0 ? 4 : 0);
+
+                    if (next > juce::roundToInt (box.getWidth()) - 12)
+                        break;
+
+                    widths = next;
+                    ++shown;
+                }
+
+                auto x = juce::roundToInt (box.getCentreX()) - widths / 2;
+                const auto y = juce::roundToInt (box.getBottom()) - 18;
+
+                for (int i = 0; i < shown; ++i)
+                    x += drawKeyChip (g, padKeys[i], x, y, t.stage.keycap, t.stage.keycapEdge, t.stage.keycapText) + 4;
+            }
+        }
+    }
+
+    g.setColour (t.line);
+    g.drawRoundedRectangle (box.reduced (0.5f), t.radius.chip, 1.0f);
+}
+
+void KitPage::paintMixerRow (juce::Graphics& g) const
+{
+    if (mixerCard.isEmpty() || selectedPadId().isEmpty())
+        return;
+
+    const auto& t = ui::theme();
+    auto row = mixerCard.reduced (ui::space::large, 0).withTrimmedRight (mixerButton.getWidth());
+
+    const auto bold = ui::font (ui::type::body, true);
+    g.setColour (t.text);
+    g.setFont (bold);
+    g.drawText (ko ("믹서"), row.removeFromLeft (ui::textWidth (bold, ko ("믹서")) + 2), juce::Justification::centredLeft, false);
+
+    row.removeFromLeft (ui::space::small);
+    g.setColour (t.lineStrong);
+    g.fillRect (row.removeFromLeft (1).withSizeKeepingCentre (1, 14));
+    row.removeFromLeft (ui::space::small);
+
+    // 팬 가운데 · 리버브 12% · 뮤트 끔 · 솔로 끔. 켜진 뮤트 · 솔로는 주의 색.
+    const auto muted = session.isPadMuted (selectedPad);
+    const auto solo = session.isPadSolo (selectedPad);
+
+    struct Part { juce::String text; bool warn; };
+    const Part parts[] = {
+        { ko ("팬 ") + panWords (session.getPadValue (selectedPad, "pan")), false },
+        { ko ("리버브 ") + ui::formatPercent (session.getPadValue (selectedPad, "reverbSend") * 100.0), false },
+        { muted ? ko ("뮤트 켬") : ko ("뮤트 끔"), muted },
+        { solo ? ko ("솔로 켬") : ko ("솔로 끔"), solo },
+    };
+
+    const auto f = ui::font (ui::type::body);
+    const auto dot = ui::separator();
+    g.setFont (f);
+
+    for (std::size_t i = 0; i < std::size (parts); ++i)
+    {
+        if (i > 0)
+        {
+            g.setColour (t.faint);
+            g.drawText (dot, row.removeFromLeft (ui::textWidth (f, dot)), juce::Justification::centred, false);
+        }
+
+        const auto width = juce::jmin (row.getWidth(), ui::textWidth (f, parts[i].text) + 2);
+        g.setColour (parts[i].warn ? t.warning : t.muted);
+        g.drawText (parts[i].text, row.removeFromLeft (width), juce::Justification::centredLeft, true);
+
+        if (row.getWidth() <= 0)
+            break;
+    }
+}
+
+void KitPage::paintLayers (juce::Graphics& g) const
+{
+    if (layersArea.isEmpty() || layerCounts.empty())
+        return;
+
+    const auto& t = ui::theme();
+    auto area = layersArea;
+    const auto captionFont = ui::font (ui::type::caption);
+    const auto soft = ko ("여리게"), loud = ko ("세게");
+
+    g.setFont (captionFont);
+    g.setColour (t.muted);
+    area.removeFromBottom (16);    // 아래 줄은 단계마다의 "n단 · n개"
+    const auto softWidth = ui::textWidth (captionFont, soft) + 12;
+    const auto loudWidth = ui::textWidth (captionFont, loud) + 12;
+    g.drawText (soft, area.removeFromLeft (softWidth).withTrimmedBottom (2), juce::Justification::bottomLeft, false);
+    g.drawText (loud, area.removeFromRight (loudWidth).withTrimmedBottom (2), juce::Justification::bottomRight, false);
+
+    // 세기 단계마다 한 덩어리: 샘플 수만큼 칸 (6칸까지), 센 단계일수록 높다. 아래에 "n단 · n개".
+    const auto count = static_cast<int> (layerCounts.size());
+    const auto gap = count > 8 ? 6 : 14;
+    const auto blockWidth = juce::jmin (112, (area.getWidth() - gap * (count - 1)) / juce::jmax (1, count));
+
+    if (blockWidth < 10)
+        return;
+
+    auto x = area.getX();
+    const auto bottom = area.getBottom();
+    const auto small = ui::font (ui::type::small);
+
+    for (int i = 0; i < count; ++i)
+    {
+        const auto files = layerCounts[static_cast<std::size_t> (i)];
+        const auto cells = juce::jlimit (1, 6, files);
+        const auto height = 8 + juce::roundToInt (16.0f * static_cast<float> (i) / static_cast<float> (juce::jmax (1, count - 1)));
+        const auto cellWidth = (static_cast<float> (blockWidth) - 3.0f * static_cast<float> (cells - 1)) / static_cast<float> (cells);
+
+        for (int c = 0; c < cells; ++c)
+        {
+            g.setColour (c == 0 ? t.faint : t.lineStrong);
+            g.fillRoundedRectangle (static_cast<float> (x) + static_cast<float> (c) * (cellWidth + 3.0f), static_cast<float> (bottom - height),
+                                    juce::jmax (2.0f, cellWidth), static_cast<float> (height), 2.0f);
+        }
+
+        if (blockWidth >= 48)
+        {
+            g.setColour (t.faint);
+            g.setFont (small);
+            g.drawText (juce::String (i + 1) + ko ("단 · ") + juce::String (files) + ko ("개"),
+                        juce::Rectangle<int> (x, bottom + 2, blockWidth + gap, 14), juce::Justification::centredLeft, true);
+        }
+
+        x += blockWidth + gap;
+    }
+}
+
+KitPage::DropArea::DropArea()
+{
+    ui::noFocus (*this);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setTooltip (ko ("눌러서 파일 고르기 · Ctrl을 누르고 누르면 더하기"));
+}
+
+void KitPage::DropArea::mouseUp (const juce::MouseEvent& event)
+{
+    if (event.mouseWasClicked() && isEnabled() && onClick != nullptr)
+        onClick (event.mods.isCtrlDown());
+}
+
+void KitPage::DropArea::paint (juce::Graphics& g)
+{
+    const auto dropZone = getLocalBounds();
+    const auto& t = ui::theme();
+    const auto zone = dropZone.toFloat().reduced (0.75f);
+    juce::Path outline, dashed;
+    outline.addRoundedRectangle (zone, t.radius.card);
+    const float dashes[] = { 5.0f, 4.0f };
+    juce::PathStrokeType (1.5f).createDashedStroke (dashed, outline, dashes, 2);
+    g.setColour (t.lineStrong);
+    g.fillPath (dashed);
+
+    // 가운데: ⤓ 소리 파일을 여기나 목록의 패드 위에 끌어 놓아도 바뀝니다  Ctrl 더하기
+    const auto text = ko ("소리 파일을 여기나 목록의 패드 위에 끌어 놓아도 바뀝니다");
+    const auto tail = ko ("Ctrl 더하기");
+    const auto f = ui::font (ui::type::body);
+    const auto small = ui::font (ui::type::caption);
+    auto textWidth = ui::textWidth (f, text);
+    auto tailWidth = ui::textWidth (small, tail);
+    const auto room = dropZone.getWidth() - 48;
+    auto shownText = text;
+
+    if (17 + 10 + textWidth + 10 + tailWidth > room)
+    {
+        shownText = ko ("소리 파일을 끌어 놓아도 바뀝니다");
+        textWidth = ui::textWidth (f, shownText);
+    }
+
+    if (17 + 10 + textWidth + 10 + tailWidth > room)
+        tailWidth = 0;
+
+    const auto total = 17 + 10 + textWidth + (tailWidth > 0 ? 10 + tailWidth : 0);
+    auto row = dropZone.withSizeKeepingCentre (juce::jmin (total, room), 20);
+
+    ui::icons::draw (g, ui::Icon::importIn, row.removeFromLeft (17).toFloat(), t.muted);
+    row.removeFromLeft (10);
+    g.setColour (t.muted);
+    g.setFont (f);
+    ui::drawTextLine (g, shownText, row.removeFromLeft (juce::jmin (row.getWidth(), textWidth + 2)));
+
+    if (tailWidth > 0)
+    {
+        row.removeFromLeft (8);
+        g.setColour (t.faint);
+        g.setFont (small);
+        g.drawText (tail, row, juce::Justification::centredLeft, false);
+    }
 }
 
 void KitPage::paintOverChildren (juce::Graphics& g)
@@ -231,27 +762,28 @@ void KitPage::paintOverChildren (juce::Graphics& g)
     const auto& t = ui::theme();
     const auto area = editorPanel.toFloat();
 
-    g.setColour (t.surface.withAlpha (0.9f));
-    g.fillRoundedRectangle (area, t.panelRadius);
+    g.setColour (t.panel.withAlpha (0.92f));
+    g.fillRoundedRectangle (area, t.radius.panel);
 
     juce::Path outline, dashed;
-    outline.addRoundedRectangle (area.reduced (6.0f), t.panelRadius);
+    outline.addRoundedRectangle (area.reduced (6.0f), t.radius.panel);
     const float dashes[] = { 8.0f, 6.0f };
     juce::PathStrokeType (2.0f).createDashedStroke (dashed, outline, dashes, 2);
-    g.setColour (t.accent);
+    g.setColour (t.on);
     g.fillPath (dashed);
 
     g.setColour (t.text);
     g.setFont (ui::font (ui::type::section, true));
-    g.drawText (padTitle.getText() + "  ·  " + (dropAppends ? ko ("놓으면 더하기") : ko ("놓으면 바꾸기  ·  Ctrl 더하기")),
+    g.drawText (padTitle.getText() + ui::separator() + (dropAppends ? ko ("놓으면 더하기") : ko ("놓으면 바꾸기") + ui::separator() + ko ("Ctrl 더하기")),
                 editorPanel, juce::Justification::centred, true);
 }
 
+//==============================================================================
 void KitPage::resized()
 {
     auto area = getLocalBounds();
 
-    // 윗줄: [킷 목록] [복제] [되돌리기] [⋯]  ……  샘플 수 · 크기 · 라이선스
+    // 윗줄: [킷 목록] [복제] [백업] [⋯] [↶] [↷]  ……  샘플 수 · 크기 · 라이선스
     auto top = area.removeFromTop (ui::space::control);
     documents.setBounds (top.removeFromLeft (juce::jmin (documents.getIdealWidth(), top.getWidth())));
     top.removeFromLeft (ui::space::large);
@@ -259,18 +791,21 @@ void KitPage::resized()
     kitInfo.setVisible (top.getWidth() >= 160);    // 모자라면 목록의 툴팁으로만 본다
     area.removeFromTop (ui::space::medium);
 
-    auto left = area.removeFromLeft (listWidth);
-    auto listButtons = left.removeFromBottom (ui::space::control);
-    addPadButton.setBounds (listButtons.removeFromLeft (listWidth / 2 - ui::space::tight));
-    removePadButton.setBounds (listButtons.removeFromRight (listWidth / 2 - ui::space::tight));
-    left.removeFromBottom (ui::space::small);
-    listPanel = left;
-    padList.setBounds (left.reduced (ui::space::tight, ui::space::small));
+    // 왼쪽: 패드 목록 (머리 "패드 23", 맨 아래 [+ 패드 추가])
+    const auto listWidth = juce::jlimit (220, 300, juce::roundToInt (area.getWidth() * 0.21));
+    listPanel = area.removeFromLeft (listWidth);
+    auto list = listPanel.reduced (ui::space::small, ui::space::medium);
+    listHeader = list.removeFromTop (28).reduced (ui::space::small, 0);
+    list.removeFromTop (ui::space::tight);
+    auto addRow = list.removeFromBottom (ui::space::control);
+    addPadButton.setBounds (addRow.removeFromLeft (juce::jmin (addRow.getWidth(), ui::idealButtonWidth (addPadButton))));
+    list.removeFromBottom (ui::space::small);
+    padList.setBounds (list);
     fitPadRows();
 
-    area.removeFromLeft (ui::space::medium);
+    area.removeFromLeft (ui::space::large);
     editorPanel = area;
-    editorArea = area.reduced (ui::space::large);
+    editorArea = area.reduced (ui::space::xlarge, juce::jmin (18, juce::jmax (ui::space::large, area.getHeight() / 40)));
 
     layoutEditor();
 }
@@ -286,93 +821,181 @@ void KitPage::layoutEditor()
     auto editor = editorArea;
 
     //==============================================================================
-    // 제목 줄
-    auto title = editor.removeFromTop (ui::space::control);
-    constexpr int previewWidth = 44;
-    hardButton.setBounds (title.removeFromRight (previewWidth));
-    mediumButton.setBounds (title.removeFromRight (previewWidth));
-    softButton.setBounds (title.removeFromRight (previewWidth));
+    // 머리줄: ● 킥 [✎ 이름 바꾸기]  치는 키 [Z] [X]  ……  (뮤트 알림) 들어 보기 [약|중|강]
+    headerArea = editor.removeFromTop (headerHeight);
+    auto title = headerArea;
+
+    constexpr int listenWidth = 44;
+    hardButton.setBounds (title.removeFromRight (listenWidth).withSizeKeepingCentre (listenWidth, ui::space::control));
+    mediumButton.setBounds (title.removeFromRight (listenWidth).withSizeKeepingCentre (listenWidth, ui::space::control));
+    softButton.setBounds (title.removeFromRight (listenWidth).withSizeKeepingCentre (listenWidth, ui::space::control));
     title.removeFromRight (ui::space::small);
-    previewCaption.setBounds (title.removeFromRight (ui::textWidth (previewCaption) + 4));
+
+    const auto captionWidth = ui::textWidth (previewCaption);
+    previewCaption.setVisible (title.getWidth() > 420);
+
+    if (previewCaption.isVisible())
+        previewCaption.setBounds (title.removeFromRight (captionWidth));
+
     title.removeFromRight (ui::space::large);
 
     if (silencedNote.getText().isNotEmpty())
     {
-        silencedNote.setBounds (title.removeFromRight (ui::textWidth (silencedNote) + 4));
+        silencedNote.setBounds (title.removeFromRight (ui::textWidth (silencedNote)));
         title.removeFromRight (ui::space::large);
     }
 
-    padTitle.setBounds (title.removeFromLeft (juce::jmin (title.getWidth() - 96, ui::textWidth (padTitle) + ui::space::small)));
-    renamePadButton.setBounds (title.removeFromLeft (92));
+    title.removeFromLeft (11 + ui::space::medium);    // 패드 색 점
+    padTitle.setBounds (title.removeFromLeft (juce::jmin (juce::jmax (60, title.getWidth() - 140), ui::textWidth (padTitle) + 4)));
+    title.removeFromLeft (ui::space::small);
 
-    editor.removeFromTop (ui::space::large);
+    // 이름 바꾸기: 자리가 넉넉하면 글자와 아이콘, 모자라면 아이콘만
+    const auto renameText = ko ("이름 바꾸기");
+    const auto wideRename = title.getWidth() >= 300;
+    renamePadButton.setButtonText (wideRename ? renameText : juce::String());
+    renamePadButton.setBounds (title.removeFromLeft (wideRename ? ui::idealButtonWidth (renamePadButton) : ui::space::control)
+                                   .withSizeKeepingCentre (wideRename ? ui::idealButtonWidth (renamePadButton) : ui::space::control, 28));
+    title.removeFromLeft (ui::space::xlarge);
+    keysArea = title.getWidth() >= 100 ? title : juce::Rectangle<int>();
 
-    //==============================================================================
-    // 소리: [<] [모아 둔 소리] [>] 1/15  ☑ 같은 악기 함께
-    soundCaption.setBounds (editor.removeFromTop (captionHeight));
-    auto sound = editor.removeFromTop (ui::space::control);
-    constexpr int arrowWidth = 32, countWidth = 56, familyWidth = 150;
-    const auto comboWidth = juce::jlimit (120, 420, sound.getWidth() - 2 * (arrowWidth + ui::space::tight)
-                                                         - ui::space::small - countWidth - ui::space::large - familyWidth);
-    previousSoundButton.setBounds (sound.removeFromLeft (arrowWidth));
-    sound.removeFromLeft (ui::space::tight);
-    soundCombo.setBounds (sound.removeFromLeft (comboWidth));
-    sound.removeFromLeft (ui::space::tight);
-    nextSoundButton.setBounds (sound.removeFromLeft (arrowWidth));
-    sound.removeFromLeft (ui::space::small);
-    soundCount.setBounds (sound.removeFromLeft (countWidth));
-    sound.removeFromLeft (ui::space::large);
-    familyButton.setBounds (sound.removeFromLeft (juce::jmin (familyWidth, sound.getWidth())));
-
-    editor.removeFromTop (ui::space::large);
+    editor.removeFromTop (14);
 
     //==============================================================================
-    // 조절 항목: 두 개씩 한 줄.
+    // 카드 높이: 다 들어가면 보통, 아니면 소리·조절 카드를 줄인다. 샘플 카드는 남는 자리에 세기 단계 막대를 그린다.
+    const auto rest = editor.getHeight();
+    const auto fixedGaps = 4 * cardGap + dropHeight + mixerHeight;
+    compact = rest < soundFull + controlsFull + samplesRow + fixedGaps;
+    auto soundHeight = compact ? soundCompact : soundFull;
+    const auto controlsHeight = compact ? controlsCompact : controlsFull;
+    const auto samplesRoom = juce::jmax (samplesRow, rest - soundHeight - controlsHeight - fixedGaps);
+    showLayers = hasSamples && ! filesShown && samplesRoom >= samplesWithLayers && ! layerCounts.empty();
+    const auto samplesHeight = filesShown && hasSamples ? samplesRoom : (showLayers ? samplesWithLayers : samplesRow);
+
+    // 남는 높이는 소리 카드(무대 미리보기)를 조금 키우는 데 쓴다.
+    if (! compact)
+        soundHeight += juce::jlimit (0, 64, rest - soundHeight - controlsHeight - samplesHeight - fixedGaps);
+
+    //==============================================================================
+    // 소리 카드: "소리" / [‹] [소리 이름 ▾] [›] 1 / 15 / ☑ 같은 악기 함께 [처음 소리로] / 설명 줄. 오른쪽에 무대 미리보기.
+    soundCard = editor.removeFromTop (soundHeight);
+    editor.removeFromTop (cardGap);
+    auto sound = soundCard.reduced (ui::space::large, 0);
+
+    const auto previewHeight = soundHeight - 20;
+    const auto previewWidth = juce::roundToInt (previewHeight * 0.85f);
+    const auto previewFits = sound.getWidth() >= 2 * arrowWidth + 220 + 60 + previewWidth + 14;
+    previewArea = previewFits ? sound.removeFromRight (previewWidth).withSizeKeepingCentre (previewWidth, previewHeight) : juce::Rectangle<int>();
+
+    if (previewFits)
+        sound.removeFromRight (14);
+
+    soundCaption.setBounds (sound.getX(), soundCard.getY() + 10, 80, 20);
+    auto pickRow = juce::Rectangle<int> (sound.getX(), soundCard.getY() + 36, sound.getWidth(), ui::size::large);
+    previousSoundButton.setBounds (pickRow.removeFromLeft (arrowWidth));
+    pickRow.removeFromLeft (6);
+    soundCount.setBounds (pickRow.removeFromRight (56));
+    pickRow.removeFromRight (ui::space::small);
+    nextSoundButton.setBounds (pickRow.removeFromRight (arrowWidth));
+    pickRow.removeFromRight (6);
+    soundPicker.setBounds (pickRow);
+
+    auto familyRow = juce::Rectangle<int> (sound.getX(), soundCard.getY() + 36 + ui::size::large + 12, sound.getWidth(), 28);
+    familyButton.setBounds (familyRow.removeFromLeft (juce::jmin (familyRow.getWidth(), ui::idealButtonWidth (familyButton) + 4)));
+    familyRow.removeFromLeft (ui::space::large);
+    firstSoundButton.setBounds (familyRow.removeFromLeft (juce::jmin (familyRow.getWidth(), ui::idealButtonWidth (firstSoundButton))));
+
+    noteArea = ! compact && previewFits ? juce::Rectangle<int> (sound.getX(), familyRow.getBottom() + 12, sound.getWidth(), 18) : juce::Rectangle<int>();
+
+    //==============================================================================
+    // 조절 카드: 두 개씩 한 줄. 보통은 이름 줄 아래에 슬라이더, 줄이면 이름과 슬라이더가 한 줄.
+    controlsCard = editor.removeFromTop (controlsHeight);
+    editor.removeFromTop (cardGap);
+    auto controls = controlsCard.reduced (ui::space::large, 14);
+
     for (std::size_t i = 0; i < fields.size(); i += 2)
     {
-        auto row = editor.removeFromTop (captionHeight + ui::space::control);
-        auto leftHalf = row.removeFromLeft ((row.getWidth() - ui::space::xlarge) / 2);
-        auto rightHalf = row.withTrimmedLeft (ui::space::xlarge);
+        auto row = controls.removeFromTop (compact ? ui::space::control : captionHeight + 4 + ui::space::control);
+        controls.removeFromTop (compact ? ui::space::medium : ui::space::large);
 
-        fields[i].caption.setBounds (leftHalf.removeFromTop (captionHeight));
-        fields[i].slider.setBounds (leftHalf);
-        fields[i + 1].caption.setBounds (rightHalf.removeFromTop (captionHeight));
-        fields[i + 1].slider.setBounds (rightHalf);
+        auto leftHalf = row.removeFromLeft ((row.getWidth() - 2 * ui::space::xlarge) / 2);
+        auto rightHalf = row.withTrimmedLeft (2 * ui::space::xlarge);
 
-        editor.removeFromTop (ui::space::large);
+        for (auto [half, field] : { std::pair { leftHalf, &fields[i] }, std::pair { rightHalf, &fields[i + 1] } })
+        {
+            if (compact)
+            {
+                field->caption.setBounds (half.removeFromLeft (76));
+            }
+            else
+            {
+                field->caption.setBounds (half.removeFromTop (captionHeight));
+                half.removeFromTop (4);
+            }
+
+            field->slider.setBounds (half);
+        }
     }
 
     //==============================================================================
-    // 샘플: 요약 한 줄. 펼쳤거나 샘플이 없으면 아래에 목록과 버튼
-    samplesCaption.setBounds (editor.removeFromTop (captionHeight));
-    auto summary = editor.removeFromTop (ui::space::control);
-    samplesSummary.setBounds (summary.removeFromLeft (juce::jmin (summary.getWidth() - 96, ui::textWidth (samplesSummary) + ui::space::large)));
-    filesButton.setBounds (summary.removeFromLeft (88));
-    filesButton.setVisible (hasSamples);
+    // 믹서 값 줄: 믹서 | 팬 가운데 · 리버브 100% · 뮤트 끔 · 솔로 끔   [믹서에서 열기]
+    mixerCard = editor.removeFromTop (mixerHeight);
+    editor.removeFromTop (cardGap);
+    mixerButton.setBounds (mixerCard.reduced (ui::space::small, 0).removeFromRight (ui::idealButtonWidth (mixerButton))
+                               .withSizeKeepingCentre (ui::idealButtonWidth (mixerButton), 28));
+
+    //==============================================================================
+    // 샘플 카드
+    samplesCard = editor.removeFromTop (samplesHeight);
+    editor.removeFromTop (cardGap);
+    auto samples = samplesCard.reduced (ui::space::large, 0);
+    auto samplesHead = samples.removeFromTop (samplesRow).withSizeKeepingCentre (samples.getWidth(), ui::space::control);
+
+    samplesCaption.setBounds (samplesHead.removeFromLeft (ui::textWidth (samplesCaption) + 2));
+    samplesHead.removeFromLeft (ui::space::small);
 
     const auto showList = hasSamples && filesShown;
-    const auto showButtons = showList || ! hasSamples;
+    const auto buttonsInHead = ! hasSamples;    // 샘플이 없으면 머리줄에 바로 바꾸기·더하기
+    filesButton.setVisible (hasSamples);
+    expandButton.setVisible (hasSamples);
     samplesText.setVisible (showList);
-    replaceButton.setVisible (showButtons);
-    appendButton.setVisible (showButtons);
+    replaceButton.setVisible (showList || buttonsInHead);
+    appendButton.setVisible (showList || buttonsInHead);
+
+    if (hasSamples)
+    {
+        expandButton.setBounds (samplesHead.removeFromRight (ui::idealButtonWidth (expandButton)));
+        samplesHead.removeFromRight (ui::space::tight);
+        filesButton.setBounds (samplesHead.removeFromRight (ui::idealButtonWidth (filesButton)));
+        samplesHead.removeFromRight (ui::space::small);
+    }
+    else
+    {
+        appendButton.setBounds (samplesHead.removeFromRight (ui::idealButtonWidth (appendButton)));
+        samplesHead.removeFromRight (ui::space::tight);
+        replaceButton.setBounds (samplesHead.removeFromRight (ui::idealButtonWidth (replaceButton)));
+        samplesHead.removeFromRight (ui::space::small);
+    }
+
+    samplesSummary.setBounds (samplesHead);
+
+    layersArea = showLayers ? samples.withTrimmedBottom (14).withTrimmedTop (-6) : juce::Rectangle<int>();
 
     if (showList)
     {
-        const auto lines = juce::StringArray::fromLines (samplesText.getText()).size();
-        const auto lineHeight = juce::roundToInt (samplesText.getFont().getHeight());
-        editor.removeFromTop (ui::space::small);
-        samplesText.setBounds (editor.removeFromTop (juce::jmin (lines * lineHeight + 6,
-                                                                 juce::jmax (lineHeight, editor.getHeight() - ui::space::control - ui::space::small))));
+        auto buttons = samples.removeFromBottom (ui::space::control + ui::space::medium).withTrimmedBottom (ui::space::medium);
+        replaceButton.setBounds (buttons.removeFromLeft (ui::idealButtonWidth (replaceButton)));
+        buttons.removeFromLeft (ui::space::tight);
+        appendButton.setBounds (buttons.removeFromLeft (ui::idealButtonWidth (appendButton)));
+        samplesText.setBounds (samples.withTrimmedBottom (ui::space::small));
     }
 
-    if (showButtons)
-    {
-        editor.removeFromTop (ui::space::small);
-        auto buttons = editor.removeFromTop (ui::space::control);
-        replaceButton.setBounds (buttons.removeFromLeft (112));
-        buttons.removeFromLeft (ui::space::tight);
-        appendButton.setBounds (buttons.removeFromLeft (112));
-    }
+    //==============================================================================
+    // 끌어 놓는 자리와 [삭제] (오른쪽 끝)
+    auto dropRow = editor.removeFromTop (dropHeight);
+    const auto removeWidth = ui::idealButtonWidth (removePadButton);
+    removePadButton.setBounds (dropRow.removeFromRight (removeWidth).withSizeKeepingCentre (removeWidth, ui::space::control));
+    dropRow.removeFromRight (ui::space::medium);
+    dropArea.setBounds (dropRow);
 }
 
 //==============================================================================
@@ -392,27 +1015,41 @@ void KitPage::paintListBoxItem (int row, juce::Graphics& g, int width, int heigh
     const auto& pad = kit->pads[static_cast<std::size_t> (row)];
     const auto id = juce::String (pad.id);
     const auto empty = session.getKitDocument().countSamples (id) == 0;
-
     const auto& t = ui::theme();
 
-    if (selected)
+    // 악기 묶음이 바뀌는 줄 위에 가는 선
+    if (row > 0 && groupOf (juce::String (kit->pads[static_cast<std::size_t> (row - 1)].id)) != groupOf (id))
     {
-        g.setColour (t.selection);
-        g.fillRoundedRectangle (juce::Rectangle<int> (width, height).reduced (2, 1).toFloat(), juce::jmax (3.0f, t.controlRadius - 2.0f));
+        g.setColour (t.line);
+        g.fillRect (12, 0, width - 24, 1);
     }
 
-    g.setColour (ui::padColour (id).withAlpha (pad.layers.empty() ? 0.35f : 1.0f));
-    g.fillEllipse (12.0f, static_cast<float> (height) * 0.5f - 4.0f, 8.0f, 8.0f);
+    const auto rowArea = juce::Rectangle<int> (width, height).reduced (0, 2).withTrimmedTop (1).toFloat();
+
+    // 고른 줄: 회색 바탕과 왼쪽 흰 막대
+    if (selected)
+    {
+        g.setColour (t.select);
+        g.fillRoundedRectangle (rowArea, t.radius.control);
+        g.setColour (t.on);
+        g.fillRoundedRectangle (rowArea.withWidth (3.0f).reduced (0.0f, 4.0f), 1.5f);
+    }
+
+    const auto quietRow = pad.layers.empty();
+    const auto centreY = rowArea.getCentreY();
+    g.setColour (quietRow ? t.disabledText : ui::padColour (id));
+    g.fillEllipse (16.0f, centreY - 4.0f, 8.0f, 8.0f);
 
     // 샘플이 없는 패드에만 오른쪽에 "없음"을 붙인다.
-    const auto nameWidth = width - 30 - (empty ? 52 : 12);
-    g.setColour (t.text.withAlpha (pad.layers.empty() ? 0.5f : 1.0f));
-    g.setFont (ui::font (ui::type::body));
-    g.drawText (fromUtf8 (pad.name), 30, 0, nameWidth, height, juce::Justification::centredLeft, true);
+    const auto nameWidth = width - 34 - (empty ? 52 : 12);
+    g.setColour (quietRow ? t.disabledText : (selected ? t.text : t.quiet));
+    g.setFont (ui::font (ui::type::body, selected));
+    g.drawText (fromUtf8 (pad.name), juce::Rectangle<int> (34, 0, nameWidth, height).withY (juce::roundToInt (rowArea.getY())).withHeight (juce::roundToInt (rowArea.getHeight())),
+                juce::Justification::centredLeft, true);
 
     if (empty)
     {
-        g.setColour (t.danger);
+        g.setColour (t.warning);
         g.setFont (ui::font (ui::type::caption));
         g.drawText (ko ("없음"), width - 52, 0, 40, height, juce::Justification::centredRight, true);
     }
@@ -445,6 +1082,7 @@ juce::String KitPage::selectedPadId() const
     return session.getPadId (selectedPad);
 }
 
+//==============================================================================
 void KitPage::rebuild()
 {
     const juce::ScopedValueSetter<bool> guard (updating, true);
@@ -470,7 +1108,35 @@ void KitPage::rebuild()
     selectedPad = juce::jlimit (0, juce::jmax (0, getNumRows() - 1), selectedPad);
     padList.selectRow (selectedPad, true, true);
     padList.repaint();
+
+    // 넘겨 보던 킷이 아니면 [처음 소리로]를 잊는다.
+    if (browse.has_value() && browse->kitFolder != session.getKitFolderName())
+        browse.reset();
+
+    renderStage();
     showPad();
+}
+
+void KitPage::renderStage()
+{
+    shownAs.clear();
+    const auto* kit = session.getKit();
+
+    if (kit == nullptr)
+    {
+        previewView.setItems ({});
+        previewStage = {};
+        return;
+    }
+
+    const auto mapping = session.getMapping();
+    auto built = kitlayout::buildItems (*kit, mapping.get(), session.getKitDocument());
+    shownAs = std::move (built.shownAs);
+    previewView.setItems (std::move (built.items));
+
+    // 미리보기는 작게 줄여 보이므로 그림 크기 그대로(배율 1) 한 번 그려 둔다. 킷이나 키 배열이 바뀔 때만 다시 그린다.
+    previewStage = juce::Image (juce::Image::ARGB, stageWidth, stageHeight, true);
+    previewView.renderTo (previewStage, 1.0f);
 }
 
 void KitPage::showPad()
@@ -482,10 +1148,22 @@ void KitPage::showPad()
     const auto* kit = session.getKit();
     const auto& document = session.getKitDocument();
 
+    // 다른 패드를 고르면 [처음 소리로]를 잊는다.
+    if (browse.has_value() && browse->pad != id)
+        browse.reset();
+
     // 제목은 이름만. 내부 id는 툴팁으로 본다.
     padTitle.setText (hasPad && kit != nullptr ? fromUtf8 (kit->pads[static_cast<std::size_t> (selectedPad)].name) : ko ("패드 없음"),
                       juce::dontSendNotification);
     padTitle.setTooltip (hasPad ? id : juce::String());
+
+    // 치는 키
+    padKeys.clear();
+
+    if (const auto mapping = session.getMapping(); mapping != nullptr && hasPad
+                                                     && juce::isPositiveAndBelow (selectedPad, static_cast<int> (mapping->keysForPad.size())))
+        for (const auto key : mapping->keysForPad[static_cast<std::size_t> (selectedPad)])
+            padKeys.addIfNotAlreadyThere (fromUtf8 (hvd::keyLabel (key)));
 
     // 뮤트했거나 다른 패드를 솔로로 둔 패드는 들어 봐도 조용하다.
     auto anySolo = false;
@@ -510,23 +1188,27 @@ void KitPage::showPad()
     const auto sounds = document.getPadSounds (id);
     const auto soundIndex = document.getPadSoundIndex (id);
 
-    soundCombo.clear (juce::dontSendNotification);
-
-    for (int i = 0; i < sounds.size(); ++i)
-        soundCombo.addItem (sounds.getReference (i).name.isNotEmpty() ? sounds.getReference (i).name : sounds.getReference (i).id, i + 1);
-
-    soundCombo.setTextWhenNothingSelected (sounds.isEmpty() ? ko ("모아 둔 소리 없음") : ko ("직접 고른 샘플"));
-    soundCombo.setSelectedItemIndex (soundIndex, juce::dontSendNotification);
-    soundCombo.setEnabled (! sounds.isEmpty());
+    soundPicker.title = sounds.isEmpty() ? ko ("모아 둔 소리 없음")
+                      : soundIndex >= 0 ? (sounds.getReference (soundIndex).name.isNotEmpty() ? sounds.getReference (soundIndex).name : sounds.getReference (soundIndex).id)
+                                        : ko ("직접 고른 샘플");
+    soundPicker.setEnabled (! sounds.isEmpty());
+    soundPicker.setTooltip (sounds.isEmpty() ? juce::String() : ko ("모아 둔 소리 목록"));
     previousSoundButton.setEnabled (sounds.size() > 1);
     nextSoundButton.setEnabled (sounds.size() > 1);
     familyButton.setEnabled (! sounds.isEmpty());
 
     soundCount.setText (sounds.isEmpty() ? juce::String()
-                                         : (soundIndex >= 0 ? juce::String (soundIndex + 1) : juce::String ("-")) + "/" + juce::String (sounds.size()),
+                                         : (soundIndex >= 0 ? juce::String (soundIndex + 1) : ui::dash()) + " / " + juce::String (sounds.size()),
                         juce::dontSendNotification);
 
-    // 샘플: 요약 한 줄 ("세기 6단 · 파일 18개"), 펼치면 세기 구간마다 한 줄. 파일 이름이 많으면 앞의 몇 개만 적는다.
+    // [처음 소리로]: 넘겨 본 뒤 처음 소리와 다를 때만
+    const auto browsed = browse.has_value() && soundPicker.title != browse->firstName;
+    firstSoundButton.setVisible (browsed);
+
+    if (browse.has_value())
+        firstSoundButton.setTooltip (ko ("넘기기 전 소리: ") + browse->firstName);
+
+    // 샘플: 요약 한 줄 ("세기 6단 · 파일 18개"), 세기 단계마다 샘플 수, 펼치면 세기 구간마다 한 줄.
     juce::StringArray lines;
 
     for (const auto& line : document.describeSamples (id))
@@ -535,23 +1217,37 @@ void KitPage::showPad()
     const auto files = document.countSamples (id);
     hasSamples = files > 0;
 
+    layerCounts.clear();
+
+    if (const auto* layers = document.findPad (id)["layers"].getArray())
+        for (const auto& layer : *layers)
+            layerCounts.push_back (layer["samples"].isArray() ? layer["samples"].getArray()->size() : 0);
+    else if (hasSamples)
+        layerCounts.push_back (files);
+
     juce::String summary;
 
     if (! hasSamples)
         summary = ko ("없음");
     else if (lines.size() > 1)
-        summary << ko ("세기 ") << lines.size() << ko ("단  ·  파일 ") << files << ko ("개");
+        summary << ko ("세기 ") << lines.size() << ko ("단") << ui::separator() << ko ("파일 ") << files << ko ("개");
     else
         summary << ko ("파일 ") << files << ko ("개");
 
+    soundPicker.detail = hasSamples ? summary : juce::String();
+    soundPicker.repaint();
+
     samplesSummary.setText (summary, juce::dontSendNotification);
-    samplesSummary.setColour (juce::Label::textColourId, hasSamples ? ui::theme().text : ui::theme().danger);
+    samplesSummary.setColour (juce::Label::textColourId, hasSamples ? ui::theme().muted : ui::theme().warning);
     samplesText.setText (lines.joinIntoString ("\n"), juce::dontSendNotification);
 
-    for (auto* button : { &renamePadButton, &softButton, &mediumButton, &hardButton, &replaceButton, &appendButton, &removePadButton })
+    for (auto* button : { &renamePadButton, &softButton, &mediumButton, &hardButton, &replaceButton, &appendButton, &removePadButton, &mixerButton })
         button->setEnabled (hasPad);
 
+    dropArea.setEnabled (hasPad);
+
     layoutEditor();
+    repaint();
 }
 
 //==============================================================================
@@ -646,10 +1342,51 @@ void KitPage::applySamples (const juce::Array<juce::File>& files, bool append)
     session.previewPad (selectedPad, 0.9f);
 }
 
+void KitPage::revealSamples()
+{
+    // 첫 샘플 파일을 탐색기에서 보인다. 경로는 킷 폴더 기준이다.
+    const auto pad = session.getKitDocument().findPad (selectedPadId());
+    juce::var first;
+
+    if (const auto* layers = pad["layers"].getArray(); layers != nullptr && ! layers->isEmpty())
+        first = (*layers)[0]["samples"][0];
+    else
+        first = pad["samples"][0];
+
+    const auto folder = session.getKitFile().getParentDirectory();
+    const auto file = first.toString().isNotEmpty() ? folder.getChildFile (first.toString()) : folder;
+    (file.exists() ? file : folder).revealToUser();
+}
+
+void KitPage::showSoundMenu()
+{
+    const auto id = selectedPadId();
+    const auto& document = session.getKitDocument();
+    const auto sounds = document.getPadSounds (id);
+    const auto current = document.getPadSoundIndex (id);
+
+    if (sounds.isEmpty())
+        return;
+
+    juce::PopupMenu menu;
+
+    for (int i = 0; i < sounds.size(); ++i)
+        menu.addItem (i + 1, sounds.getReference (i).name.isNotEmpty() ? sounds.getReference (i).name : sounds.getReference (i).id, true, i == current);
+
+    juce::Component::SafePointer<KitPage> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&soundPicker).withMinimumWidth (soundPicker.getWidth()),
+                        [safe, id] (int result)
+                        {
+                            if (safe != nullptr && result > 0 && safe->selectedPadId() == id)
+                                safe->chooseSound (result - 1);
+                        });
+}
+
 void KitPage::chooseSound (int index)
 {
     const auto id = selectedPadId();
-    const auto count = session.getKitDocument().getPadSounds (id).size();
+    auto& document = session.getKitDocument();
+    const auto count = document.getPadSounds (id).size();
 
     if (id.isEmpty() || count == 0)
         return;
@@ -657,12 +1394,54 @@ void KitPage::chooseSound (int index)
     // 끝을 넘으면 처음으로 돌아간다.
     index = ((index % count) + count) % count;
 
-    if (session.getKitDocument().selectPadSound (id, index, familyButton.getToggleState()) > 0)
+    // 처음 넘길 때의 모습을 남긴다 (모든 패드의 소리 항목: 같은 악기로 함께 바뀌는 패드까지).
+    if (! browse.has_value() || browse->pad != id)
+    {
+        SoundBrowse started;
+        started.kitFolder = session.getKitFolderName();
+        started.pad = id;
+        started.firstName = soundPicker.title;
+
+        for (const auto& padId : document.getPadIds())
+        {
+            const auto pad = document.findPad (padId);
+            started.saved.push_back ({ padId, pad["sound"].clone(), pad["layers"].clone(), pad["samples"].clone() });
+        }
+
+        browse = std::move (started);
+    }
+
+    if (document.selectPadSound (id, index, familyButton.getToggleState()) > 0)
     {
         const ui::WaitCursor wait;    // 처음 고른 소리는 샘플을 디코드한다
         session.saveKit (true);
         session.previewPad (selectedPad, 0.9f);
     }
+}
+
+void KitPage::goBackToFirstSound()
+{
+    if (! browse.has_value() || browse->kitFolder != session.getKitFolderName())
+        return;
+
+    // 소리 항목만 넘기기 전으로 돌린다. 음량 등 그 사이 고친 다른 값은 그대로 둔다.
+    auto& document = session.getKitDocument();
+
+    for (const auto& saved : browse->saved)
+    {
+        document.setPadProperty (saved.pad, "sound", saved.sound);
+        document.setPadProperty (saved.pad, "layers", saved.layers);
+        document.setPadProperty (saved.pad, "samples", saved.samples);
+    }
+
+    browse.reset();
+
+    {
+        const ui::WaitCursor wait;
+        session.saveKit (true);
+    }
+
+    session.previewPad (selectedPad, 0.9f);
 }
 
 void KitPage::renamePad()
@@ -730,7 +1509,7 @@ void KitPage::removePad()
             keys.addIfNotAlreadyThere (line["key"].toString());
     }
 
-    auto message = padTitle.getText() + ko (" 패드를 킷에서 지울까요? 샘플 파일은 지우지 않습니다.");
+    auto message = padTitle.getText() + ko (" 패드를 킷에서 지웁니다. 샘플 파일은 남습니다.");
 
     if (! keys.isEmpty())
         message << "\n" << ko ("키 ") << keys.size() << ko ("개가 이 패드를 칩니다. 그 키는 키 배열에 남지만 소리가 나지 않습니다.");
