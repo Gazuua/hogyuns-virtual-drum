@@ -4841,6 +4841,318 @@ void testTempoFitMeter()
     }
 }
 
+/** 박마다 템포가 다른 박 격자를 만든다: bpmOfBeat(박 번호)가 그 박의 템포다. */
+template <typename BpmOfBeat>
+hvd::TempoMap makeTempoCurve (double firstBeatSeconds, int numBeats, BpmOfBeat&& bpmOfBeat)
+{
+    std::vector<hvd::TempoAnchor> anchors;
+    auto seconds = firstBeatSeconds;
+
+    for (int beat = 0; beat < numBeats; ++beat)
+    {
+        const double bpm = bpmOfBeat (beat);
+        anchors.push_back ({ seconds, static_cast<double> (beat), bpm });
+        seconds += 60.0 / bpm;
+    }
+
+    hvd::TempoMap map;
+    map.setAnchors (std::move (anchors));
+    return map;
+}
+
+void testTempoFitChanges()
+{
+    hvd::TempoFitOptions following;
+    following.followTempoChanges = true;
+
+    const auto playFour = [] (PlayedOnGrid& played, int numBars, int style)
+    {
+        for (int bar = 0; bar < numBars; ++bar)
+            playBarInFour (played, bar * 4.0, bar, style);
+    };
+
+    // 1. 템포가 일정한 곡은 따라가기를 켜도 똑같다: 기준점 하나, 같은 템포와 첫 박.
+    for (int style = 0; style < 6; ++style)
+    {
+        for (const auto bpm : { 92.0, 126.0, 174.0 })
+        {
+            PlayedOnGrid played (hvd::TempoMap (bpm, 1.3), 20.0, 300u + static_cast<std::uint32_t> (style * 10) + static_cast<std::uint32_t> (bpm));
+            playFour (played, 64, style);
+
+            const auto steady = hvd::fitTempo (played.hits), followed = hvd::fitTempo (played.hits, following);
+            CHECK (followed.found && followed.map.getAnchors().size() == 1);
+            CHECK (followed.map.bpmAt (0.0) == steady.map.bpmAt (0.0) && followed.map.secondsAt (0.0) == steady.map.secondsAt (0.0)
+                       && followed.division == steady.division && followed.medianAbsMs == steady.medianAbsMs);
+        }
+    }
+
+    // 세 박 마디도
+    for (int style = 0; style < 4; ++style)
+    {
+        hvd::TempoMap truth (132.0, 0.8);
+        truth.beatsPerBar = 3;
+        PlayedOnGrid played (truth, 20.0, 700u + static_cast<std::uint32_t> (style));
+
+        for (int bar = 0; bar < 60; ++bar)
+            playBarInThree (played, bar * 3.0, bar, style);
+
+        const auto steady = hvd::fitTempo (played.hits), followed = hvd::fitTempo (played.hits, following);
+        CHECK (followed.map.getAnchors().size() == 1 && followed.map.beatsPerBar == 3);
+        CHECK (followed.map.bpmAt (0.0) == steady.map.bpmAt (0.0) && followed.map.secondsAt (0.0) == steady.map.secondsAt (0.0));
+    }
+
+    // 2. 연주자가 잠깐 빨라지거나 늦어진 것은 템포가 바뀐 것이 아니다.
+    {
+        // 여덟 마디(24 ~ 31)를 30ms 늦게 쳤다
+        PlayedOnGrid late (hvd::TempoMap (128.0, 2.0), 18.0, 77u);
+
+        for (int bar = 0; bar < 64; ++bar)
+        {
+            late.leanSeconds = bar >= 24 && bar < 32 ? 0.030 : 0.0;
+            playBarInFour (late, bar * 4.0, bar, 0);
+        }
+
+        // 치우침이 40마디를 주기로 ±15ms 출렁인다
+        PlayedOnGrid swaying (hvd::TempoMap (140.0, 0.4), 18.0, 78u);
+
+        for (int bar = 0; bar < 80; ++bar)
+        {
+            swaying.leanSeconds = 0.015 * std::sin (bar * 6.283185307 / 40.0);
+            playBarInFour (swaying, bar * 4.0, bar, 1);
+        }
+
+        // 두 마디에 걸쳐 50ms까지 빨라졌다가 두 마디에 걸쳐 돌아왔다
+        PlayedOnGrid rushing (hvd::TempoMap (110.0, 1.0), 18.0, 79u);
+
+        for (int bar = 0; bar < 48; ++bar)
+        {
+            rushing.leanSeconds = bar >= 20 && bar < 24 ? -0.050 * (1.0 - std::abs (bar - 21.5) / 2.0) : 0.0;
+            playBarInFour (rushing, bar * 4.0, bar, 0);
+        }
+
+        for (const auto* played : { &late, &swaying, &rushing })
+        {
+            const auto steady = hvd::fitTempo (played->hits), followed = hvd::fitTempo (played->hits, following);
+            CHECK (followed.found && followed.map.getAnchors().size() == 1);
+            CHECK (followed.map.bpmAt (0.0) == steady.map.bpmAt (0.0) && followed.map.secondsAt (0.0) == steady.map.secondsAt (0.0));
+        }
+    }
+
+    // 3. 중간에 템포가 바뀌는 곡: 120 BPM 32마디, 그 마디줄에서 100 BPM으로 32마디.
+    {
+        hvd::TempoMap truth;
+        truth.setAnchors ({ { 1.0, 0.0, 120.0 }, { 65.0, 128.0, 100.0 } });
+        PlayedOnGrid played (truth, 20.0, 1201u);
+        playFour (played, 64, 0);
+
+        const auto fit = hvd::fitTempo (played.hits, following);
+        const auto error = measureGrid (fit.map, truth, 0, 256);
+        const auto& anchors = fit.map.getAnchors();
+        measure ("tempo fit, 120 to 100 BPM at bar 33: " + describeFit (fit, error));
+
+        CHECK (fit.found && anchors.size() == 2 && fit.map.beatsPerBar == 4);
+        CHECK (isNear (static_cast<float> (fit.map.bpmAt (30.0)), 120.0f, 0.1f) && isNear (static_cast<float> (fit.map.bpmAt (100.0)), 100.0f, 0.1f));
+        CHECK (anchors.size() == 2 && std::abs (anchors[1].seconds - 65.0) < 0.015 && std::fmod (anchors[1].beat, 4.0) == 0.0);    // 마디줄에서 바뀐다
+        CHECK (error.sameBars && error.worstMs < 15.0);
+
+        // 꺼 두면 템포 하나다 (긴 쪽의 것)
+        const auto steady = hvd::fitTempo (played.hits);
+        CHECK (steady.map.getAnchors().size() <= 1);
+    }
+
+    // 짧은 앞부분이 다른 템포: 150 BPM 20마디, 165 BPM 60마디. 그리고 가운데만 다른 곡: 126, 108, 126 BPM.
+    {
+        hvd::TempoMap truth;
+        truth.setAnchors ({ { 0.7, 0.0, 150.0 }, { 0.7 + 80.0 * 0.4, 80.0, 165.0 } });
+        PlayedOnGrid played (truth, 20.0, 1202u);
+        playFour (played, 80, 1);
+
+        const auto fit = hvd::fitTempo (played.hits, following);
+        const auto error = measureGrid (fit.map, truth, 0, 320);
+        measure ("tempo fit, 150 to 165 BPM at bar 21: " + describeFit (fit, error));
+        CHECK (fit.found && fit.map.getAnchors().size() == 2 && error.sameBars && error.worstMs < 15.0);
+        CHECK (isNear (static_cast<float> (fit.map.bpmAt (10.0)), 150.0f, 0.15f) && isNear (static_cast<float> (fit.map.bpmAt (100.0)), 165.0f, 0.1f));
+
+        const auto bar126 = 240.0 / 126.0, bar108 = 240.0 / 108.0;
+        hvd::TempoMap middle;
+        middle.setAnchors ({ { 2.0, 0.0, 126.0 }, { 2.0 + 40.0 * bar126, 160.0, 108.0 }, { 2.0 + 40.0 * bar126 + 16.0 * bar108, 224.0, 126.0 } });
+        PlayedOnGrid across (middle, 20.0, 1203u);
+        playFour (across, 80, 0);
+
+        const auto fitted = hvd::fitTempo (across.hits, following);
+        const auto apart = measureGrid (fitted.map, middle, 0, 320);
+        measure ("tempo fit, 126, 108 and 126 BPM: " + describeFit (fitted, apart));
+        CHECK (fitted.found && fitted.map.getAnchors().size() == 3 && apart.sameBars && apart.worstMs < 15.0);
+    }
+
+    // 4. 끝에서 느려지는 곡: 124 BPM 36마디, 이어서 세 마디 동안 박마다 2.5%씩 길어진다 (마지막 박은 92 BPM쯤).
+    {
+        const auto truth = makeTempoCurve (1.5, 160, [] (int beat) { return beat < 144 ? 124.0 : 124.0 / std::pow (1.025, beat - 143); });
+        PlayedOnGrid played (truth, 18.0, 1301u);
+        playFour (played, 39, 0);
+        played.add (156.0, hvd::DrumPart::crash);    // 끝맺는 한 타
+        played.add (156.0, hvd::DrumPart::kick);
+
+        const auto fit = hvd::fitTempo (played.hits, following), steady = hvd::fitTempo (played.hits);
+        const auto error = measureGrid (fit.map, truth, 0, 156), before = measureGrid (steady.map, truth, 0, 156);
+        const auto& anchors = fit.map.getAnchors();
+        measure ("tempo fit, slowing down over the last three bars: " + describeFit (fit, error) + "; with one tempo "
+                     + std::to_string (static_cast<int> (before.worstMs)) + " ms at worst");
+
+        CHECK (fit.found && anchors.size() >= 3 && anchors.size() <= 6);
+        CHECK (anchors.front().bpm == steady.map.bpmAt (0.0) && anchors.front().seconds == steady.map.secondsAt (0.0));    // 일정한 구간은 그대로
+        CHECK (error.sameBars && error.worstMs < 45.0 && error.rmsMs < 8.0 && before.worstMs > 150.0);
+
+        // 기준점은 느려지기 시작하는 마디부터, 마디줄마다, 점점 느린 템포로
+        auto slowing = anchors.size() >= 3;
+
+        for (std::size_t i = 1; i < anchors.size(); ++i)
+            slowing = slowing && anchors[i].beat >= 140.0 && std::fmod (anchors[i].beat, 4.0) == 0.0 && anchors[i].bpm < anchors[i - 1].bpm;
+
+        CHECK (slowing);
+    }
+
+    // 5. 조금씩 흐르는 곡: 118 BPM 둘레를 80초 주기로 ±2% 오르내린다 (메트로놈 없이 녹음한 곡).
+    {
+        const auto truth = makeTempoCurve (0.9, 400, [] (int beat) { return 118.0 * (1.0 + 0.02 * std::sin (beat * 6.283185307 / 157.0)); });
+        PlayedOnGrid played (truth, 20.0, 1401u);
+        playFour (played, 96, 0);
+
+        const auto fit = hvd::fitTempo (played.hits, following);
+        const auto error = measureGrid (fit.map, truth, 0, 384);
+        measure ("tempo fit, drifting by 2% either way: " + describeFit (fit, error));
+
+        CHECK (fit.found && fit.map.getAnchors().size() >= 6 && fit.map.beatsPerBar == 4 && fit.division == 4);
+        CHECK (error.sameBars && error.worstMs < 40.0 && error.rmsMs < 10.0 && fit.medianAbsMs < 20.0);
+
+        auto slowest = 1000.0, fastest = 0.0;
+        auto onBars = true;
+
+        for (const auto& anchor : fit.map.getAnchors())
+        {
+            slowest = std::min (slowest, anchor.bpm);
+            fastest = std::max (fastest, anchor.bpm);
+            onBars = onBars && std::abs (std::remainder (anchor.beat, 4.0)) < 1.0e-6;
+        }
+
+        CHECK (onBars && slowest > 118.0 * 0.975 && slowest < 118.0 * 0.99 && fastest > 118.0 * 1.01 && fastest < 118.0 * 1.025);
+
+        // 박 번호와 시각이 이어진다: 기준점마다, 앞 기준점의 템포로 세어 온 시각이 그 기준점의 시각이다.
+        const auto& anchors = fit.map.getAnchors();
+        auto continuous = true;
+
+        for (std::size_t i = 1; i < anchors.size(); ++i)
+            continuous = continuous && anchors[i].beat > anchors[i - 1].beat
+                      && std::abs (anchors[i - 1].seconds + (anchors[i].beat - anchors[i - 1].beat) * 60.0 / anchors[i - 1].bpm - anchors[i].seconds) < 1.0e-6;
+
+        CHECK (continuous);
+    }
+
+    // 6. 끝의 다섯 마디만 빠른 곡 (118에서 132 BPM), 앞의 네 마디만 느린 곡 (100에서 125 BPM): 짧아도 한 템포로 뚜렷하면 따라간다.
+    {
+        hvd::TempoMap truth;
+        truth.setAnchors ({ { 0.6, 0.0, 118.0 }, { 0.6 + 160.0 * 60.0 / 118.0, 160.0, 132.0 } });
+        PlayedOnGrid played (truth, 18.0, 1501u);
+        playFour (played, 45, 0);
+
+        const auto fit = hvd::fitTempo (played.hits, following);
+        const auto error = measureGrid (fit.map, truth, 0, 180);
+        measure ("tempo fit, the last five bars faster: " + describeFit (fit, error));
+        CHECK (fit.found && fit.map.getAnchors().size() == 2 && error.sameBars && error.worstMs < 15.0);
+        CHECK (fit.map.getAnchors().size() == 2 && fit.map.getAnchors()[1].beat == 160.0 && isNear (static_cast<float> (fit.map.getAnchors()[1].bpm), 132.0f, 0.4f));
+
+        hvd::TempoMap slowStart;
+        slowStart.setAnchors ({ { 2.0, 0.0, 100.0 }, { 2.0 + 16.0 * 0.6, 16.0, 125.0 } });
+        PlayedOnGrid opening (slowStart, 18.0, 1502u);
+        playFour (opening, 48, 0);
+
+        const auto fitted = hvd::fitTempo (opening.hits, following);
+        const auto apart = measureGrid (fitted.map, slowStart, 0, 192);
+        measure ("tempo fit, the first four bars slower: " + describeFit (fitted, apart));
+        CHECK (fitted.found && fitted.map.getAnchors().size() == 2 && apart.sameBars && apart.worstMs < 20.0);
+        CHECK (isNear (static_cast<float> (fitted.map.bpmAt (5.0)), 100.0f, 0.6f) && isNear (static_cast<float> (fitted.map.bpmAt (60.0)), 125.0f, 0.05f));
+    }
+
+    // 7. 마디 중간에서 바뀌는 곡: 126 BPM 40마디 뒤에 두 박짜리 마디가 하나 끼고 104 BPM으로 20마디.
+    //    마디줄에서는 이어지지 않으므로 박에서 잇는다 (그 뒤의 마디줄은 두 박 어긋난 채다. 박자표가 바뀌는 곡은 적지 못한다).
+    {
+        hvd::TempoMap truth;
+        truth.setAnchors ({ { 1.2, 0.0, 126.0 }, { 1.2 + 162.0 * 60.0 / 126.0, 162.0, 104.0 } });
+        PlayedOnGrid played (truth, 18.0, 1601u);
+        playFour (played, 40, 0);
+
+        for (int eighth = 0; eighth < 4; ++eighth)
+            played.add (160.0 + eighth * 0.5, hvd::DrumPart::hihat);
+
+        played.add (160.0, hvd::DrumPart::kick);
+        played.add (161.0, hvd::DrumPart::snare);
+
+        for (int bar = 0; bar < 20; ++bar)
+            playBarInFour (played, 162.0 + bar * 4.0, bar, 0);
+
+        const auto fit = hvd::fitTempo (played.hits, following);
+        const auto error = measureGrid (fit.map, truth, 0, 240);
+        const auto& anchors = fit.map.getAnchors();
+        measure ("tempo fit, changing in the middle of a bar: " + describeFit (fit, error));
+        CHECK (fit.found && anchors.size() == 2 && error.worstMs < 15.0);
+        CHECK (anchors.size() == 2 && anchors[1].beat == 162.0 && isNear (static_cast<float> (anchors[1].bpm), 104.0f, 0.1f));
+    }
+
+    // 8. 세 박 마디의 곡도: 138 BPM 40마디, 120 BPM 32마디.
+    {
+        hvd::TempoMap truth;
+        truth.setAnchors ({ { 0.9, 0.0, 138.0 }, { 0.9 + 120.0 * 60.0 / 138.0, 120.0, 120.0 } });
+        truth.beatsPerBar = 3;
+        PlayedOnGrid played (truth, 18.0, 1701u);
+
+        for (int bar = 0; bar < 72; ++bar)
+            playBarInThree (played, bar * 3.0, bar, 0);
+
+        const auto fit = hvd::fitTempo (played.hits, following);
+        const auto error = measureGrid (fit.map, truth, 0, 216);
+        measure ("tempo fit, 3/4 from 138 to 120 BPM: " + describeFit (fit, error));
+        CHECK (fit.found && fit.map.beatsPerBar == 3 && fit.map.getAnchors().size() == 2 && error.sameBars && error.worstMs < 15.0);
+    }
+
+    // 9. 템포가 일정한 곡의 여러 모습: 여덟 마디를 쉬었다, 알고 있는 템포로 박을 두 배로 센다. 따라가기를 켜도 똑같다.
+    {
+        PlayedOnGrid resting (hvd::TempoMap (150.0, 0.5), 20.0, 1801u);
+
+        for (int bar = 0; bar < 72; ++bar)
+            if (bar < 30 || bar >= 38)
+                playBarInFour (resting, bar * 4.0, bar, 1);
+
+        const auto steady = hvd::fitTempo (resting.hits), followed = hvd::fitTempo (resting.hits, following);
+        CHECK (followed.map.getAnchors().size() == 1 && followed.map.bpmAt (0.0) == steady.map.bpmAt (0.0) && followed.map.secondsAt (0.0) == steady.map.secondsAt (0.0));
+
+        PlayedOnGrid hinted (hvd::TempoMap (100.0, 0.0), 15.0, 1802u);
+        playFour (hinted, 48, 0);
+        auto options = following;
+        options.hintBpm = 200.0;
+        const auto doubled = hvd::fitTempo (hinted.hits, options);
+        CHECK (doubled.found && doubled.map.getAnchors().size() == 1 && isNear (static_cast<float> (doubled.map.bpmAt (0.0)), 200.0f, 0.05f));
+    }
+
+    // 10. 아무렇게나 친 것, 너무 짧은 것은 따라가기를 켜도 찾지 못한다.
+    {
+        std::vector<hvd::TempoFitHit> scattered;
+        std::uint32_t state = 4321u;
+
+        for (int i = 0; i < 600; ++i)
+        {
+            state = state * 1664525u + 1013904223u;
+            scattered.push_back ({ static_cast<double> (state >> 8) / 16777216.0 * 150.0, i % 3 == 0 ? hvd::DrumPart::kick : hvd::DrumPart::hihat });
+        }
+
+        CHECK (! hvd::fitTempo (scattered, following).found);
+        CHECK (! hvd::fitTempo ({}, following).found);
+
+        PlayedOnGrid brief (hvd::TempoMap (120.0, 0.0), 10.0, 1901u);
+        playFour (brief, 1, 0);
+        CHECK (! hvd::fitTempo (brief.hits, following).found);
+    }
+}
+
 hvd::ScoreNote makeNote (std::int64_t tick, const char* pad, std::uint8_t flags = 0, int numExtras = 0)
 {
     hvd::ScoreNote note;
@@ -7504,6 +7816,7 @@ int hvd::runCoreTests (std::string& log)
         testTempoMap,
         testTempoFit,
         testTempoFitMeter,
+        testTempoFitChanges,
         testScoreModel,
         testQuantize,
         testQuantizeBeatCells,

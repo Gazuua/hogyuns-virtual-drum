@@ -7,8 +7,10 @@
 // 결과를 화면에 적고, 보고서 파일을 주면 거기에도 쓴다. 모두 통과하면 0, 실패가 있으면 1, 보고서를 못 쓰면 2.
 //
 // --tempofit은 박자 찾기(hvd::fitTempo)를 실제 연주로 견줘 볼 때 쓴다. 타격 파일은 한 줄에 "초 악기"
-// (악기는 kick, snare, hihat, ride, crash, tom_high, tom_mid, tom_floor)이고, "hint <BPM>" 줄로 알고 있는 템포를 줄 수 있다.
-// 한 줄을 낸다: found bpm firstBeat division cell strength medianAbsMs
+// (악기는 kick, snare, hihat, ride, crash, tom_high, tom_mid, tom_floor)이고, "hint <BPM>" 줄로 알고 있는 템포를,
+// "follow 1" 줄로 템포가 바뀌는 곡을 따라가게(TempoFitOptions::followTempoChanges) 할 수 있다.
+// 첫 줄: found bpm firstBeat division cell strength medianAbsMs beatsPerBar anchors
+// 기준점이 여럿이면 이어서 기준점마다 한 줄: anchor seconds beat bpm
 //
 // --quantize는 정박 보정(hvd::quantizeHits)의 결과를 글 악보로 본다. 타격 파일은 한 줄에 "초 패드 세기 [gen]"
 // (gen은 이어서 낸 타격)이고, "tempo <BPM> <첫 박의 초>" 줄이 없으면 사람이 친 타격에서 템포를 찾는다.
@@ -219,13 +221,25 @@ int fitTempoOfFile (const std::filesystem::path& path)
             continue;
         }
 
+        if (first == "follow")
+        {
+            options.followTempoChanges = second != "0";
+            continue;
+        }
+
         if (hvd::DrumPart part; hvd::drumPartFromName (second, part))
             hits.push_back ({ std::stod (first), part });
     }
 
     const auto fit = hvd::fitTempo (hits, options);
-    std::printf ("%d %.4f %.4f %d %.5f %.3f %.2f\n", fit.found ? 1 : 0, fit.map.bpmAt (0.0), fit.map.secondsAt (0.0),
-                 fit.division, fit.cellSeconds, fit.strength, fit.medianAbsMs);
+    const auto& anchors = fit.map.getAnchors();
+    std::printf ("%d %.4f %.4f %d %.5f %.3f %.2f %d %d\n", fit.found ? 1 : 0, fit.map.bpmAt (0.0), fit.map.secondsAt (0.0),
+                 fit.division, fit.cellSeconds, fit.strength, fit.medianAbsMs, fit.map.beatsPerBar, static_cast<int> (anchors.size()));
+
+    if (anchors.size() > 1)
+        for (const auto& anchor : anchors)
+            std::printf ("anchor %.4f %.3f %.4f\n", anchor.seconds, anchor.beat, anchor.bpm);
+
     return 0;
 }
 
