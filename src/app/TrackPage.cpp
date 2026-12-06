@@ -424,9 +424,9 @@ void TrackPage::resized()
     record.removeFromTop (ui::space::small);
     recordLabel.setBounds (record.removeFromTop (22));
 
-    // MIDI 기록 (접으면 머리 줄만: 제목과 [▾])
+    // MIDI 기록 (접으면 머리 줄만: 제목과 [▾]. 한 줄일 때도 머리 줄 높이의 칸이라 빈 세로 칸이 남지 않는다)
     left.removeFromTop (ui::space::medium);
-    sections[2] = inRow ? midiCard : (midiShown ? left : left.removeFromTop (foldedHeight));
+    sections[2] = inRow ? (midiShown ? midiCard : midiCard.withHeight (foldedHeight)) : (midiShown ? left : left.removeFromTop (foldedHeight));
     auto take = sections[2].reduced (ui::space::large, ui::space::medium);
     row = take.removeFromTop (26);
     midiFoldButton.setBounds (row.removeFromRight (ui::space::control).withSizeKeepingCentre (ui::space::control, 26));

@@ -835,7 +835,8 @@ void PracticePage::reload()
             select = static_cast<int> (i);
 
     list.updateContent();
-    countLabel.setText (rows.empty() ? juce::String() : ko ("연주 ") + ui::withCommas (static_cast<int> (rows.size())), juce::dontSendNotification);
+    // 머리 글은 늘 있다: 연주가 없으면 "연주 0" (목록 칸이 아이콘만 떠 있는 빈 칸으로 보이지 않게. 안내는 오른쪽 칸에).
+    countLabel.setText (ko ("연주 ") + ui::withCommas (static_cast<int> (rows.size())), juce::dontSendNotification);
     shown = -1;
 
     if (select >= 0)

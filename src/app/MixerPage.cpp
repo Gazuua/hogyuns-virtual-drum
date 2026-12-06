@@ -69,7 +69,13 @@ public:
         }
 
         const auto area = getLocalBounds().reduced (2, 2);
-        const auto name = getButtonText().replace ("+", "+ ");
+        auto name = getButtonText().replace ("+", "+ ");
+
+        // "크래시 1"처럼 끝의 짧은 번호는 앞 낱말과 붙여 둔다 (번호 하나만 둘째 줄로 내려가지 않게). 작은 글자로 한 줄에 들어갈 때만.
+        if (const auto last = name.lastIndexOfChar (' '); last > 0 && name.length() - last - 1 <= 2
+                                                          && ui::textWidth (ui::font (ui::type::small), name) <= area.getWidth())
+            name = name.substring (0, last) + juce::String::charToString (static_cast<juce::juce_wchar> (0x00a0)) + name.substring (last + 1);
+
         const auto firstWidth = showTip ? area.getWidth() - tipReserve : area.getWidth();
 
         auto f = ui::font (ui::type::caption);

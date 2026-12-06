@@ -101,6 +101,9 @@ private:
         SoundPicker() : juce::Button ("sound") {}
         void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 
+        /** 설명을 둘째 줄에 적을 만큼 높은지 (낮으면 이름만 한 줄). */
+        bool showsDetail() const    { return detail.isNotEmpty() && getHeight() >= 44; }
+
         juce::String title, detail;
     };
 

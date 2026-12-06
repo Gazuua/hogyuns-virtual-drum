@@ -115,7 +115,7 @@ void KitPage::SoundPicker::paintButton (juce::Graphics& g, bool highlighted, boo
     ui::icons::draw (g, ui::Icon::chevronDown, chevron.withSizeKeepingCentre (16.0f, 16.0f), enabled ? t.muted : t.disabledText);
     inner.removeFromRight (ui::space::small);
 
-    const auto twoLines = detail.isNotEmpty() && getHeight() >= 44;
+    const auto twoLines = showsDetail();
     const auto titleFont = ui::font (twoLines ? ui::type::title : ui::type::body, twoLines);
 
     if (twoLines)
@@ -1031,8 +1031,10 @@ void KitPage::layoutEditor()
         samplesHead.removeFromRight (ui::space::small);
     }
 
+    // 요약("세기 6단 · 파일 18개")은 소리 칸의 둘째 줄에 이미 있으면 되풀이하지 않는다. 샘플이 없으면("없음") 늘 보인다.
+    const auto pickerShowsSummary = hasSamples && soundPicker.isVisible() && soundPicker.showsDetail();
     samplesSummary.setBounds (samplesHead);
-    samplesSummary.setVisible (samplesHead.getWidth() >= 48);
+    samplesSummary.setVisible (samplesHead.getWidth() >= 48 && ! pickerShowsSummary);
 
     layersArea = showLayers ? samples.withTrimmedBottom (14).withTrimmedTop (-6) : juce::Rectangle<int>();
 
