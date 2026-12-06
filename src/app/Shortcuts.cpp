@@ -106,7 +106,7 @@ const char* whatOf (Action action)
     {
         case Action::playPause:  return "반주 재생 · 멈춤";
         case Action::toStart:    return "처음으로 (구간 반복 중이면 구간 시작)";
-        case Action::soundOff:   return "소리 끄기 (화면에 풀 것이 없을 때)";
+        case Action::soundOff:   return "소리 끄기 (편집 중이면 먼저 편집 완료)";
     }
 
     return "";
@@ -254,21 +254,25 @@ std::vector<Row> rows (const hvd::Mapping* mapping)
     list.push_back ({ keymap, metronome.isNotEmpty() ? metronome : ko ("없음"), ko ("메트로놈 켜고 끄기"), metronome.isEmpty(),
                       metronome.isEmpty() ? ko ("키 배열에 없음") : juce::String() });
 
-    // 악보 화면 (악보 줄이 보이면 연주 화면도 방향키와 PageUp · PageDown). 드럼 키이면 화면에 넘기지 않는다 (isDrumKey).
-    const auto score = ko ("악보");
-    const auto scoreRow = [&] (const juce::String& keys, const juce::String& what, std::vector<hvd::KeyCode> codes)
+    // 악보 화면 (악보 줄이 보이면 연주 화면의 보면대도 Enter · 방향키 · PageUp · PageDown). 드럼 키이면 화면에 넘기지 않는다 (isDrumKey).
+    // 줄마다 설정 창 한 줄에 "꺼짐 (드럼 키)"까지 들어가게 짧게 쓴다 (자체 검사가 본다).
+    const auto scoreRow = [&] (const juce::String& section, const juce::String& keys, const juce::String& what, std::vector<hvd::KeyCode> codes)
     {
         const auto off = anyUsed (mapping, codes);
-        list.push_back ({ score, keys, what, off, off ? ko ("드럼 키") : juce::String() });
+        list.push_back ({ section, keys, what, off, off ? ko ("드럼 키") : juce::String() });
     };
 
-    scoreRow ("Enter", ko ("자동연주 시작 · 멈춤 (연주 화면의 보면대도)"), { 0x1c, 0x11c });
-    scoreRow (ko ("← →"), ko ("한 마디 앞 · 뒤 (연주 화면의 악보 줄도)"), { 0x14b, 0x4b, 0x14d, 0x4d });
-    scoreRow (ko ("PageUp · PageDown"), ko ("구간 앞 · 뒤 (연주 화면의 악보 줄도)"), { 0x149, 0x49, 0x151, 0x51 });
-    scoreRow ("Esc", ko ("고른 마디 풀기, 다시 누르면 편집 완료 (연주 화면은 배치 편집 완료)"), { escapeCode });
-    scoreRow (ko ("Ctrl+Z · Ctrl+Y"), ko ("편집: 되돌리기 · 다시"), {});
-    scoreRow (ko ("Ctrl+C · Ctrl+V"), ko ("편집: 마디 복사 · 붙이기"), {});
-    scoreRow ("Delete", ko ("편집: 고른 마디 비우기"), { 0x153, 0x53 });
+    const auto score = ko ("악보 · 연주 화면의 보면대");
+    scoreRow (score, "Enter", ko ("자동연주 시작 · 멈춤"), { 0x1c, 0x11c });
+    scoreRow (score, ko ("← →"), ko ("한 마디 앞 · 뒤"), { 0x14b, 0x4b, 0x14d, 0x4d });
+    scoreRow (score, ko ("PageUp · PageDown"), ko ("구간 앞 · 뒤"), { 0x149, 0x49, 0x151, 0x51 });
+
+    const auto editing = ko ("악보 편집");
+    scoreRow (editing, "Esc", ko ("마디 풀기 → 편집 완료"), { escapeCode });
+    // Ctrl+Z 등은 Ctrl이 드럼 키여도 편집 중에는 받는다 (ScorePage::usesControlShortcuts). 킷 · 키 배열 화면은 끈다.
+    scoreRow (editing, ko ("Ctrl+Z · Ctrl+Y"), ko ("되돌리기 · 다시"), {});
+    scoreRow (editing, ko ("Ctrl+C · Ctrl+V"), ko ("마디 복사 · 붙이기"), {});
+    scoreRow (editing, "Delete", ko ("고른 마디 비우기"), { 0x153, 0x53 });
 
     return list;
 }

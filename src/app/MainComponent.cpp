@@ -105,12 +105,24 @@ public:
         return height;
     }
 
+    /** 한 줄에 다 들어가지 않는 줄의 키 (검사용: 넘치면 끝이 줄임표로 잘린다). */
+    juce::StringArray getClippedRows() const
+    {
+        juce::StringArray clipped;
+
+        for (const auto& row : rows)
+            if (ui::textWidth (ui::numberFont (ui::type::body, true), row.keys) > keysWidth
+                || ui::textWidth (ui::font (ui::type::body), lineText (row)) > getWidth() - keysWidth)
+                clipped.add (row.keys);
+
+        return clipped;
+    }
+
     void paint (juce::Graphics& g) override
     {
         const auto& t = ui::theme();
         auto area = getLocalBounds();
         juce::String section;
-        constexpr int keysWidth = 170;
 
         for (const auto& row : rows)
         {
@@ -131,12 +143,17 @@ public:
 
             g.setFont (ui::font (ui::type::body));
             g.setColour (row.off ? t.faint : t.quiet);
-            ui::drawTextLine (g, row.off ? row.what + ko ("  ·  꺼짐 (") + row.why + ")" : row.what, line);
+            ui::drawTextLine (g, lineText (row), line);
         }
     }
 
 private:
-    static constexpr int rowHeight = 24, sectionHeight = 30;
+    static juce::String lineText (const shortcuts::Row& row)
+    {
+        return row.off ? row.what + ko ("  ·  꺼짐 (") + row.why + ")" : row.what;
+    }
+
+    static constexpr int rowHeight = 24, sectionHeight = 30, keysWidth = 170;
     std::vector<shortcuts::Row> rows;
 };
 
@@ -407,6 +424,20 @@ void useKoreanDeviceSettingsText()
 std::unique_ptr<juce::Component> makeSettingsPanel (Session& session, int tab)
 {
     return std::make_unique<SettingsPanel> (session, tab);
+}
+
+juce::StringArray getClippedShortcutRows (juce::Component& settingsPanel, const hvd::Mapping* mapping)
+{
+    for (auto* child : settingsPanel.getChildren())
+    {
+        if (auto* list = dynamic_cast<ShortcutList*> (child))
+        {
+            list->setRows (shortcuts::rows (mapping));
+            return list->getClippedRows();
+        }
+    }
+
+    return { "no shortcut list" };
 }
 
 juce::String koreanDeviceText (const juce::String& text)

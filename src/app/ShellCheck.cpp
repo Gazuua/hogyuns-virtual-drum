@@ -498,6 +498,26 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
         expect (screenPanel->getHeight() < panel->getHeight() && screenPanel->getHeight() < keysPanel->getHeight(),
                 "each settings tab is as tall as its contents (" + juce::String (panel->getHeight()) + ", " + juce::String (screenPanel->getHeight())
                     + ", " + juce::String (keysPanel->getHeight()) + "px)");
+
+        // 단축키 목록은 줄마다 한 줄에 다 들어간다: 지금 키 배열, 모든 키가 드럼 키인 키 배열("꺼짐 (드럼 키)"가 붙음),
+        // F2만 드럼 키인 키 배열(F3이 "꺼짐 (드럼 키와 한 묶음)").
+        auto allDrums = std::make_unique<hvd::Mapping>();
+
+        for (std::size_t code = 1; code < hvd::numKeyCodes; ++code)
+            allDrums->onPress[code].push_back ({});
+
+        auto besideF3 = std::make_unique<hvd::Mapping>();
+        besideF3->onPress[0x3c].push_back ({});
+
+        juce::StringArray clipped;
+        const auto current = session.getMapping();
+        const std::array<const hvd::Mapping*, 3> probes { current.get(), allDrums.get(), besideF3.get() };
+
+        for (const auto* probe : probes)
+            clipped.addArray (getClippedShortcutRows (*keysPanel, probe));
+
+        clipped.removeDuplicates (false);
+        expect (clipped.isEmpty(), "every shortcut row fits on one line, also when its key is off" + (clipped.isEmpty() ? juce::String() : " (" + clipped.joinIntoString (", ") + ")"));
     }
 
     //==============================================================================

@@ -53,6 +53,9 @@ juce::String koreanDeviceText (const juce::String& text);
 /** 설정 창의 내용 [소리 장치 | 화면 | 단축키]. tab: 0 소리 장치, 1 화면, 2 단축키. 검사가 창 없이 만들어 본다. */
 std::unique_ptr<juce::Component> makeSettingsPanel (Session& session, int tab);
 
+/** 설정 창(makeSettingsPanel)의 단축키 목록을 그 키 배열로 다시 채우고, 한 줄에 다 들어가지 않는 줄의 키를 돌려준다 (검사용). */
+juce::StringArray getClippedShortcutRows (juce::Component& settingsPanel, const hvd::Mapping* mapping);
+
 /** 메인 화면. 위 띠(48)는 세 칸이다: 왼쪽에 앱 마크와 탭, 가운데에 상태 등(돌아가는 일), 오른쪽에 전체 음량 · 템포 · 탭 템포 ·
     메트로놈 · 설정. 가운데에 고른 화면(연주, 킷, 키 배열, 믹서, 반주·녹음, 악보, 연습 기록), 아래 띠(32)는 상태 줄이다:
     왼쪽 킷 · 키 배열(누르면 바꾸는 목록), 가운데 보이는 화면의 도구(ui::Page::getStatusTools), 오른쪽 솔로/뮤트 · 끊김 · 지연 · CPU.
