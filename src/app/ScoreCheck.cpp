@@ -1093,7 +1093,15 @@ bool checkScores (const juce::File& temp, juce::String& report)
             page.shortcutPressed (juce::KeyPress (juce::KeyPress::rightKey));
             page.shortcutPressed (juce::KeyPress (juce::KeyPress::leftKey));
             page.tick();
-            expect (view.getFirstRow() == 0 && session.stepScoreBar (1) == -1, "the arrow keys move a bar at a time (with no song: the place to play from)");
+            expect (view.getFirstRow() == 0 && session.stepScoreBar (1) == -1 && std::abs (page.getStartTick() - 3840.0) < 0.5,
+                    "the arrow keys move a bar at a time (with no song: the place to play from)");
+
+            // PageDown / PageUp: 구간 하나씩. 이름표가 없는 악보에서는 네 마디씩 간다.
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::pageDownKey));
+            const auto fifthBar = std::abs (page.getStartTick() - 4.0 * 3840.0) < 0.5;
+            page.shortcutPressed (juce::KeyPress (juce::KeyPress::pageUpKey));
+            expect (fifthBar && std::abs (page.getStartTick()) < 0.5 && session.stepScoreSection (1) == -1,
+                    "Page Down and Page Up move a section at a time (four bars with no section names)");
 
             // Enter: 자동연주를 켜고 끈다 (스페이스는 드럼 키다).
             page.shortcutPressed (juce::KeyPress (juce::KeyPress::returnKey));

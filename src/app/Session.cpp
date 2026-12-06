@@ -15,6 +15,7 @@
 #include "ScoreMidi.h"
 #include "StartupTrace.h"
 #include "Text.h"
+#include "core/ScoreEdit.h"
 #include "core/ScorePerform.h"
 #include "core/StandardPads.h"
 
@@ -1909,6 +1910,25 @@ int Session::stepScoreBar (int direction)
         track.seek (score->secondsOfTick (target * perBar));
 
     return static_cast<int> (target);
+}
+
+int Session::stepScoreSection (int direction)
+{
+    const auto* score = scores.getCurrent();
+
+    if (score == nullptr || direction == 0 || ! (scorePlayer.isFree() || isTrackOfScore()))
+        return -1;
+
+    const auto perBar = static_cast<double> (score->ticksPerBar());
+    const auto bar = static_cast<int> (std::floor (std::max (0.0, getScoreTick()) / perBar));
+    const auto target = hvd::sectionBarFrom (*score, bar, direction);
+
+    if (scoreArmed)
+        playScore (target * perBar);
+    else
+        track.seek (score->secondsOfTick (target * perBar));
+
+    return target;
 }
 
 void Session::stopScore()

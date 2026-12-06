@@ -234,9 +234,11 @@ void PlayPage::paint (juce::Graphics& g)
 
 void PlayPage::shortcutPressed (const juce::KeyPress& key)
 {
-    // 악보 줄이 보일 때 좌우 방향키로 한 마디씩 옮긴다.
+    // 악보 줄이 보일 때 좌우 방향키로 한 마디씩, PageUp / PageDown으로 구간 하나씩 옮긴다.
     if (scoreStrip.isVisible() && (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey))
         session.stepScoreBar (key == juce::KeyPress::rightKey ? 1 : -1);
+    else if (scoreStrip.isVisible() && (key == juce::KeyPress::pageUpKey || key == juce::KeyPress::pageDownKey))
+        session.stepScoreSection (key == juce::KeyPress::pageDownKey ? 1 : -1);
 }
 
 void PlayPage::updateScoreStrip()

@@ -196,6 +196,37 @@ inline void setMark (Score& score, int bar, std::string text)
     std::stable_sort (score.marks.begin(), score.marks.end(), [] (const ScoreMark& a, const ScoreMark& b) { return a.bar < b.bar; });
 }
 
+/** bar에서 direction 쪽(양수면 뒤, 음수면 앞)으로 구간 하나를 건너뛴 마디: 구간은 이름표가 달린 마디에서 시작한다.
+    앞으로 갈 때 구간의 가운데에 있으면 그 구간의 처음으로, 구간의 처음이면 앞 구간의 처음으로 간다 (첫 구간 앞은 첫 마디).
+    뒤에 구간이 더 없으면 제자리다. 이름표가 하나도 없는 악보에서는 네 마디씩 간다. */
+inline int sectionBarFrom (const Score& score, int bar, int direction) noexcept
+{
+    const auto last = score.barCount() - 1;
+    bar = std::clamp (bar, 0, last);
+
+    if (direction == 0)
+        return bar;
+
+    if (score.marks.empty())
+    {
+        const auto target = direction > 0 ? (bar / 4 + 1) * 4 : (bar % 4 != 0 ? bar / 4 * 4 : bar - 4);
+        return direction > 0 && target > last ? bar : std::clamp (target, 0, last);
+    }
+
+    auto target = direction > 0 ? bar : 0;
+
+    for (const auto& mark : score.marks)    // bar 순
+    {
+        if (direction > 0 && mark.bar > bar && mark.bar <= last)
+            return mark.bar;
+
+        if (direction < 0 && mark.bar < bar)
+            target = std::max (target, mark.bar);
+    }
+
+    return target;
+}
+
 //==============================================================================
 // 음표 찍기
 

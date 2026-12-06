@@ -404,6 +404,10 @@ public:
         지금 반주가 악보의 곡이거나 자동연주가 드럼만 치는 중일 때만 옮긴다. 옮겨 간 마디(0부터)를 돌려주고, 아니면 -1. */
     int stepScoreBar (int direction);
 
+    /** 재생선을 구간 단위로 옮긴다 (PageUp / PageDown): 구간 이름표가 달린 마디로, 이름표가 없으면 네 마디씩 (hvd::sectionBarFrom).
+        stepScoreBar처럼 자동연주 중이면 거기서부터 이어 치고, 옮겨 간 마디를 돌려준다 (악보의 곡이 열려 있지 않으면 -1). */
+    int stepScoreSection (int direction);
+
     //==============================================================================
     // 녹음 (WAV)
     juce::String startRecording (bool includeTrack);

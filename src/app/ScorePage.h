@@ -64,6 +64,9 @@ public:
     /** 한 마디 앞뒤로 간다 (좌우 방향키). 간 마디가 보이게 줄도 넘긴다. */
     void stepBar (int direction);
 
+    /** 구간 하나를 앞뒤로 건너뛴다 (PageUp / PageDown): 구간 이름표가 달린 마디로, 이름표가 없으면 네 마디씩. */
+    void stepSection (int direction);
+
     /** [영상 만들기]: 드럼이 악보대로 치는 영상을 만든다. 마디를 골라 두었으면 그 마디만. 만드는 중이면 그만둔다. */
     void toggleVideo();
 
@@ -113,6 +116,9 @@ public:
     void redo();
 
     ScoreView& getScoreView() noexcept    { return scoreView; }
+
+    /** 악보의 곡이 열려 있지 않을 때 [자동연주]가 시작할 자리(틱): 누른 마디, 방향키로 옮긴 마디. */
+    double getStartTick() const noexcept  { return cursorTick; }
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override    { refresh(); }

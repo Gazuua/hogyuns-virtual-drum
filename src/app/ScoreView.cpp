@@ -635,17 +635,15 @@ void ScoreView::mouseDrag (const juce::MouseEvent& event)
     else if (press == Press::lane)
     {
         // 놓일 쐐기를 미리 그린다. 다른 줄로 끌고 가면 그 줄까지 잇는다.
+        // 누른 칸 안에서 조금 움직인 것은 끈 것이 아니다 (놓여 있는 쐐기를 눌러 지우려던 것일 수 있다).
         std::int64_t tick = 0;
         auto step = 0;
         const auto was = laneNow;
-        const auto wasDragging = dragging;
 
         if (spotAt (event.position, tick, step))
             laneNow = tick;
 
-        dragging = dragging || laneNow != laneStart || std::abs (event.position.x - pressedAt.x) > 0.6f * metrics.space;
-
-        if (laneNow != was || dragging != wasDragging)
+        if (laneNow != was)
             repaint();
     }
 }
@@ -657,7 +655,7 @@ void ScoreView::mouseUp (const juce::MouseEvent& event)
 
     if (was == Press::lane)
     {
-        if (std::exchange (dragging, false))
+        if (laneNow != laneStart)
         {
             repaint();    // 미리 그린 쐐기를 지운다
 
@@ -665,7 +663,7 @@ void ScoreView::mouseUp (const juce::MouseEvent& event)
             const auto cell = static_cast<std::int64_t> (hvd::ticksPerBeat / grid);
 
             if (onHairpinDrawn != nullptr)
-                onHairpinDrawn (juce::jmin (laneStart, laneNow), juce::jmax (laneStart, laneNow) + cell, laneNow >= laneStart);
+                onHairpinDrawn (juce::jmin (laneStart, laneNow), juce::jmax (laneStart, laneNow) + cell, laneNow > laneStart);
         }
         else if (pressedHairpin >= 0 && onHairpinClicked != nullptr)
         {
@@ -1251,9 +1249,9 @@ void ScoreView::drawRow (juce::Graphics& g, int row) const
     for (const auto& hairpin : hairpins)
         drawHairpin (g, row, hairpin.from, hairpin.to, hairpin.louder, t.text.withAlpha (0.85f));
 
-    if (press == Press::lane && dragging)
+    if (press == Press::lane && laneNow != laneStart)
         drawHairpin (g, row, juce::jmin (laneStart, laneNow), juce::jmax (laneStart, laneNow) + static_cast<std::int64_t> (hvd::ticksPerBeat / grid),
-                     laneNow >= laneStart, t.accent);
+                     laneNow > laneStart, t.accent);
 }
 
 void ScoreView::paint (juce::Graphics& g)

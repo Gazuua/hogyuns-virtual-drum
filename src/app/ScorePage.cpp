@@ -527,6 +527,26 @@ void ScorePage::stepBar (int direction)
     scoreView.showBar (bar);
 }
 
+void ScorePage::stepSection (int direction)
+{
+    const auto* score = session.getScores().getCurrent();
+
+    if (score == nullptr || direction == 0)
+        return;
+
+    auto bar = session.stepScoreSection (direction);
+
+    if (bar < 0)
+    {
+        // 악보의 곡이 열려 있지 않다: [자동연주]가 시작할 자리만 옮긴다.
+        const auto perBar = static_cast<double> (score->ticksPerBar());
+        bar = hvd::sectionBarFrom (*score, static_cast<int> (std::floor (cursorTick / perBar)), direction);
+        cursorTick = static_cast<double> (bar) * perBar;
+    }
+
+    scoreView.showBar (bar);
+}
+
 void ScorePage::toggleVideo()
 {
     if (session.isMakingVideo())
@@ -618,6 +638,13 @@ void ScorePage::shortcutPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
     {
         stepBar (key == juce::KeyPress::rightKey ? 1 : -1);
+        return;
+    }
+
+    // PageUp / PageDown: 구간 하나씩 (구간 이름표가 달린 마디로)
+    if (key == juce::KeyPress::pageUpKey || key == juce::KeyPress::pageDownKey)
+    {
+        stepSection (key == juce::KeyPress::pageDownKey ? 1 : -1);
         return;
     }
 

@@ -6317,6 +6317,21 @@ void testScoreMarks()
                    && std::abs (none.tempo.getAnchors()[0].bpm - 60.0) < 1.0e-9);
     }
 
+    // 구간 건너뛰기: 이름표가 달린 마디로. 가운데에 있으면 그 구간의 처음으로, 처음이면 앞 구간으로. 이름표가 없으면 네 마디씩.
+    {
+        hvd::Score score;
+        score.numBars = 24;
+        score.marks = { { 4, "A" }, { 12, "B" }, { 20, "C" } };
+        CHECK (hvd::sectionBarFrom (score, 0, 1) == 4 && hvd::sectionBarFrom (score, 4, 1) == 12 && hvd::sectionBarFrom (score, 13, 1) == 20
+                   && hvd::sectionBarFrom (score, 20, 1) == 20 && hvd::sectionBarFrom (score, 23, 1) == 23);
+        CHECK (hvd::sectionBarFrom (score, 14, -1) == 12 && hvd::sectionBarFrom (score, 12, -1) == 4 && hvd::sectionBarFrom (score, 4, -1) == 0
+                   && hvd::sectionBarFrom (score, 2, -1) == 0 && hvd::sectionBarFrom (score, 7, 0) == 7 && hvd::sectionBarFrom (score, 99, -1) == 20);
+
+        score.marks.clear();
+        CHECK (hvd::sectionBarFrom (score, 0, 1) == 4 && hvd::sectionBarFrom (score, 5, 1) == 8 && hvd::sectionBarFrom (score, 21, 1) == 21
+                   && hvd::sectionBarFrom (score, 5, -1) == 4 && hvd::sectionBarFrom (score, 4, -1) == 0 && hvd::sectionBarFrom (score, 0, -1) == 0);
+    }
+
     // 조판: 드래그는 꾸밈음 둘, 사선은 더블이 하나·롤이 셋. 받아 적은 뒤따르는 타격이 있으면 그 수로 정한다.
     {
         hvd::Score score;
