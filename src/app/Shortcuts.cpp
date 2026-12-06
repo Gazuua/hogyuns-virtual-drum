@@ -208,9 +208,9 @@ bool perform (Action action, Session& session)
             return true;
 
         case Action::soundOff:
-            if (session.isScoreAutoplaying() || session.isScoreRecording())
+            if (session.isScoreAutoplaying() || session.isScoreRecording() || session.isTakePlaying())
             {
-                // 자동연주 · 받아 적기는 음표와 박을 0.3초쯤 미리 넘겨 두고 다시 넘기지 않는다. allSoundOff는 그 예약까지 지우므로
+                // 자동연주 · 받아 적기 · MIDI 기록 다시 듣기는 음표와 박을 미리 넘겨 두고 다시 넘기지 않는다. allSoundOff는 그 예약까지 지우므로
                 // 여기서는 패드마다 울리는 소리를 멈추고 이어 치기만 멈춘다.
                 std::vector<std::uint16_t> pads;
 

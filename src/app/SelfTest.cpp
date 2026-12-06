@@ -13,6 +13,7 @@
 #include "ScoreDemo.h"
 #include "SelfTestChecks.h"
 #include "SessionLog.h"
+#include "Shortcuts.h"
 #include "Text.h"
 #include "TrackControls.h"
 #include "core/ScoreEdit.h"
@@ -445,8 +446,16 @@ void DrumApplication::runSelfTest (const juce::String& reportPath, bool pretendN
         test->expect (s.isTakePlaying(), "replay started");
     });
 
+    // 다시 듣는 도중의 Esc(소리 끄기)는 울리는 소리만 멈춘다: 미리 넘겨 둔 타격을 지우지 않아 아래에서 다 친 것으로 나온다.
+    schedule (test, 600, [test] (Session& s)
+    {
+        s.poll();
+        const auto handled = shortcuts::perform (shortcuts::Action::soundOff, s);
+        test->expect (handled && s.isTakePlaying(), "Esc during the replay keeps it going");
+    });
+
     // 기록은 2초 남짓이다. 넉넉히 기다린 뒤 다 쳤는지 본다.
-    schedule (test, 3600, [test] (Session& s)
+    schedule (test, 3000, [test] (Session& s)
     {
         s.poll();
         const auto replayed = totalHits (s) - test->hitsBeforeReplay;
