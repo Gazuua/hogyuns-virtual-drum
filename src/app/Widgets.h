@@ -87,6 +87,10 @@ public:
 
     void setTooltips (const juce::String& main, const juce::String& menu);
 
+    /** ▾ 칸을 숨긴다 (쓸 수 없을 때). 폭은 그대로 두고 본 칸이 다 쓴다 (옆 부품이 움직이지 않게). */
+    void setMenuHidden (bool shouldHide);
+    bool isMenuPartHidden() const noexcept    { return menuHidden; }
+
     /** 두 칸을 다 넣은 폭. */
     int getIdealWidth() const;
 
@@ -106,6 +110,7 @@ private:
 
     juce::TextButton mainPart;
     MenuPart menuPart;
+    bool menuHidden = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SplitButton)
 };

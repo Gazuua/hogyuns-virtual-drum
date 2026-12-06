@@ -283,6 +283,9 @@ void RecordButton::update()
     split.setVisible (! recording);
     stopButton.setVisible (recording);
     split.setEnabled (kind != Session::ScoreRecording::none);
+
+    // 받아 적을 곳이 없으면 ▾(설정)도 감춘다 (자동연주와 같다. 폭은 그대로). 까닭은 본 버튼의 툴팁에.
+    split.setMenuHidden (kind == Session::ScoreRecording::none);
     split.setTooltips (recordTooltip (kind), ko ("받아 적기 설정 · 카운트인 · 덮어쓰기"));
 }
 

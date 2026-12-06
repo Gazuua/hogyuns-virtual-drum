@@ -118,16 +118,31 @@ int SplitButton::getIdealWidth() const
     return idealButtonWidth (mainPart) + menuPart.getIdealWidth();
 }
 
+void SplitButton::setMenuHidden (bool shouldHide)
+{
+    if (menuHidden == shouldHide)
+        return;
+
+    menuHidden = shouldHide;
+    menuPart.setVisible (! menuHidden);
+    mainPart.setConnectedEdges (menuHidden ? 0 : juce::Button::ConnectedOnRight);
+    resized();
+    repaint();
+}
+
 void SplitButton::resized()
 {
     auto area = getLocalBounds();
     const auto menuWidth = juce::jmin (menuPart.getIdealWidth(), area.getWidth() / 2);
     menuPart.setBounds (area.removeFromRight (menuWidth));
-    mainPart.setBounds (area);
+    mainPart.setBounds (menuHidden ? getLocalBounds() : area);
 }
 
 void SplitButton::paintOverChildren (juce::Graphics& g)
 {
+    if (menuHidden)
+        return;
+
     // 두 칸 사이 1px 틈에 나눔선
     const auto& t = theme();
     const auto x = static_cast<float> (menuPart.getX()) - 1.0f;

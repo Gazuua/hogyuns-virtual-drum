@@ -623,6 +623,23 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
     if (session.getScores().getCurrentName() == "play-check")
         session.removeScore();
 
+    // 곡도 악보도 없으면 받아 적을 곳이 없다: [받아 적기]는 꺼지고 ▾(설정)도 감춘다. 폭은 그대로라 옆 부품이 움직이지 않는다.
+    {
+        auto& record = stand.getRecordButton();
+        play->tick();
+
+        if (session.getScoreRecordingTarget() == Session::ScoreRecording::none)
+        {
+            const auto& split = record.getSplit();
+            expect (! split.isEnabled() && split.isMenuPartHidden() && split.getMainButton().getWidth() == split.getWidth(),
+                    "with nowhere to write down, the record button and its menu are off");
+        }
+        else
+        {
+            report << "skipped the record button with nowhere to write down (another score is chosen)\n";
+        }
+    }
+
     session.selectScore (chosenBefore);
     main.setBounds (oldSize);
     return ok;
