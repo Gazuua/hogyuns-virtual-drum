@@ -78,7 +78,9 @@ juce::String formatBpm (double bpm)
 /** 박자표 ("3/4"). 4/4면 적지 않는다. */
 juce::String timeSignatureOf (const hvd::Score& score)
 {
-    return score.beatsPerBar() != 4 ? juce::String (score.beatsPerBar()) + "/4" : juce::String();
+    // 4/4는 적지 않는다. 겹박자는 6/8, 9/8, 12/8.
+    return score.beatsPerBar() != 4 || score.compound ? juce::String (score.signatureTop()) + "/" + juce::String (score.signatureBottom())
+                                                       : juce::String();
 }
 
 /** 제목 아래에 적는 줄: "120 BPM", 템포가 바뀌는 악보는 "90 ~ 120 BPM", 4/4가 아니면 앞에 박자표.
