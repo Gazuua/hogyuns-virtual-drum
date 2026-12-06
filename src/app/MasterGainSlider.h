@@ -15,6 +15,10 @@ public:
     /** 값 상자를 보일지. 윗줄이 좁으면 뺀다. */
     void setValueBoxShown (bool shouldShow);
 
+    /** 값은 배율로 적는다: "×1.60" (믹서의 패드 음량과 같은 꼴). */
+    juce::String getTextFromValue (double value) override;
+    double getValueFromText (const juce::String& text) override;
+
 private:
     void timerCallback() override;
 

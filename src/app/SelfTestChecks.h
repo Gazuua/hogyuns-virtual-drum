@@ -64,3 +64,6 @@ bool checkEditPages (const juce::File& temp, juce::String& report);
 
 // 무대 2 디자인의 기반(토큰, 글꼴, 아이콘, 버튼, 알림)을 보는 검사 (DesignCheck.cpp)
 bool checkDesign (MainComponent& main, juce::String& report);
+
+// 화면 틀(윗줄, 상태 등, 상태 줄, 단축키, 설정 창)을 보는 검사 (ShellCheck.cpp)
+bool checkShell (MainComponent& main, const juce::File& temp, juce::String& report);

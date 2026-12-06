@@ -220,15 +220,14 @@ bool checkDesign (MainComponent& main, juce::String& report)
         expect (main.getAppMarkArea().getWidth() == ui::size::appMark && main.getAppMarkArea().getY() >= 0,
                 "the header keeps a 28px place for the app mark");
 
-        ui::StatusLamp::State state;
-        state.kind = ui::StatusLamp::Kind::record;
-        state.text = ko ("받아 적는 중");
-        state.tail = ko ("37타");
-        main.getStatusLamp().setState (state);
+        statusjobs::Jobs jobs;    // 상태 등은 세션에서 읽는다. 검사는 띄울 상태를 직접 준다
+        jobs.set (statusjobs::Job::scoreRecording);
+        jobs.recordedHits = 37;
+        main.previewJobs (jobs);
         main.resized();
         expect (main.getStatusLamp().isVisible() && main.getStatusLamp().getWidth() > 100 && main.getStatusLamp().getY() < ui::size::header,
                 "the status lamp shows in the middle of the header when something runs");
-        main.getStatusLamp().clear();
+        main.previewJobs ({});
         main.resized();
         expect (! main.getStatusLamp().isVisible(), "and hides when nothing runs");
     }

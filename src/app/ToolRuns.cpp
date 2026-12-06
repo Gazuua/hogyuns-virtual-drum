@@ -92,7 +92,17 @@ void DrumApplication::saveScreenshot (const juce::String& path, int page, int af
         if (headless != nullptr)
         {
             headless->refreshStatus();
-            const auto image = headless->createComponentSnapshot (headless->getLocalBounds(), true, 2.0f);
+            auto image = headless->createComponentSnapshot (headless->getLocalBounds(), true, 2.0f);
+
+            // 설정 창: 창 없이 내용만 만들어 창 바탕 위에 찍는다.
+            if (screenshotSettingsTab >= 0)
+            {
+                auto panel = makeSettingsPanel (headless->getSession(), screenshotSettingsTab);
+                image = juce::Image (juce::Image::ARGB, panel->getWidth() * 2, panel->getHeight() * 2, true);
+                juce::Graphics g (image);
+                g.fillAll (ui::theme().panel);
+                g.drawImageAt (panel->createComponentSnapshot (panel->getLocalBounds(), true, 2.0f), 0, 0);
+            }
 
             if (auto stream = file.createOutputStream())
             {
@@ -278,19 +288,27 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
     {
         auto done = false;
 
+        // 화면의 버튼은 화면 안이나, 화면이 상태 줄에 내놓은 도구(getStatusTools) 안에 있다.
+        const auto press = [&page] (const juce::String& text)
+        {
+            auto* tools = page.getStatusTools();
+            return pressButton (page, text) || (tools != nullptr && pressButton (*tools, text));
+        };
+
         if (state == "tiles")
-            done = pressButton (page, ko ("타일"));
+            done = press (ko ("타일"));
         else if (state == "edit")
-            done = pressButton (page, ko ("배치 편집")) || pressButton (page, ko ("편집"));    // 연주 화면의 배치 편집, 악보 화면의 편집
+            done = press (ko ("배치 편집")) || press (ko ("편집"));    // 연주 화면의 배치 편집, 악보 화면의 편집
         else if (state == "notice")
             done = (headless->getSession().giveUpMouseTakeover(), true);    // 마우스 맡기기를 그만두면 문제 띠에 한 줄이 뜬다
         else if (state == "drumless")
             done = (headless->getSession().setDrumless (true), true);    // --track으로 준 곡의 드럼 뺀 반주로 바꾼다 (없으면 만들기 시작한다)
         else if (state == "toast")
             done = (ui::notify (ko ("킷을 읽지 못해 지금 킷으로 계속합니다"), ui::NoticeKind::warning, ko ("자세히"), [] {}), true);    // 창 없는 알림 하나
-        else if (state == "lamp")
-            done = (headless->getStatusLamp().setState ({ ui::StatusLamp::Kind::record, {}, ko ("받아 적는 중"), ko ("37타"), 1 }),
-                    headless->getStatusLamp().setStop (true, ko ("받아 적기 마치기")), headless->resized(), true);    // 윗줄 가운데 상태 등 (보기)
+        else if (state == "settings" || state == "shortcuts")
+            done = (screenshotSettingsTab = state == "settings" ? 0 : 2, true);    // 설정 창의 소리 장치 칸 / 단축키 칸
+        else if (state == "lamp" || state == "countin" || state == "making")
+            done = previewLamp (state);    // 윗줄 가운데 상태 등 (보기): 받아 적는 중 + 하나 더, 한 마디 세는 중, 영상 만드는 중
         else if (state == "hover")
             done = hoverOnScore (page);    // 악보를 고치는 중에 마우스를 빈 칸에 올린 모습 (놓일 음표와 악기 이름)
         else if (auto& track = headless->getSession().getTrack(); state == "loop" && track.getLength() > 0.0)
@@ -302,6 +320,36 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
             screenshotStatesApplied = false;
         }
     }
+}
+
+bool DrumApplication::previewLamp (const juce::String& state)
+{
+    // 세션을 돌리지 않고 상태 등에 띄울 상태만 준다 (모양을 보려는 것). 받아 적기는 다른 일 하나와 겹친 모습이다.
+    using statusjobs::Job;
+    statusjobs::Jobs jobs;
+
+    if (state == "lamp")
+    {
+        jobs.set (Job::scoreRecording);
+        jobs.recordedHits = 37;
+        jobs.set (Job::makingVideo);
+        jobs.videoProgress = 0.42f;
+    }
+    else if (state == "countin")
+    {
+        jobs.set (Job::scoreRecording);
+        jobs.countingIn = true;
+        jobs.countInBeats = 4;
+        jobs.countInBeat = 2;
+    }
+    else
+    {
+        jobs.set (Job::makingVideo);
+        jobs.videoProgress = 0.42f;
+    }
+
+    headless->previewJobs (jobs);
+    return headless->getStatusLamp().isVisible();
 }
 
 bool DrumApplication::hoverOnScore (juce::Component& page)

@@ -225,6 +225,9 @@ private:
     /** --screenshot --state의 상태를 만든다. 화면의 단추를 누른 것과 같은 길이다. 못 만든 것이 있으면 종료 코드가 1이다. */
     void applyScreenshotStates (int pageIndex);
 
+    /** 윗줄 상태 등에 보기 상태를 띄운다 (--state lamp, countin, making). 세션은 그대로다. */
+    bool previewLamp (const juce::String& state);
+
     /** 악보 화면에서, 보이는 첫 줄의 둘째 마디에 있는 스네어 자리의 빈 칸에 마우스를 올린 것처럼 한다. 악보 화면이 아니면 false. */
     bool hoverOnScore (juce::Component& page);
 
@@ -240,6 +243,7 @@ private:
     std::unique_ptr<juce::Component> checkProbe;
     juce::Point<int> screenshotSize;                      // --screenshot --size. 0이면 기본 크기
     juce::StringArray screenshotStates;                   // --screenshot --state
+    int screenshotSettingsTab = -1;                       // --state settings / shortcuts: 메인 화면 대신 설정 창의 그 칸을 찍는다
     juce::File screenshotScores;                          // --screenshot 동안 악보를 두는 임시 폴더
     bool screenshotStatesApplied = true;
 };

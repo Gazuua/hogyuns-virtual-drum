@@ -41,10 +41,10 @@ public:
     /** 그 밖의 키를 눌렀을 때 불린다 (Ctrl+Z 같은 단축키). 연주 키는 입력 스레드가 따로 받는다. */
     virtual void shortcutPressed (const juce::KeyPress&) {}
 
-    /** 이 화면이 보이는 동안 아래 상태 줄 왼쪽(킷 · 키 배열 글 뒤)에 놓을 도구 (예: 연주 화면의 보기 묶음과 [소리 끄기]).
+    /** 이 화면이 보이는 동안 아래 상태 줄 가운데에 놓을 도구 (예: 연주 화면의 '보기' 묶음과 오른쪽 끝 [소리 끄기]).
         화면이 만들어 갖고 있고, MainComponent가 그 화면이 보일 때 상태 줄에 붙였다가 떠날 때 뗀다.
-        폭은 도구의 지금 폭(getWidth())을 쓰고 높이는 size::compact(26)로 맞춘다. 폭이 바뀌면 MainComponent::layoutStatusTools()를 부르게
-        도구에서 부모의 resized()를 부르면 된다 (getParentComponent()->resized()). 없으면 nullptr. */
+        MainComponent는 왼쪽 글(킷 · 키 배열)과 오른쪽 글(솔로/뮤트 · 지연 · CPU) 사이의 자리 전부를 준다 (높이 size::compact 26).
+        도구는 자기 resized()에서 그 안에 왼쪽 묶음과 오른쪽 끝 버튼을 스스로 놓는다. 양옆 글이 바뀌면 폭도 바뀐다. 없으면 nullptr. */
     virtual juce::Component* getStatusTools() { return nullptr; }
 
     /** 다른 화면으로 넘어간다 ("play", "track" 등 MainComponent의 화면 이름). MainComponent가 채운다. */

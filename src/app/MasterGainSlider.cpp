@@ -39,6 +39,16 @@ void MasterGainSlider::setValueBoxShown (bool shouldShow)
         setTextBoxStyle (shouldShow ? juce::Slider::TextBoxRight : juce::Slider::NoTextBox, false, valueBoxWidth, valueBoxHeight);
 }
 
+juce::String MasterGainSlider::getTextFromValue (double value)
+{
+    return juce::String::fromUTF8 ("\xc3\x97") + juce::String (value, 2);
+}
+
+double MasterGainSlider::getValueFromText (const juce::String& text)
+{
+    return text.retainCharacters ("0123456789.").getDoubleValue();
+}
+
 void MasterGainSlider::timerCallback()
 {
     if (! isMouseButtonDown() && std::abs (getValue() - session.getMasterGain()) > 0.001)
