@@ -628,10 +628,16 @@ void DrumApplication::checkPortraitToggles (SelfTest& test)
     practicePage->tick();
     test.expect (practicePage->showsVideoPortrait() == ! before, "the practice page follows a portrait change made on the track page");
 
+    // ▾ 칸의 글도 바뀐다 ("가로" → "세로")
+    const auto labelOf = [] (bool portrait) { return portrait ? ko ("세로") : ko ("가로"); };
+    test.expect (trackPage->getVideoMenuText() == labelOf (! before) && practicePage->getVideoMenuText() == labelOf (! before),
+                 "both menu parts read the chosen orientation");
+
     practicePage->setVideoPortrait (before);
     headless->showPage (MainComponent::pageIndexFromName ("track"));
     trackPage->tick();
-    test.expect (trackPage->showsVideoPortrait() == before, "the track page follows a portrait change made on the practice page");
+    test.expect (trackPage->showsVideoPortrait() == before && trackPage->getVideoMenuText() == labelOf (before),
+                 "the track page follows a portrait change made on the practice page");
 
     session.setSetting ("videoPortrait", before);    // 검사가 바꾼 설정을 되돌린다
 }

@@ -437,6 +437,79 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
         session.handleKey (key ("KeyZ"), false);
         session.handleKey (key ("ControlLeft"), false);
         expect (! zPlayed && session.getKeyPressCount() >= pressesBefore + 2, "Ctrl+Z on the kit page is a shortcut, on other pages the keys still play");
+
+        // 키 배열이 Ctrl을 연주 키로 쓰면(심벌 멈춤) 킷·키 배열 화면에서도 Ctrl을 누른 채 친 키는 연주이고, Ctrl+Z는 되돌리지 않는다.
+        // 사용자의 키 배열이 그렇다: 왼쪽 Ctrl이 멈춤, Z가 킥.
+        const auto line = session.getKeymapDocument().addBinding (juce::JSON::parse (R"({"key": "ControlLeft", "action": "choke", "pads": ["crash1"]})"));
+        session.saveKeymap();
+        session.sendSynchronousChangeMessage();
+        main.showPage (kitIndex);
+
+        if (bar != nullptr)
+        {
+            const auto pitch = session.getKitDocument().getPadNumber ("kick", "pitch", 0.0);
+            session.setPadValue (0, "pitch", pitch + 2.0);
+            session.saveKit (true);
+            bar->checkFile();
+            const auto pressed = session.getKeyPressCount();
+            session.handleKey (key ("ControlLeft"), true);
+            session.handleKey (key ("KeyZ"), true);
+            session.handleKey (key ("KeyZ"), false);
+            session.handleKey (key ("ControlLeft"), false);
+            const auto bothPlayed = session.getKeyPressCount() == pressed + 2;
+
+            if (auto* kit = dynamic_cast<KitPage*> (&kitPage))
+                kit->shortcutPressed (juce::KeyPress ('z', juce::ModifierKeys::ctrlModifier, 0));
+
+            session.sendSynchronousChangeMessage();
+            expect (session.playsControlKeys() && bothPlayed && bar->canUndo()
+                        && std::abs (session.getKitDocument().getPadNumber ("kick", "pitch", 0.0) - (pitch + 2.0)) < 1.0e-9,
+                    "with Ctrl as a playing key, Ctrl+Z on the kit page plays both keys and does not undo");
+
+            session.setPadValue (0, "pitch", pitch);
+            session.saveKit (true);
+        }
+
+        session.getKeymapDocument().removeBinding (line);
+        session.saveKeymap();
+        session.sendSynchronousChangeMessage();
+        expect (! session.playsControlKeys(), "the Ctrl line is gone again");
+    }
+
+    // 킷 화면 샘플 카드: 파일 목록을 펼치면 가장 작은 창에서도 [샘플 바꾸기] · [샘플 더하기]와 목록이 보인다.
+    {
+        const auto size = main.getBounds();
+        main.setSize (1000, 680);
+        main.showPage (kitIndex);
+        auto* kit = dynamic_cast<KitPage*> (&kitPage);
+
+        if (auto* list = findFirst<juce::ListBox> (kitPage))
+            list->selectRow (1);    // 스네어 (샘플이 있다)
+
+        if (kit != nullptr)
+        {
+            kit->showSampleFiles (true);
+            auto* replace = findById<juce::Button> (kitPage, "replaceSamples");
+            auto* append = findById<juce::Button> (kitPage, "appendSamples");
+            auto* files = findById<juce::Viewport> (kitPage, "sampleFiles");
+            const auto shownInPage = [&kitPage] (juce::Component* component)
+            {
+                return component != nullptr && component->isVisible() && component->getHeight() > 0
+                    && kitPage.getLocalBounds().contains (kitPage.getLocalArea (component->getParentComponent(), component->getBounds()));
+            };
+
+            expect (shownInPage (replace) && shownInPage (append) && shownInPage (files),
+                    "with the sample files shown, the replace and add buttons and the list fit the smallest window");
+
+            kit->showSampleFiles (false);
+            expect (replace != nullptr && ! replace->isVisible() && files != nullptr && ! files->isVisible(), "folding the sample files hides them again");
+        }
+        else
+        {
+            expect (false, "the kit page is found");
+        }
+
+        main.setBounds (size);
     }
 
     // 화면 안 되돌리기 (키 배열): 동작을 지운 것을 되돌린다.
@@ -480,6 +553,52 @@ bool checkEditPages (const juce::File& temp, juce::String& report)
         else
         {
             expect (false, "the mixer page is found");
+        }
+
+        // 팬 손잡이 옆의 값 글("C")을 눌러 위로 끌어도 손잡이가 돈다 (작은 손잡이를 잡기 어려워서).
+        auto* fader = findById<juce::Slider> (mixerPage, "volume:snare");
+        auto* strip = fader != nullptr ? fader->getParentComponent() : nullptr;
+        juce::Label* panCaption = nullptr;
+        juce::Slider* panKnob = nullptr;
+
+        if (strip != nullptr)
+        {
+            for (auto* child : strip->getChildren())
+            {
+                if (auto* label = dynamic_cast<juce::Label*> (child); label != nullptr && panCaption == nullptr)
+                    panCaption = label;
+
+                if (auto* slider = dynamic_cast<juce::Slider*> (child); slider != nullptr && slider != fader && panKnob == nullptr)
+                    panKnob = slider;
+            }
+        }
+
+        auto captionTakesClicks = true, unused = true;
+
+        if (panCaption != nullptr)
+            panCaption->getInterceptsMouseClicks (captionTakesClicks, unused);
+
+        if (panCaption != nullptr && panKnob != nullptr && ! captionTakesClicks)    // 눌림이 값 글을 지나 줄(strip)로 간다
+        {
+            const auto at = panCaption->getBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            const auto event = [&] (juce::Point<float> position, bool dragged)
+            {
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), position, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                         juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, strip, strip, now, at, now, 1, dragged);
+            };
+
+            const auto before = panKnob->getValue();
+            strip->mouseDown (event (at, false));
+            strip->mouseDrag (event (at.translated (0.0f, -40.0f), true));
+            strip->mouseUp (event (at.translated (0.0f, -40.0f), true));
+            const auto moved = panKnob->getValue() > before + 0.05;
+            panKnob->setValue (before, juce::sendNotificationSync);
+            expect (moved, "dragging the value beside a mixer knob turns the knob");
+        }
+        else
+        {
+            expect (false, "the pan knob and its value are found in a mixer strip");
         }
     }
 

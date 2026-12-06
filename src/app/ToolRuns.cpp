@@ -4,6 +4,7 @@
 
 #include "CommandLine.h"
 #include "ComponentGallery.h"
+#include "KitPage.h"
 #include "MixerPage.h"
 #include "PracticePage.h"
 #include "ScoreDemo.h"
@@ -330,6 +331,10 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
             done = hoverOnScore (page);    // 악보를 고치는 중에 마우스를 빈 칸에 올린 모습 (놓일 음표와 악기 이름)
         else if (state == "effects")
             done = pageAs<MixerPage> (page, [] (MixerPage& mixer) { mixer.setEffectsShown (true); });    // 믹서의 이펙트 칸을 펼친다
+        else if (state == "samples")
+            done = pageAs<KitPage> (page, [] (KitPage& kit) { kit.showSampleFiles (true); });    // 킷 화면 샘플 카드의 파일 목록을 펼친다
+        else if (state == "pedal")
+            done = (headless->getSession().setPedal ({ "VID_0000&PID_0000", { 0x64, 0x65, 0x66 } }), true);    // 풋스위치를 등록해 둔 모습 (키 화면의 페달 칩. 설정은 남지 않는다)
         else if (state == "pick")
             done = pageAs<PracticePage> (page, [] (PracticePage& practice)    // 연습 기록의 흐름 그래프에서 구간 둘을 고른 모습
             {

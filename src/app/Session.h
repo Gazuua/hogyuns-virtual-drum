@@ -250,6 +250,9 @@ public:
     /** 켜 두면 Ctrl을 누른 채 친 키는 연주하지 않는다 (악보를 고치는 동안의 Ctrl+Z 등. Z가 킥이어도 울리지 않게). */
     void setControlShortcuts (bool shouldUse) noexcept       { controlShortcuts.store (shouldUse, std::memory_order_relaxed); }
 
+    /** 지금 키 배열이 Ctrl(왼쪽·오른쪽)을 연주 키로 쓰는지 (멈춤 등). 그러면 Ctrl+Z는 단축키가 아니라 연주다. */
+    bool playsControlKeys() const;
+
     /** 다음에 누르는 키 하나를 연주하지 않고 callback으로 넘긴다 (키 지정용). */
     void armKeyCapture (std::function<void (hvd::KeyCode)> callback);
     void cancelKeyCapture();

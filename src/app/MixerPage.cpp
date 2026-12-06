@@ -196,6 +196,7 @@ public:
     Strip (MixerPage& ownerToUse, int padToUse, const juce::String& idToUse, const juce::String& name)
         : pad (padToUse), group (groupOf (idToUse)), owner (ownerToUse), id (idToUse)
     {
+        ui::noFocus (*this);    // 값 글을 눌러 손잡이를 돌릴 때 포커스를 가져가지 않게
         ui::setupButton (*this, nameButton, name, [this] { owner.session.previewPad (pad, 0.9f); });
         nameButton.setColour (juce::TextButton::buttonColourId, ui::theme().padTint (ui::padColour (id)));
         nameButton.setTooltip (name + ko (" · 들어 보기"));
@@ -226,6 +227,10 @@ public:
         pan.setTooltip (ko ("팬"));
         send.setTooltip (ko ("리버브로 보내는 양"));
 
+        // 작은 손잡이는 홈을 칩 테두리 색으로 (밝은 테마에서도 보이게)
+        pan.setColour (juce::Slider::rotarySliderOutlineColourId, ui::theme().lineStrong);
+        send.setColour (juce::Slider::rotarySliderOutlineColourId, ui::theme().lineStrong);
+
         // 손잡이 오른쪽에 값 ("C", "L20", "100%"). 무엇인지는 왼쪽 범례에 한 번 적는다.
         ui::setupLabel (*this, panCaption, {}, ui::Text::small);
         ui::setupLabel (*this, sendCaption, {}, ui::Text::small);
@@ -235,8 +240,10 @@ public:
         sendCaption.setBorderSize ({});
         panCaption.setJustificationType (juce::Justification::centredLeft);
         sendCaption.setJustificationType (juce::Justification::centredLeft);
-        panCaption.setInterceptsMouseClicks (false, false);
+        panCaption.setInterceptsMouseClicks (false, false);    // 눌림은 줄(Strip)이 받아 손잡이로 넘긴다
         sendCaption.setInterceptsMouseClicks (false, false);
+        panCaption.setMinimumHorizontalScale (0.85f);    // 좁은 줄에서 "…"로 자르지 않고 조금 좁혀 쓴다
+        sendCaption.setMinimumHorizontalScale (0.85f);
 
         ui::setupButton (*this, muteButton, "M", [this] { owner.session.setPadMuted (pad, muteButton.getToggleState()); });
         ui::setupButton (*this, soloButton, "S", [this] { owner.session.setPadSolo (pad, soloButton.getToggleState()); });
@@ -307,11 +314,15 @@ public:
         soloButton.setBounds (buttons.reduced (1, 0));
         area.removeFromBottom (ui::space::small);
 
-        // 손잡이 두 줄: 팬, 리버브 (손잡이 오른쪽에 값)
+        // 손잡이 두 줄: 팬, 리버브 (손잡이 오른쪽에 값). 값 글을 눌러 끌어도 손잡이가 움직인다 (mouseDown 등).
         auto sendRow = area.removeFromBottom (knobRow);
         area.removeFromBottom (ui::space::tight);
         auto panRow = area.removeFromBottom (knobRow);
-        constexpr int knobSize = 18;
+        panArea = panRow;
+        sendArea = sendRow;
+        // 값 글("L100", "100%")이 다 들어가는 만큼만 키운다. 값 글을 끌어도 돌므로 작아도 잡기 어렵지 않다.
+        const auto captionWidth = ui::textWidth (sendCaption.getFont(), "100%") + 2;
+        const auto knobSize = juce::jlimit (18, 24, panRow.getWidth() - captionWidth);
         pan.setBounds (panRow.removeFromLeft (knobSize).withSizeKeepingCentre (knobSize, knobSize));
         panCaption.setBounds (panRow.withTrimmedLeft (1));
         send.setBounds (sendRow.removeFromLeft (knobSize).withSizeKeepingCentre (knobSize, knobSize));
@@ -326,11 +337,45 @@ public:
         meter.setBounds (track.getCentreX() + 4, track.getY(), 3, track.getHeight());
     }
 
+    // 손잡이 옆 값 글을 눌러 끌어도 그 손잡이를 돌린다 (손잡이가 작아 잡기 어렵다). 두 번 누르면 처음 값.
+    void mouseDown (const juce::MouseEvent& event) override
+    {
+        dragged = knobAt (event.getPosition());
+
+        if (dragged != nullptr)
+            dragged->mouseDown (event.getEventRelativeTo (dragged));
+    }
+
+    void mouseDrag (const juce::MouseEvent& event) override
+    {
+        if (dragged != nullptr)
+            dragged->mouseDrag (event.getEventRelativeTo (dragged));
+    }
+
+    void mouseUp (const juce::MouseEvent& event) override
+    {
+        if (dragged != nullptr)
+            dragged->mouseUp (event.getEventRelativeTo (dragged));
+
+        dragged = nullptr;
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& event) override
+    {
+        if (auto* knob = knobAt (event.getPosition()))
+            knob->mouseDoubleClick (event.getEventRelativeTo (knob));
+    }
+
     LevelMeter meter;
     const int pad;
     const int group;
 
 private:
+    juce::Slider* knobAt (juce::Point<int> position)
+    {
+        return panArea.contains (position) ? &pan : sendArea.contains (position) ? &send : nullptr;
+    }
+
     /** 손잡이 옆의 값: 팬 "C" · "L20", 리버브로 보내는 양 "100%". */
     void updateCaptions()
     {
@@ -344,6 +389,8 @@ private:
     juce::TextButton muteButton, soloButton;
     juce::Slider fader, pan, send;
     juce::Label panCaption, sendCaption;
+    juce::Rectangle<int> panArea, sendArea;    // 손잡이와 값 글을 합친 줄
+    juce::Slider* dragged = nullptr;
 };
 
 //==============================================================================
@@ -353,6 +400,7 @@ MixerPage::MixerPage (Session& sessionToUse)
 {
     viewport.setViewedComponent (holder.get(), false);
     viewport.setScrollBarsShown (false, true);
+    ui::noFocus (viewport);
     addAndMakeVisible (viewport);
 
     ui::setupLabel (*this, masterCaption, ko ("전체 음량"), ui::Text::caption);
@@ -462,15 +510,16 @@ void MixerPage::paint (juce::Graphics& g)
         put (ko ("리버브"), top + Strip::sendRowCentre (height));
     }
 
-    // 접은 이펙트 칸: 위에 [‹], 아래로 세로 글 "이펙트"
+    // 접은 이펙트 칸: 위에 [‹], 아래로 세로 글 "이펙트". 잠깐 꺼 둔 채 접었으면 "이펙트 꺼짐"을 경고 색으로.
     if (! effectsShown && ! fxPanel.isEmpty())
     {
         juce::Graphics::ScopedSaveState state (g);
-        const auto centre = fxPanel.toFloat().getCentre().withY (static_cast<float> (fxPanel.getY() + 48 + 60));
+        const auto centre = fxPanel.toFloat().getCentre().withY (static_cast<float> (fxPanel.getY() + 48 + 70));
         g.addTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::halfPi, centre.x, centre.y));
-        g.setColour (t.muted);
+        g.setColour (fxBypassed ? t.warning : t.muted);
         g.setFont (ui::font (ui::type::body));
-        g.drawText (ko ("이펙트"), juce::Rectangle<float> (120.0f, 20.0f).withCentre (centre), juce::Justification::centred, false);
+        g.drawText (fxBypassed ? ko ("이펙트 꺼짐") : ko ("이펙트"), juce::Rectangle<float> (140.0f, 20.0f).withCentre (centre),
+                    juce::Justification::centred, false);
     }
 }
 
@@ -734,6 +783,7 @@ void MixerPage::setFxBypassed (bool shouldBypass)
         caption.setEnabled (! fxBypassed);
 
     showFx();
+    repaint (fxPanel);    // 접은 칸의 "이펙트 꺼짐"
 }
 
 void MixerPage::resetFx()

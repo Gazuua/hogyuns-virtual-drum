@@ -470,7 +470,7 @@ DocumentBar::Source KeysPage::makeDocumentSource()
 
 void KeysPage::pageShown()
 {
-    session.setControlShortcuts (true);    // Ctrl+Z 등을 누르는 동안 Z가 드럼을 치지 않게
+    updateShortcuts();
 }
 
 void KeysPage::pageHidden()
@@ -478,8 +478,22 @@ void KeysPage::pageHidden()
     session.setControlShortcuts (false);
 }
 
+void KeysPage::updateShortcuts()
+{
+    // Ctrl+Z 등을 누르는 동안 Z가 드럼을 치지 않게 한다. 키 배열이 Ctrl을 연주 키로 쓰면(심벌 멈춤 등)
+    // Ctrl을 누른 채 친 키도 연주이므로 단축키를 받지 않는다. 되돌리기는 [↶] [↷]로 한다.
+    const auto shortcuts = ! session.playsControlKeys();
+    documents.setShortcutsShown (shortcuts);
+
+    if (isVisible())
+        session.setControlShortcuts (shortcuts);
+}
+
 void KeysPage::shortcutPressed (const juce::KeyPress& key)
 {
+    if (session.playsControlKeys())
+        return;
+
     const auto control = key.getModifiers().isCtrlDown();
     const auto code = key.getKeyCode();
 
@@ -542,19 +556,51 @@ void KeysPage::resized()
     pedalButton.setBounds (top.removeFromRight (pedalWidth));
     top.removeFromRight (ui::space::small);
 
+    // 칩 둘: 페달 상태("연결됨 · 약 8ms")와 동시 입력("동시 입력 3 · 최대 3 ↺"). 좁으면 차례로 줄인다:
+    // 동시 입력을 "3 · 최대 3"으로 → 페달 상태를 "연결됨"으로 (나머지는 툴팁) → 동시 입력 칩을 뺀다. 누른 키 따라가기는 남긴다.
+    const auto followWidth = ui::idealButtonWidth (followButton) + 4;
+    const auto captionFont = ui::font (ui::type::caption);
+    const auto longWidth = ui::textWidth (captionFont, ko ("동시 입력 0 · 최대 00")) + 16 + ui::space::control;
+    const auto shortWidth = ui::textWidth (captionFont, ko ("0 · 최대 00")) + 16 + ui::space::control;
+
+    const auto pedalShown = pedalLabel.isVisible();
+    const auto briefPedal = shownChip.upToFirstOccurrenceOf (ui::separator(), false, false);
+    const auto pedalWidthOf = [&] (const juce::String& text) { return pedalShown ? ui::textWidth (pedalLabel.getFont(), text) + 30 + ui::space::small : 0; };
+    const auto fits = [&] (int pedalChipWidth, int heldChipWidth)
+    {
+        return top.getWidth() >= pedalChipWidth + followWidth + ui::space::large + heldChipWidth + ui::space::small;
+    };
+
+    auto pedalText = shownChip;
+    auto shortChip = false;
+
+    if (! fits (pedalWidthOf (shownChip), longWidth))
+    {
+        shortChip = true;
+
+        if (! fits (pedalWidthOf (shownChip), shortWidth))
+            pedalText = briefPedal;
+    }
+
+    const auto heldWidth = shortChip ? shortWidth : longWidth;
+    const auto heldShown = fits (pedalWidthOf (pedalText), heldWidth);
+
     pedalChip = {};
 
-    if (pedalLabel.isVisible())
+    if (pedalShown)
     {
-        pedalChip = top.removeFromRight (juce::jmin (ui::textWidth (pedalLabel) + 30, juce::jmax (0, top.getWidth() - 150)));
+        pedalLabel.setText (pedalText, juce::dontSendNotification);
+        pedalChip = top.removeFromRight (juce::jmin (ui::textWidth (pedalLabel) + 30, juce::jmax (0, top.getWidth() - followWidth)));
         pedalLabel.setBounds (pedalChip.withTrimmedLeft (22).withTrimmedRight (6));
         top.removeFromRight (ui::space::small);
     }
 
-    // 동시 입력 칩: 자리가 모자라면 누른 키 따라가기를 먼저 남기고 칩을 뺀다.
-    const auto followWidth = ui::idealButtonWidth (followButton) + 4;
-    const auto heldWidth = ui::textWidth (ui::font (ui::type::caption), ko ("동시 입력 0 · 최대 00")) + 16 + ui::space::control;
-    const auto heldShown = top.getWidth() >= followWidth + ui::space::large + heldWidth;
+    if (shortChip != heldShort)
+    {
+        heldShort = shortChip;
+        updateHeldText();
+    }
+
     heldLabel.setVisible (heldShown);
     resetHeldButton.setVisible (heldShown);
     heldChip = {};
@@ -800,6 +846,7 @@ void KeysPage::rebuild()
     }
 
     showBinding();
+    updateShortcuts();    // Ctrl을 연주 키로 지정하거나 뺐을 수 있다
 }
 
 void KeysPage::selectKey (hvd::KeyCode key)
@@ -1360,15 +1407,20 @@ void KeysPage::strokeChanged()
 }
 
 //==============================================================================
+void KeysPage::updateHeldText()
+{
+    heldLabel.setText ((heldShort ? juce::String() : ko ("동시 입력 ")) + juce::String (session.getHeldKeyCount())
+                           + ko (" · 최대 ") + juce::String (session.getMaxHeldKeyCount()),
+                       juce::dontSendNotification);
+}
+
 void KeysPage::tick()
 {
     keyboard.refreshHeld();
 
     if (++tickCount % 6 == 0)
     {
-        heldLabel.setText (ko ("동시 입력 ") + juce::String (session.getHeldKeyCount())
-                               + ko (" · 최대 ") + juce::String (session.getMaxHeldKeyCount()),
-                           juce::dontSendNotification);
+        updateHeldText();
 
         // 키를 기다리는 동안 켜진 모양. 글이 길어지므로 제목 줄을 다시 놓는다.
         if (const auto armed = session.isKeyCaptureArmed(); armed != quickButton.getToggleState())

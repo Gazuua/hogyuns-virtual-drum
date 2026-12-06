@@ -35,6 +35,7 @@ public:
     /** 영상 방향: 녹화 버튼의 ▾ 메뉴와 같은 일 (설정 "videoPortrait", 연습 기록 화면과 함께 쓴다). */
     void setVideoPortrait (bool portrait);
     bool showsVideoPortrait() const;
+    juce::String getVideoMenuText() const    { return videoButton.getMenuValue(); }    // ▾ 칸의 글 "가로" · "세로" (자체 검사)
     void resized() override;
     void paint (juce::Graphics&) override;
 

@@ -70,8 +70,7 @@ DocumentBar::DocumentBar (Source sourceToUse)
 
     // 화면 안 되돌리기 · 다시
     const auto undoable = source.replaceText != nullptr && source.file != nullptr;
-    undoButton.setTooltip (ko ("되돌리기 · Ctrl+Z"));
-    redoButton.setTooltip (ko ("다시 · Ctrl+Y"));
+    setShortcutsShown (true);
     undoButton.setComponentID ("documentUndo");
     redoButton.setComponentID ("documentRedo");
     undoButton.onClick = [this] { undo(); };
@@ -267,6 +266,12 @@ bool DocumentBar::redo()
 
     updateUndoButtons();
     return true;
+}
+
+void DocumentBar::setShortcutsShown (bool shown)
+{
+    undoButton.setTooltip (shown ? ko ("되돌리기 · Ctrl+Z") : ko ("되돌리기"));
+    redoButton.setTooltip (shown ? ko ("다시 · Ctrl+Y") : ko ("다시"));
 }
 
 void DocumentBar::updateUndoButtons()

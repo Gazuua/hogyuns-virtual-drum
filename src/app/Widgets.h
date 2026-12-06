@@ -72,6 +72,7 @@ public:
 
     /** ▾ 칸의 글: 앞말(옅게, 예: "악기")과 값(예: "전부"). 둘 다 비면 ▾만 보인다. */
     void setMenuText (const juce::String& prefix, const juce::String& value);
+    juce::String getMenuValue() const    { return menuPart.value; }    // ▾ 칸의 값 (자체 검사)
 
     /** 본 버튼을 눌렀을 때. */
     std::function<void()> onClick;

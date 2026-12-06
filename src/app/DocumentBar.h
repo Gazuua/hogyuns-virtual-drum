@@ -16,7 +16,7 @@ public:
 //==============================================================================
 /** 킷·키 배열·악보 화면 윗줄 왼쪽의 파일 부품: [목록] [복제] [백업] [⋯], 되돌리기를 켜면 그 뒤에 [↶] [↷].
     ⋯ 메뉴에는 이름 바꾸기, 화면이 더한 항목, 폴더 열기가 차례로 들어간다.
-    [백업]은 파일이 바뀔 때마다 남긴 백업 가운데 하나를 되살린다. [↶] [↷]는 이 화면에서 고친 것을 한 단계씩 되돌린다
+    [백업]은 파일이 바뀔 때마다 남긴 백업 가운데 하나를 되살린다. [↶] [↷]는 그 파일에 고친 것을 한 단계씩 되돌린다
     (파일 내용을 몇 단계 기억한다. 백업과는 따로다). 낱말은 실행 취소가 '되돌리기', 백업 되살리기가 '백업'이다.
     Session을 모르고 Source의 함수로만 일한다. 화면은 이 부품 오른쪽에 제 것을 둔다. */
 class DocumentBar final : public juce::Component,
@@ -72,8 +72,12 @@ public:
     bool canUndo() const noexcept    { return ! undoTexts.empty(); }
     bool canRedo() const noexcept    { return ! redoTexts.empty(); }
 
-    /** 파일이 바뀌었는지 지금 본다 (평소에는 0.4초마다 본다). 바뀌었으면 바뀌기 전 내용을 되돌리기에 쌓는다. */
+    /** 파일이 바뀌었는지 지금 본다 (평소에는 0.4초마다, 화면이 숨어 있어도 본다). 바뀌었으면 바뀌기 전 내용을 되돌리기에 쌓는다.
+        그래서 다른 화면에서 고친 것(믹서의 음량, 연주 화면의 배치)도 따로 한 단계씩이다. */
     void checkFile();
+
+    /** [↶] [↷]의 툴팁에 Ctrl+Z · Ctrl+Y를 적을지. 키 배열이 Ctrl을 연주 키로 쓰면 화면이 끈다 (단축키를 받지 않는다). */
+    void setShortcutsShown (bool shown);
 
     /** 기억하는 단계 수. */
     static constexpr int maxUndoSteps = 30;
@@ -84,7 +88,7 @@ public:
     void resized() override;
 
 private:
-    void timerCallback() override    { if (isShowing()) checkFile(); }
+    void timerCallback() override    { checkFile(); }
 
     void duplicate();
     void rename();

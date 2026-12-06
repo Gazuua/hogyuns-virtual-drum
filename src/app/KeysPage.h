@@ -80,6 +80,8 @@ private:
     void updatePedalStatus();
 
     void rebuild();
+    void updateShortcuts();
+    void updateHeldText();
     void selectKey (hvd::KeyCode key);
     void showBinding();
     void layoutEditor();
@@ -149,6 +151,7 @@ private:
     int tickCount = 0;
 
     bool pedalConnected = false;
+    bool heldShort = false;             // 동시 입력 칩을 줄여 "3 · 최대 3"으로 적는지 (윗줄이 좁을 때)
     juce::String shownChip;             // 칩에 놓아 둔 글
 
     juce::Label quickCaption, heldLabel, pedalLabel, keyTitle, emptyHint;

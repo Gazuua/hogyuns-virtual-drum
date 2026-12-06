@@ -189,6 +189,23 @@ bool Session::isKeyHeld (hvd::KeyCode key) const noexcept
     return key < hvd::numKeyCodes && held[key].load (std::memory_order_relaxed);
 }
 
+bool Session::playsControlKeys() const
+{
+    const auto mapping = getMapping();
+
+    if (mapping == nullptr)
+        return false;
+
+    constexpr hvd::KeyCode leftControl = 0x1d, rightControl = 0x11d;
+
+    for (const auto key : { leftControl, rightControl })
+        if (! mapping->onPress[key].empty())
+            return true;
+
+    return std::any_of (mapping->pedals.begin(), mapping->pedals.end(),
+                        [] (const hvd::Pedal& pedal) { return pedal.key == leftControl || pedal.key == rightControl; });
+}
+
 void Session::armKeyCapture (std::function<void (hvd::KeyCode)> callback)
 {
     captureCallback = std::move (callback);

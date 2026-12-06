@@ -113,6 +113,7 @@ public:
     /** 영상 방향: [영상 만들기 | 가로 ▾]의 메뉴와 같은 일 (설정 "videoPortrait", 반주·녹음 화면과 함께 쓴다). */
     void setVideoPortrait (bool portrait);
     bool showsVideoPortrait() const            { return shownPortrait; }
+    juce::String getVideoMenuText() const      { return videoButton.getMenuValue(); }    // ▾ 칸의 글 (자체 검사)
 
 private:
     struct Row

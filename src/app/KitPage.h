@@ -42,6 +42,9 @@ public:
     /** [›]를 누른 것과 같다: 고른 패드의 다음 소리 (화면 찍기, 자체 검사). */
     void browseNextSound()                { nextSoundButton.onClick(); }
 
+    /** 샘플 카드의 [펼치기] · [접기]와 같다 (화면 찍기, 자체 검사). */
+    void showSampleFiles (bool shouldShow);
+
 private:
     /** 킷이 바뀌었을 때만 다시 채운다. 반주나 영상 알림에 다시 채우면 고치던 값이 파일 값으로 돌아간다. */
     void changeListenerCallback (juce::ChangeBroadcaster*) override
@@ -59,6 +62,7 @@ private:
 
     void rebuild();
     void showPad();
+    void updateShortcuts();
     void layoutEditor();
     void fitPadRows();
     juce::String selectedPadId() const;
@@ -136,6 +140,8 @@ private:
     bool dropAppends = false;       // 끄는 동안 Ctrl을 누르고 있는지 (놓으면 더하기)
     bool compact = false;           // 높이가 모자라 카드를 줄였는지
     bool showLayers = false;        // 샘플 카드에 세기 단계 막대를 그리는지
+    bool mixerShown = true;         // 믹서 값 줄을 보이는지 (파일 목록을 펼쳤는데 높이가 모자라면 숨긴다)
+    bool stageStale = true;         // 숨어 있는 동안 킷·키 배열이 바뀌어 무대 그림을 다시 그려야 하는지
     std::optional<SoundBrowse> browse;
 
     // 자리 (paint와 마우스가 함께 쓴다)
@@ -162,6 +168,7 @@ private:
 
     // 샘플 파일
     juce::Label samplesCaption, samplesSummary, samplesText;
+    juce::Viewport samplesList;      // 펼친 파일 목록 (samplesText). 칸보다 길면 넘긴다
     juce::TextButton filesButton, expandButton, replaceButton, appendButton;
     DropArea dropArea;
     std::vector<int> layerCounts;    // 세기 단계마다 샘플 수 (여린 것부터)

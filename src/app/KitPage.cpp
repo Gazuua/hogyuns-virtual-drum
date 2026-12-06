@@ -300,22 +300,24 @@ KitPage::KitPage (Session& sessionToUse)
     ui::setupButton (*this, filesButton, ko ("파일 보기"), [this] { revealSamples(); });
     ui::setButtonIcon (filesButton, ui::Icon::folder);
     filesButton.setTooltip (ko ("샘플 폴더 열기"));
-    ui::setupButton (*this, expandButton, ko ("펼치기"), [this]
-    {
-        filesShown = ! filesShown;
-        expandButton.setButtonText (filesShown ? ko ("접기") : ko ("펼치기"));
-        ui::setButtonIcon (expandButton, filesShown ? ui::Icon::chevronUp : ui::Icon::chevronDown);
-        layoutEditor();
-        repaint();
-    });
+    ui::setupButton (*this, expandButton, ko ("펼치기"), [this] { showSampleFiles (! filesShown); });
     ui::setButtonIcon (expandButton, ui::Icon::chevronDown);
     expandButton.setTooltip (ko ("파일 목록"));
+    expandButton.setComponentID ("expandSamples");
 
     ui::setupLabel (*this, samplesText, {}, ui::Text::detail);
     samplesText.setJustificationType (juce::Justification::topLeft);
+    samplesList.setViewedComponent (&samplesText, false);
+    samplesList.setScrollBarsShown (true, false);
+    samplesList.getVerticalScrollBar().setAutoHide (false);    // 넘길 것이 있으면 늘 보인다 (layoutEditor가 켜고 끈다)
+    samplesList.setComponentID ("sampleFiles");
+    ui::noFocus (samplesList);
+    addChildComponent (samplesList);
 
     ui::setupButton (*this, replaceButton, ko ("샘플 바꾸기"), [this] { chooseSamples (false); });
     ui::setupButton (*this, appendButton, ko ("샘플 더하기"), [this] { chooseSamples (true); });
+    replaceButton.setComponentID ("replaceSamples");
+    appendButton.setComponentID ("appendSamples");
     replaceButton.setTooltip (ko ("이 패드의 샘플을 고른 파일로"));
     appendButton.setTooltip (ko ("고른 파일을 지금 샘플에 더하기"));
 
@@ -376,8 +378,11 @@ KitPage::~KitPage()
 
 void KitPage::pageShown()
 {
+    if (stageStale)
+        renderStage();
+
     showPad();
-    session.setControlShortcuts (true);    // Ctrl+Z 등을 누르는 동안 Z가 드럼을 치지 않게
+    updateShortcuts();
 }
 
 void KitPage::pageHidden()
@@ -385,8 +390,32 @@ void KitPage::pageHidden()
     session.setControlShortcuts (false);
 }
 
+void KitPage::showSampleFiles (bool shouldShow)
+{
+    filesShown = shouldShow;
+    expandButton.setButtonText (filesShown ? ko ("접기") : ko ("펼치기"));
+    ui::setButtonIcon (expandButton, filesShown ? ui::Icon::chevronUp : ui::Icon::chevronDown);
+    samplesList.setViewPosition (0, 0);
+    layoutEditor();
+    repaint();
+}
+
+void KitPage::updateShortcuts()
+{
+    // Ctrl+Z 등을 누르는 동안 Z가 드럼을 치지 않게 한다. 다만 키 배열이 Ctrl을 연주 키로 쓰면(심벌 멈춤 등)
+    // Ctrl을 누른 채 친 키도 연주이므로 단축키를 받지 않는다. 되돌리기는 [↶] [↷]로 한다.
+    const auto shortcuts = ! session.playsControlKeys();
+    documents.setShortcutsShown (shortcuts);
+
+    if (isVisible())
+        session.setControlShortcuts (shortcuts);
+}
+
 void KitPage::shortcutPressed (const juce::KeyPress& key)
 {
+    if (session.playsControlKeys())
+        return;
+
     const auto control = key.getModifiers().isCtrlDown();
     const auto code = key.getKeyCode();
 
@@ -546,7 +575,7 @@ void KitPage::paintPreview (juce::Graphics& g, juce::Rectangle<int> area) const
             outside.addRectangle (box);
             outside.addEllipse (ring);
             outside.setUsingNonZeroWinding (false);
-            g.setColour (t.background.withAlpha (0.5f));
+            g.setColour (t.shadow.withAlpha (0.5f));    // 그림자 색: 밝은 테마에서도 어둡게 덮는다
             g.fillPath (outside);
 
             g.setColour (t.background);
@@ -866,18 +895,29 @@ void KitPage::layoutEditor()
 
     //==============================================================================
     // 카드 높이: 다 들어가면 보통, 아니면 소리·조절 카드를 줄인다. 샘플 카드는 남는 자리에 세기 단계 막대를 그린다.
+    // 파일 목록을 펼치면 목록이 먼저다: 다 안 들어가면 카드를 줄이고, 그래도 세 줄이 안 들어가면 믹서 값 줄(읽기만)을 숨긴다.
+    // 그보다 긴 목록은 칸 안에서 넘긴다.
+    const auto listShown = hasSamples && filesShown;
+    const auto lineHeight = samplesText.getFont().getHeight();
+    const auto listLines = juce::jmax (1, juce::StringArray::fromLines (samplesText.getText()).size());
+    const auto listHeight = juce::roundToInt (std::ceil (static_cast<float> (listLines) * lineHeight)) + 6;    // Label의 위아래 테 포함
+    const auto samplesWanted = listShown ? samplesRow + listHeight + ui::space::medium : samplesRow;
+    const auto samplesMinimum = juce::jmin (samplesWanted, samplesRow + juce::roundToInt (3.0f * lineHeight) + 6 + ui::space::medium);
+
     const auto rest = editor.getHeight();
-    const auto fixedGaps = 4 * cardGap + dropHeight + mixerHeight;
-    compact = rest < soundFull + controlsFull + samplesRow + fixedGaps;
-    auto soundHeight = compact ? soundCompact : soundFull;
+    auto fixedGaps = 4 * cardGap + dropHeight + mixerHeight;
+    compact = rest < soundFull + controlsFull + samplesWanted + fixedGaps;
+    const auto soundHeight = compact ? soundCompact : soundFull;
     const auto controlsHeight = compact ? controlsCompact : controlsFull;
+
+    mixerShown = ! (listShown && rest - soundHeight - controlsHeight - fixedGaps < samplesMinimum);
+
+    if (! mixerShown)
+        fixedGaps -= mixerHeight + cardGap;
+
     const auto samplesRoom = juce::jmax (samplesRow, rest - soundHeight - controlsHeight - fixedGaps);
     showLayers = hasSamples && ! filesShown && samplesRoom >= samplesWithLayers && ! layerCounts.empty();
-    const auto samplesHeight = filesShown && hasSamples ? samplesRoom : (showLayers ? samplesWithLayers : samplesRow);
-
-    // 남는 높이는 소리 카드(무대 미리보기)를 조금 키우는 데 쓴다.
-    if (! compact)
-        soundHeight += juce::jlimit (0, 64, rest - soundHeight - controlsHeight - samplesHeight - fixedGaps);
+    const auto samplesHeight = listShown ? juce::jmin (samplesRoom, samplesWanted) : (showLayers ? samplesWithLayers : samplesRow);
 
     //==============================================================================
     // 소리 카드: "소리" / [‹] [소리 이름 ▾] [›] 1 / 15 / ☑ 같은 악기 함께 [처음 소리로] / 설명 줄. 오른쪽에 무대 미리보기.
@@ -942,13 +982,18 @@ void KitPage::layoutEditor()
 
     //==============================================================================
     // 믹서 값 줄: 믹서 | 팬 가운데 · 리버브 100% · 뮤트 끔 · 솔로 끔   [믹서에서 열기]
-    mixerCard = editor.removeFromTop (mixerHeight);
-    editor.removeFromTop (cardGap);
+    mixerCard = mixerShown ? editor.removeFromTop (mixerHeight) : juce::Rectangle<int>();
+
+    if (mixerShown)
+        editor.removeFromTop (cardGap);
+
+    mixerButton.setVisible (mixerShown);
     mixerButton.setBounds (mixerCard.reduced (ui::space::small, 0).removeFromRight (ui::idealButtonWidth (mixerButton))
                                .withSizeKeepingCentre (ui::idealButtonWidth (mixerButton), 28));
 
     //==============================================================================
-    // 샘플 카드
+    // 샘플 카드. 머리줄: 샘플 요약 …… [샘플 바꾸기] [샘플 더하기] [파일 보기] [펼치기]
+    // 바꾸기·더하기는 샘플이 없거나 목록을 펼쳤을 때 머리줄에 둔다 (높이와 상관없이 늘 보이게).
     samplesCard = editor.removeFromTop (samplesHeight);
     editor.removeFromTop (cardGap);
     auto samples = samplesCard.reduced (ui::space::large, 0);
@@ -957,22 +1002,31 @@ void KitPage::layoutEditor()
     samplesCaption.setBounds (samplesHead.removeFromLeft (ui::textWidth (samplesCaption) + 2));
     samplesHead.removeFromLeft (ui::space::small);
 
-    const auto showList = hasSamples && filesShown;
-    const auto buttonsInHead = ! hasSamples;    // 샘플이 없으면 머리줄에 바로 바꾸기·더하기
+    const auto sampleButtons = listShown || ! hasSamples;
     filesButton.setVisible (hasSamples);
     expandButton.setVisible (hasSamples);
-    samplesText.setVisible (showList);
-    replaceButton.setVisible (showList || buttonsInHead);
-    appendButton.setVisible (showList || buttonsInHead);
+    samplesList.setVisible (listShown);
+    replaceButton.setVisible (sampleButtons);
+    appendButton.setVisible (sampleButtons);
 
     if (hasSamples)
     {
         expandButton.setBounds (samplesHead.removeFromRight (ui::idealButtonWidth (expandButton)));
         samplesHead.removeFromRight (ui::space::tight);
-        filesButton.setBounds (samplesHead.removeFromRight (ui::idealButtonWidth (filesButton)));
+
+        // 펼쳐서 버튼이 넷이면 [파일 보기]는 자리가 모자랄 때 아이콘만
+        const auto buttonsWidth = sampleButtons ? ui::idealButtonWidth (replaceButton) + ui::space::tight + ui::idealButtonWidth (appendButton) + ui::space::small : 0;
+        filesButton.setButtonText (ko ("파일 보기"));
+        const auto filesWide = samplesHead.getWidth() - buttonsWidth - ui::idealButtonWidth (filesButton) >= 120;
+
+        if (! filesWide)
+            filesButton.setButtonText ({});
+
+        filesButton.setBounds (samplesHead.removeFromRight (filesWide ? ui::idealButtonWidth (filesButton) : ui::space::control));
         samplesHead.removeFromRight (ui::space::small);
     }
-    else
+
+    if (sampleButtons)
     {
         appendButton.setBounds (samplesHead.removeFromRight (ui::idealButtonWidth (appendButton)));
         samplesHead.removeFromRight (ui::space::tight);
@@ -981,16 +1035,30 @@ void KitPage::layoutEditor()
     }
 
     samplesSummary.setBounds (samplesHead);
+    samplesSummary.setVisible (samplesHead.getWidth() >= 48);
 
     layersArea = showLayers ? samples.withTrimmedBottom (14).withTrimmedTop (-6) : juce::Rectangle<int>();
 
-    if (showList)
+    if (listShown)
     {
-        auto buttons = samples.removeFromBottom (ui::space::control + ui::space::medium).withTrimmedBottom (ui::space::medium);
-        replaceButton.setBounds (buttons.removeFromLeft (ui::idealButtonWidth (replaceButton)));
-        buttons.removeFromLeft (ui::space::tight);
-        appendButton.setBounds (buttons.removeFromLeft (ui::idealButtonWidth (appendButton)));
-        samplesText.setBounds (samples.withTrimmedBottom (ui::space::small));
+        // 목록: 칸보다 길면 세로로 넘긴다. 그때는 되도록 줄의 배수로 잘라 반쯤 잘린 줄이 보이지 않게 한다.
+        // 다만 JUCE 스크롤 막대는 56px쯤보다 짧으면 손잡이를 그리지 않으므로 그보다 줄이지 않는다.
+        auto listArea = samples.withTrimmedBottom (ui::space::medium);
+        const auto scrolls = listHeight > listArea.getHeight();
+
+        if (scrolls)
+        {
+            const auto rows = juce::jmax (1, static_cast<int> (static_cast<float> (listArea.getHeight() - 4) / lineHeight));
+            const auto trimmed = 3 + juce::roundToInt (static_cast<float> (rows) * lineHeight);
+
+            if (trimmed >= 32 + 2 * samplesList.getScrollBarThickness() + 4)
+                listArea.setHeight (trimmed);
+        }
+
+        samplesList.setScrollBarsShown (scrolls, false);
+        samplesList.setBounds (listArea);
+        samplesText.setBounds (0, 0, listArea.getWidth() - (scrolls ? samplesList.getScrollBarThickness() + ui::space::tight : 0),
+                               juce::jmax (listHeight, listArea.getHeight()));
     }
 
     //==============================================================================
@@ -1117,12 +1185,19 @@ void KitPage::rebuild()
     if (browse.has_value() && browse->kitFolder != session.getKitFolderName())
         browse.reset();
 
-    renderStage();
+    // 무대 그림은 보일 때만 다시 그린다 (키 화면에서 키 하나 고칠 때마다 숨은 이 화면이 그리지 않게).
+    if (isVisible())
+        renderStage();
+    else
+        stageStale = true;
+
     showPad();
+    updateShortcuts();    // 키 배열이 바뀌면 Ctrl이 연주 키인지도 바뀐다
 }
 
 void KitPage::renderStage()
 {
+    stageStale = false;
     shownAs.clear();
     const auto* kit = session.getKit();
 
