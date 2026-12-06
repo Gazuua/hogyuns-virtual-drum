@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <string>
 
 #include "PlayPage.h"
@@ -597,11 +598,20 @@ void checkScorePages (ScoreCheckContext& context)
 
         // 받아 적기 버튼: 두 화면에 있다. 열린 곡이 고른 악보의 곡이 아니면 그 곡의 새 악보를 받아 적고,
         // 그동안 악보 화면은 고른 악보(다른 곡의 것)를 감춘다. 어느 화면에서 눌러도 같은 받아 적기다.
-        const auto findButton = [] (juce::Component& parent, const juce::String& text) -> juce::TextButton*
+        // 버튼은 화면 바로 아래에 있지 않을 수 있다 (악보 화면의 도구 줄 부품 안). 보이는 것만 찾는다.
+        const std::function<juce::TextButton* (juce::Component&, const juce::String&)> findButton = [&findButton] (juce::Component& parent, const juce::String& text) -> juce::TextButton*
         {
             for (auto* child : parent.getChildren())
-                if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->isVisible() && button->getButtonText() == text)
+            {
+                if (! child->isVisible())
+                    continue;
+
+                if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->getButtonText() == text)
                     return button;
+
+                if (auto* inside = findButton (*child, text))
+                    return inside;
+            }
 
             return nullptr;
         };

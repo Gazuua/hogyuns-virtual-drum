@@ -6,6 +6,8 @@
 
 #include "DocumentBar.h"
 #include "PracticeLog.h"
+#include "ScoreEditBar.h"
+#include "ScoreToolbar.h"
 #include "ScoreView.h"
 #include "Session.h"
 #include "TrackControls.h"
@@ -161,20 +163,17 @@ private:
     Session& session;
     std::unique_ptr<DocumentBar> documents;
 
-    // 도구 줄: [자동연주] [대신 칠 악기] [받아 적기] [연주 가져오기] [편집] [영상 만들기] [세로] 진행 ... 템포 [절반] [두 배]  마디줄 [◀] [▶]
-    juce::TextButton playButton, voicesButton, recordButton, importButton, editButton, videoButton, halveButton, doubleButton, earlierButton, laterButton;
-    juce::ToggleButton loopToggle;      // 고른 마디만 되풀이해 듣기
+    // 윗줄: [영상 만들기] [세로] ... 템포 · 마디 수 · 음표 수 [애매한 음표 n]
+    juce::TextButton videoButton;
     juce::ToggleButton portraitToggle;
-    juce::Label tempoCaption, barCaption, infoLabel, emptyLabel, videoLabel;
+    juce::Label infoLabel, emptyLabel;
     juce::TextButton uncertainButton;   // "애매한 음표 3": 누르면 다음 애매한 음표로 간다
     int numUncertain = 0;
 
-    // 편집 막대: [자동연주]  칸 [8분 | 16분 | 셋잇단 | 32분 | 6잇단]  [되돌리기] [다시]  [복사] [붙이기] [되풀이] [비우기] [마디] ... [완료]
-    juce::Label gridCaption;
-    std::array<juce::TextButton, 5> gridButtons;
-    int gridIndex = 1;                      // 고른 칸 버튼 (처음에는 16분)
-    bool gridCompound = false;              // 칸 버튼이 겹박자의 것으로 적혀 있는지
-    juce::TextButton undoButton, redoButton, copyButton, pasteButton, repeatButton, clearButton, barsButton, doneButton;
+    // 도구 줄: 왼쪽에 [자동연주] [대신 칠 악기], 나머지는 편집 중이 아니면 도구 줄, 편집 중이면 편집 막대
+    juce::TextButton playButton, voicesButton;
+    ScoreToolbar toolbar { session };
+    ScoreEditBar editBar;
 
     ScoreView scoreView;
     TrackStrip trackStrip { session };

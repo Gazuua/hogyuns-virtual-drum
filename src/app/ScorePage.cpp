@@ -13,11 +13,6 @@ namespace
 constexpr double slowestBpm = 40.0;    // 템포를 절반·두 배로 볼 수 있는 범위
 constexpr double fastestBpm = 320.0;
 
-// 찍는 칸: 편집 막대의 버튼 순서대로 (8분, 16분, 셋잇단, 32분, 여섯잇단).
-// 겹박자(박이 점4분음표)에서는 8분(박을 셋으로), 16분(여섯으로), 2잇단, 4잇단이다.
-constexpr int grids[] = { 2, 4, 3, 8, 6 };
-constexpr int compoundGrids[] = { 3, 6, 2, 4 };
-
 juce::String formatBpm (double bpm)
 {
     const auto rounded = std::round (bpm);
@@ -94,63 +89,32 @@ ScorePage::ScorePage (Session& sessionToUse)
     ui::setupButton (*this, voicesButton, {}, [this] { scorecontrols::showVoicesMenu (session, voicesButton); });
     voicesButton.setTooltip (ko ("자동연주가 대신 칠 악기. 킥만 고르면 킥은 드럼이 치고 나머지는 직접 칩니다"));
 
-    ui::setupToggle (*this, loopToggle, ko ("구간 반복"), [this] { toggleLoop(); });
-    loopToggle.setTooltip (ko ("고른 마디만 되풀이해 듣습니다. 자동연주와 받아 적기가 그 마디들을 돕니다. 마디는 줄 위쪽의 번호를 끌어 고릅니다"));
-
-    scorecontrols::setupRecordButton (*this, recordButton, [this] { toggleRecording(); });
-
-    ui::setupButton (*this, importButton, ko ("연주 가져오기"), [this] { showTakeMenu(); });
-    importButton.setTooltip (ko ("곡을 틀고 친 연주를 박자에 맞춰 악보로 만듭니다"));
-
-    ui::setupButton (*this, editButton, ko ("편집"), [this] { setEditing (true); });
-    editButton.setTooltip (ko ("악보를 눌러 음표를 넣고 뺍니다"));
+    // 도구 줄 (편집 중이 아닐 때)
+    addAndMakeVisible (toolbar);
+    toolbar.onLoop = [this] { toggleLoop(); };
+    toolbar.onRecord = [this] { toggleRecording(); };
+    toolbar.onImport = [this] { showTakeMenu(); };
+    toolbar.onEdit = [this] { setEditing (true); };
+    toolbar.onScaleTempo = [this] (double factor) { scaleTempo (factor); };
+    toolbar.onShiftBarLines = [this] (int beats) { shiftBarLines (beats); };
 
     ui::setupButton (*this, videoButton, ko ("영상 만들기"), [this] { toggleVideo(); });
     videoButton.setTooltip (ko ("드럼이 악보대로 치는 영상을 악보와 함께 녹음 폴더에 MP4로 저장. 줄 위쪽의 마디 번호를 끌어 고르면 그 마디만"));
     ui::setupToggle (*this, portraitToggle, ko ("세로"), [this] { session.setSetting ("videoPortrait", portraitToggle.getToggleState()); },
                      static_cast<bool> (session.getSetting ("videoPortrait", false)));
     portraitToggle.setTooltip (ko ("세로로 긴 영상(1080 x 1920)으로 만든다"));
-    ui::setupLabel (*this, videoLabel, {}, ui::Text::caption);
-
-    ui::setupLabel (*this, tempoCaption, ko ("템포"), ui::Text::caption);
-    ui::setupButton (*this, halveButton, ko ("절반"), [this] { scaleTempo (0.5); });
-    ui::setupButton (*this, doubleButton, ko ("두 배"), [this] { scaleTempo (2.0); });
-    halveButton.setTooltip (ko ("음표가 너무 성기게 적혔으면 템포를 절반으로 봅니다"));
-    doubleButton.setTooltip (ko ("음표가 너무 촘촘하게 적혔으면 템포를 두 배로 봅니다"));
-
-    ui::setupLabel (*this, barCaption, ko ("마디줄"), ui::Text::caption);
-    ui::setupButton (*this, earlierButton, ko ("◀"), [this] { shiftBarLines (-1); });
-    ui::setupButton (*this, laterButton, ko ("▶"), [this] { shiftBarLines (1); });
-    earlierButton.setTooltip (ko ("마디줄을 한 박 앞으로 옮깁니다"));
-    laterButton.setTooltip (ko ("마디줄을 한 박 뒤로 옮깁니다"));
 
     // 편집 막대
-    ui::setupLabel (*this, gridCaption, ko ("칸"), ui::Text::caption);
-    ui::setupSegmented (*this, gridButtons, juce::StringArray (ko ("8분"), ko ("16분"), ko ("셋잇단"), ko ("32분"), ko ("6잇단")), 2,
-                        [this] (int index)
-                        {
-                            gridIndex = index;
-                            applyGrid();
-                        });
-    gridButtons[1].setToggleState (true, juce::dontSendNotification);
-
-    ui::setupButton (*this, undoButton, ko ("되돌리기"), [this] { undo(); });
-    ui::setupButton (*this, redoButton, ko ("다시"), [this] { redo(); });
-    ui::setupButton (*this, copyButton, ko ("복사"), [this] { copyBars(); });
-    ui::setupButton (*this, pasteButton, ko ("붙이기"), [this] { pasteBars(); });
-    ui::setupButton (*this, repeatButton, ko ("되풀이"), [this] { repeatBars(); });
-    ui::setupButton (*this, clearButton, ko ("비우기"), [this] { clearBars(); });
-    ui::setupButton (*this, barsButton, ko ("마디"), [this] { showBarMenu (false); });
-    ui::setupButton (*this, doneButton, ko ("완료"), [this] { setEditing (false); });
-    ui::setButtonKind (undoButton, ui::ButtonKind::quiet);
-    ui::setButtonKind (redoButton, ui::ButtonKind::quiet);
-    undoButton.setTooltip (ko ("되돌리기 (Ctrl+Z)"));
-    redoButton.setTooltip (ko ("다시 (Ctrl+Y)"));
-    copyButton.setTooltip (ko ("고른 마디를 복사합니다 (Ctrl+C). 마디는 줄 위쪽의 번호를 누르거나 끌어 고릅니다"));
-    pasteButton.setTooltip (ko ("복사한 마디를 고른 마디부터 넣습니다 (Ctrl+V)"));
-    repeatButton.setTooltip (ko ("고른 마디를 바로 뒤에 한 번 더 넣습니다"));
-    clearButton.setTooltip (ko ("고른 마디의 음표를 지웁니다 (Delete)"));
-    barsButton.setTooltip (ko ("고른 마디에 할 일: 마디 넣기와 빼기, 구간 이름표, 템포 바꾸기. 번호 띠를 오른쪽 단추로 눌러도 열립니다"));
+    addChildComponent (editBar);
+    editBar.onGridChanged = [this] { applyGrid(); };
+    editBar.onUndo = [this] { undo(); };
+    editBar.onRedo = [this] { redo(); };
+    editBar.onCopy = [this] { copyBars(); };
+    editBar.onPaste = [this] { pasteBars(); };
+    editBar.onRepeat = [this] { repeatBars(); };
+    editBar.onClear = [this] { clearBars(); };
+    editBar.onBars = [this] { showBarMenu (false); };
+    editBar.onDone = [this] { setEditing (false); };
 
     ui::setupLabel (*this, infoLabel, {}, ui::Text::caption);
     infoLabel.setJustificationType (juce::Justification::centredRight);
@@ -385,46 +349,29 @@ void ScorePage::updateButtons()
     // 구간 반복: 고른 마디가 있거나 이미 되풀이하는 중일 때. 곡이 이어진 악보는 그 곡이 열려 있어야 한다.
     auto loopFirst = -1, loopLast = -1;
     const auto looping = session.getScoreLoop (loopFirst, loopLast);
-    loopToggle.setToggleState (looping, juce::dontSendNotification);
-    loopToggle.setEnabled (has && (looping || selected) && (! score->hasSong() || session.isTrackOfScore()));
     scoreView.setLoopBars (looping ? loopFirst : -1, looping ? loopLast : -1);
-    scorecontrols::updateRecordButton (recordButton, session);
-    importButton.setEnabled (! recording);
-    editButton.setEnabled (has && ! recording);
+
+    ScoreToolbar::State tools;
+    tools.hasScore = has;
+    tools.recording = recording;
+    tools.looping = looping;
+    tools.canLoop = has && (looping || selected) && (! score->hasSong() || session.isTrackOfScore());
+    tools.canHalve = has && ! recording && bpm * 0.5 >= slowestBpm;
+    tools.canDouble = has && ! recording && bpm * 2.0 <= fastestBpm;
+
+    // 도구 줄의 남는 자리: 받아 적는 중인지, 영상의 진행과 결과
+    tools.status = recording ? scorecontrols::recordingText (session)
+                 : making ? ko ("영상 만드는 중 ") + juce::String (juce::roundToInt (session.getVideoProgress() * 100.0f)) + "%"
+                          : session.getVideoMessage();
+    toolbar.update (tools);
+
     videoButton.setButtonText (making ? ko ("취소") : selected ? ko ("구간 영상") : ko ("영상 만들기"));
     videoButton.setEnabled ((has && ! recording) || making);
 
-    // 도구 줄의 남는 자리: 받아 적는 중인지, 영상의 진행과 결과
-    videoLabel.setText (recording ? scorecontrols::recordingText (session)
-                                  : making ? ko ("영상 만드는 중 ") + juce::String (juce::roundToInt (session.getVideoProgress() * 100.0f)) + "%"
-                                           : session.getVideoMessage(),
-                        juce::dontSendNotification);
-    halveButton.setEnabled (has && ! recording && bpm * 0.5 >= slowestBpm);
-    doubleButton.setEnabled (has && ! recording && bpm * 2.0 <= fastestBpm);
-    earlierButton.setEnabled (has && ! recording);
-    laterButton.setEnabled (has && ! recording);
-
-    // 악보가 없을 때는 [연주 가져오기]가 이 화면의 주요 버튼이다.
-    ui::setButtonKind (importButton, has ? ui::ButtonKind::secondary : ui::ButtonKind::primary);
-
     // 편집 막대와 평소의 도구 줄은 같은 자리를 나눠 쓴다.
-    for (auto* component : std::initializer_list<juce::Component*> { &loopToggle, &recordButton, &importButton, &editButton, &videoLabel,
-                                                                      &tempoCaption, &halveButton, &doubleButton, &barCaption, &earlierButton, &laterButton })
-        component->setVisible (! editing);
-
-    for (auto* component : std::initializer_list<juce::Component*> { &gridCaption, &gridButtons[0], &gridButtons[1], &gridButtons[2], &gridButtons[3],
-                                                                      &gridButtons[4], &undoButton, &redoButton, &copyButton, &pasteButton, &repeatButton,
-                                                                      &clearButton, &barsButton, &doneButton })
-        component->setVisible (editing);
-
-    gridButtons[4].setVisible (editing && ! gridCompound);    // 겹박자의 칸은 넷이다
-
-    undoButton.setEnabled (scores.canUndo());
-    redoButton.setEnabled (scores.canRedo());
-    copyButton.setEnabled (selected);
-    pasteButton.setEnabled (selected && ! clip.isEmpty());
-    repeatButton.setEnabled (selected);
-    clearButton.setEnabled (selected);
+    toolbar.setVisible (! editing);
+    editBar.setVisible (editing);
+    editBar.setState (selected, ! clip.isEmpty(), scores.canUndo(), scores.canRedo());
 }
 
 void ScorePage::tick()
@@ -440,7 +387,7 @@ void ScorePage::tick()
     {
         auto loopFirst = -1, loopLast = -1;
 
-        if (session.isMakingVideo() || session.isScoreRecording() || session.getScoreLoop (loopFirst, loopLast) != loopToggle.getToggleState())
+        if (session.isMakingVideo() || session.isScoreRecording() || session.getScoreLoop (loopFirst, loopLast) != toolbar.isLoopOn())
             updateButtons();
 
         portraitToggle.setToggleState (static_cast<bool> (session.getSetting ("videoPortrait", false)), juce::dontSendNotification);
@@ -502,7 +449,7 @@ void ScorePage::toggleLoop()
     // 켜면 고른 마디들을 되풀이하고, 끄면 그만둔다.
     auto first = -1, last = -1;
 
-    if (loopToggle.getToggleState() && scoreView.getSelectedBars (first, last))
+    if (toolbar.isLoopOn() && scoreView.getSelectedBars (first, last))
         session.setScoreLoop (first, last - first + 1);
     else
         session.setScoreLoop (0, 0);
@@ -921,27 +868,8 @@ void ScorePage::setTimeSignature (int beats, bool compound)
 void ScorePage::applyGrid()
 {
     const auto* score = session.getScores().getCurrent();
-    const auto compound = score != nullptr && score->compound;
-    const auto count = compound ? static_cast<int> (std::size (compoundGrids)) : static_cast<int> (std::size (grids));
-
-    if (compound != gridCompound)
-    {
-        // 버튼의 글과 수를 바꾼다. 고른 칸은 같은 자리의 버튼으로 둔다 (8분은 8분, 16분은 16분).
-        gridCompound = compound;
-        const auto texts = compound ? juce::StringArray (ko ("8분"), ko ("16분"), ko ("2잇단"), ko ("4잇단"))
-                                    : juce::StringArray (ko ("8분"), ko ("16분"), ko ("셋잇단"), ko ("32분"), ko ("6잇단"));
-
-        for (int i = 0; i < static_cast<int> (gridButtons.size()); ++i)
-            gridButtons[static_cast<std::size_t> (i)].setButtonText (i < texts.size() ? texts[i] : juce::String());
-
-        gridButtons[3].setConnectedEdges (compound ? juce::Button::ConnectedOnLeft : juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-        gridIndex = juce::jmin (gridIndex, count - 1);
-        gridButtons[static_cast<std::size_t> (gridIndex)].setToggleState (true, juce::dontSendNotification);
-        updateButtons();
-    }
-
-    gridIndex = juce::jlimit (0, count - 1, gridIndex);
-    scoreView.setGrid (compound ? compoundGrids[gridIndex] : grids[gridIndex]);
+    editBar.setCompound (score != nullptr && score->compound);
+    scoreView.setGrid (editBar.getCellsPerBeat());
 }
 
 //==============================================================================
@@ -988,74 +916,8 @@ void ScorePage::resized()
     voicesButton.setBounds (row.removeFromLeft (68));
     row.removeFromLeft (ui::space::small);
 
-    auto tools = row;
-    loopToggle.setBounds (tools.removeFromLeft (100));
-    tools.removeFromLeft (ui::space::small);
-    recordButton.setBounds (tools.removeFromLeft (92));
-    tools.removeFromLeft (ui::space::small);
-    importButton.setBounds (tools.removeFromLeft (116));
-    tools.removeFromLeft (ui::space::small);
-    editButton.setBounds (tools.removeFromLeft (64));
-
-    laterButton.setBounds (tools.removeFromRight (36));
-    tools.removeFromRight (ui::space::tight);
-    earlierButton.setBounds (tools.removeFromRight (36));
-    barCaption.setBounds (tools.removeFromRight (ui::textWidth (barCaption) + ui::space::medium));
-    tools.removeFromRight (ui::space::large);
-    doubleButton.setBounds (tools.removeFromRight (60));
-    tools.removeFromRight (ui::space::tight);
-    halveButton.setBounds (tools.removeFromRight (60));
-    tempoCaption.setBounds (tools.removeFromRight (ui::textWidth (tempoCaption) + ui::space::medium));
-    tools.removeFromRight (ui::space::small);
-    videoLabel.setBounds (tools.withTrimmedLeft (ui::space::medium));    // 남는 자리: 받아 적는 중, 영상의 진행과 결과
-
-    auto editBar = row;
-    doneButton.setBounds (editBar.removeFromRight (72));
-    editBar.removeFromLeft (ui::space::small);
-    gridCaption.setBounds (editBar.removeFromLeft (ui::textWidth (gridCaption) + ui::space::medium));
-
-    for (std::size_t i = 0; i < gridButtons.size(); ++i)
-        gridButtons[i].setBounds (editBar.removeFromLeft (i == 2 ? 64 : i == 4 ? 60 : 52));
-
-    // 고치기 버튼 여섯: 글자를 다 넣을 자리가 없으면(좁은 창) 아이콘만 둔다. 무엇인지는 툴팁에 있다.
-    struct EditTool { juce::TextButton& button; const char* label; ui::Icon icon; int width; };
-    const EditTool editTools[] = { { undoButton, "되돌리기", ui::Icon::undo, 76 }, { redoButton, "다시", ui::Icon::redo, 52 },
-                                   { copyButton, "복사", ui::Icon::copy, 64 }, { pasteButton, "붙이기", ui::Icon::paste, 64 },
-                                   { repeatButton, "되풀이", ui::Icon::repeat, 64 }, { clearButton, "비우기", ui::Icon::clear, 64 } };
-    constexpr auto barsWidth = 56;
-    auto withText = 2 * ui::space::large + (ui::space::large - ui::space::tight) + barsWidth;
-
-    for (int i = 0; i < 6; ++i)
-        withText += editTools[i].width + (i >= 2 ? ui::space::tight : 0);
-
-    const auto iconsOnly = editBar.getWidth() < withText;
-
-    for (const auto& tool : editTools)
-    {
-        if (const auto text = iconsOnly ? juce::String() : ko (tool.label); tool.button.getButtonText() != text)
-            tool.button.setButtonText (text);
-
-        if (iconsOnly)
-            ui::setButtonIcon (tool.button, tool.icon);
-        else
-            ui::clearButtonIcon (tool.button);
-    }
-
-    const auto widthOf = [iconsOnly] (const EditTool& tool) { return iconsOnly ? ui::size::control : tool.width; };
-
-    editBar.removeFromLeft (ui::space::large);
-    undoButton.setBounds (editBar.removeFromLeft (widthOf (editTools[0])));
-    redoButton.setBounds (editBar.removeFromLeft (widthOf (editTools[1])));
-    editBar.removeFromLeft (ui::space::large);
-
-    for (int i = 2; i < 6; ++i)
-    {
-        editTools[i].button.setBounds (editBar.removeFromLeft (widthOf (editTools[i])));
-        editBar.removeFromLeft (ui::space::tight);
-    }
-
-    editBar.removeFromLeft (ui::space::large - ui::space::tight);
-    barsButton.setBounds (editBar.removeFromLeft (barsWidth));
+    toolbar.setBounds (row);
+    editBar.setBounds (row);
 
     // 아래 줄: 반주 (연주 화면과 같은 자리)
     trackStrip.setBounds (area.removeFromBottom (48).removeFromTop (ui::space::control));

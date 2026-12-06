@@ -104,7 +104,7 @@ void ScorePage::showBarMenu (bool atMouse)
     menu.addItem (ko ("이름표"), selected, false, [this] { promptMark(); });
     menu.addItem (ko ("템포"), selected, false, [this] { promptTempo(); });
 
-    menu.showMenuAsync (atMouse ? juce::PopupMenu::Options().withMousePosition() : juce::PopupMenu::Options().withTargetComponent (&barsButton));
+    menu.showMenuAsync (atMouse ? juce::PopupMenu::Options().withMousePosition() : juce::PopupMenu::Options().withTargetComponent (&editBar.getBarsButton()));
 }
 
 void ScorePage::promptTempo()
@@ -205,7 +205,7 @@ void ScorePage::showTakeMenu()
                       });
     }
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&importButton));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&toolbar.getImportButton()));
 }
 
 void ScorePage::promptNewScore()
