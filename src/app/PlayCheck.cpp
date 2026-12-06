@@ -326,11 +326,19 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
             track.setPlaying (true);
             strip.update();
             const auto playingValues = strip.isShowingValuesOnly() && ! strip.getLoopSwitch().isVisible() && ! strip.getSpeedField().isVisible();
+            const auto playingBar = strip.getBar().getBounds();
             track.setPlaying (false);
             strip.update();
-            const auto stoppedControls = ! strip.isShowingValuesOnly() && strip.getLoopSwitch().isVisible() && strip.getSpeedField().isVisible()
-                                      && strip.getLoopSwitch().getToggleState();
-            expect (playingValues && stoppedControls, "loop and speed are values while playing and controls while stopped");
+            const auto& speed = strip.getSpeedField();
+            const auto stoppedControls = ! strip.isShowingValuesOnly() && strip.getLoopSwitch().isVisible() && speed.isVisible()
+                                      && strip.getLoopSwitch().getToggleState() && speed.getWidth() >= 60 && strip.getLocalBounds().contains (speed.getBounds())
+                                      && ! speed.getBounds().intersects (strip.getLoopSwitch().getBounds());
+            expect (playingValues && stoppedControls, "loop and speed are values while playing and controls while stopped (speed box "
+                                                          + speed.getBounds().toString() + ")");
+
+            // 재생을 누르고 멈춰도 막대의 폭은 그대로다 (재생선 손잡이가 옆으로 뛰지 않는다).
+            expect (strip.getBar().getBounds() == playingBar, "the strip's bar keeps its place when playing starts and stops ("
+                                                                   + playingBar.toString() + " / " + strip.getBar().getBounds().toString() + ")");
 
             // 구간 스위치를 끄면 반복이 꺼진다.
             strip.getLoopSwitch().setToggleState (false, juce::dontSendNotification);

@@ -711,8 +711,10 @@ void TrackStrip::resized()
 
     playButton.setBounds (row.removeFromLeft (playSide).withSizeKeepingCentre (playSide, playSide));
 
-    // 오른쪽 끝의 박자 기록 (메트로놈을 켰을 때만): 박 아이콘 15 + 6 + 글
-    const auto timingWidth = timingText.isEmpty() ? 0 : 15 + 6 + ui::textWidth (numberFont, timingText) + 2;
+    // 오른쪽 끝의 박자 기록 (메트로놈을 켰을 때만): 박 아이콘 15 + 6 + 글. 자리는 가장 긴 꼴로 잡는다
+    // (치는 동안 숫자가 바뀌어도 막대가 줄었다 늘었다 하며 파형을 다시 그리지 않게).
+    const auto longestTiming = ko ("박자 +888ms · ") + (getWidth() < 1000 ? ko ("오차 ") : ko ("평균 오차 ")) + "888ms";
+    const auto timingWidth = timingText.isEmpty() ? 0 : 15 + 6 + juce::jmax (ui::textWidth (numberFont, timingText), ui::textWidth (numberFont, longestTiming)) + 2;
     const auto dividerWidth = 1 + 2 * 9;
 
     for (auto* component : std::initializer_list<juce::Component*> { &rewindButton, &nameLabel, &timeLabel, &bar })
@@ -747,7 +749,8 @@ void TrackStrip::resized()
     rewindButton.setBounds (row.removeFromLeft (32).withSizeKeepingCentre (rewindSide, rewindSide));
     row.removeFromLeft (8);
 
-    // 구간 · 속도 묶음의 폭: 재생 중에는 값만 (아이콘 14 + 6 + 이름 + 6 + 값), 멈춘 동안은 스위치와 끌기 칸
+    // 구간 · 속도 묶음의 폭: 재생 중에는 값만 (아이콘 14 + 6 + 이름 + 6 + 값), 멈춘 동안은 스위치와 끌기 칸.
+    // 두 모양 가운데 넓은 쪽으로 잡는다: 재생을 누르고 멈춰도 막대의 폭이 그대로라 재생선 손잡이가 옆으로 뛰지 않는다.
     const auto valueWidth = [&captionFont, &numberFont] (const juce::String& value, const juce::String& caption)
     {
         return value.isEmpty() ? 0 : 14 + 6 + ui::textWidth (captionFont, caption) + 2 + 6 + ui::textWidth (numberFont, value) + 4;
@@ -756,8 +759,9 @@ void TrackStrip::resized()
     const auto loopValueWidth = valueWidth (valuesLoop, ko ("구간"));
     const auto speedValueWidth = valueWidth (valuesSpeed, ko ("속도"));
     const auto speedBoxWidth = 10 + 15 + 6 + ui::textWidth (captionFont, ko ("속도")) + 6 + ui::textWidth (ui::numberFont (ui::type::body, true), "150%") + 10;
-    const auto groupWidth = shownPlaying ? loopValueWidth + (loopValueWidth > 0 ? 14 : 0) + speedValueWidth
-                                         : loopChip.getIdealWidth() + 6 + speedBoxWidth;
+    const auto playingWidth = loopValueWidth + (loopValueWidth > 0 ? 14 : 0) + speedValueWidth;
+    const auto stoppedWidth = loopChip.getIdealWidth() + 6 + speedBoxWidth;
+    const auto groupWidth = juce::jmax (playingWidth, stoppedWidth);
     const auto timeWidth = ui::textWidth (numberFont, "00:00 / 00:00") + 4;
     const auto nameWanted = juce::jlimit (60, 200, ui::textWidth (nameLabel) + 4);
 
@@ -796,13 +800,16 @@ void TrackStrip::resized()
     {
         loopChip.setBounds (group.removeFromLeft (loopChip.getIdealWidth()).withSizeKeepingCentre (loopChip.getIdealWidth(), controlHeight));
         group.removeFromLeft (6);
-        speedBox = group.withSizeKeepingCentre (group.getWidth(), controlHeight);
+        const auto boxWidth = juce::jmin (speedBoxWidth, group.getWidth());
+        speedBox = group.removeFromLeft (boxWidth).withSizeKeepingCentre (boxWidth, controlHeight);
         speedField.setBounds (speedBox);
     }
 
     timeLabel.setBounds (row.removeFromRight (timeWidth));
     row.removeFromRight (10);
-    nameLabel.setBounds (row.removeFromLeft (nameWidth));
+    // 곡 이름은 한 줄 (넘치면 끝을 줄임표로, 전체는 툴팁). 라벨은 높이에 맞춰 여러 줄로 감싸므로 높이를 한 줄로 준다.
+    const auto nameLine = juce::roundToInt (std::ceil (nameLabel.getFont().getHeight())) + 4;
+    nameLabel.setBounds (row.removeFromLeft (nameWidth).withSizeKeepingCentre (nameWidth, juce::jmin (height, nameLine)));
     row.removeFromLeft (10);
     bar.setBounds (row.withSizeKeepingCentre (row.getWidth(), juce::jlimit (16, 34, height - 12)));
 }
