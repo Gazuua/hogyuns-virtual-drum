@@ -172,6 +172,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/MainComponent.cpp
     src/app/MasterGainSlider.cpp
     src/app/MixerPage.cpp
+    src/app/MouseCheck.cpp
     src/app/MouseRouter.cpp
     src/app/MusicFile.cpp
     src/app/NumberField.cpp
@@ -192,6 +193,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/ScoreView.cpp
     src/app/RawKeyboard.cpp
     src/app/SampleCache.cpp
+    src/app/SelfTest.cpp
     src/app/Session.cpp
     src/app/SessionLog.cpp
     src/app/SfzImport.cpp
@@ -200,6 +202,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/Theme.cpp
     src/app/TrackCheck.cpp
     src/app/TrackControls.cpp
+    src/app/ToolRuns.cpp
     src/app/TrackPage.cpp
     src/app/WindowIcon.cpp
     # 실행 파일의 아이콘 (assets/icon.ico, `python -I tools/make_icon.py`로 만든다)과 버전 정보

@@ -1,0 +1,309 @@
+// --screenshot, --scorevideo, --scoresheet: 창 없는 세션으로 화면·악보 영상·종이 악보를 만든다 (DrumApplication의 멤버).
+
+#include "DrumApplication.h"
+
+#include "CommandLine.h"
+#include "ScoreCheck.h"
+#include "ScoreFile.h"
+#include "ScorePage.h"
+#include "ScoreSheet.h"
+#include "Text.h"
+
+void DrumApplication::saveScreenshot (const juce::String& path, int page, int afterMs, std::vector<hvd::KeyCode> pressKeys, bool footswitch,
+                                      juce::File trackFile, const juce::String& scoreArgument)
+{
+    // 연습 기록 화면은 사용자의 연주 로그를 읽어서 그린다. 읽기만 하고, 이 실행에서는 로그를 남기지 않는다.
+    auto options = headlessOptions();
+    options.playLogFolder = options.dataRoot.getChildFile ("logs");
+    options.writePlayLog = false;
+
+    // 악보는 임시 폴더에 둔다 (사용자의 악보 폴더는 읽지도 쓰지도 않는다).
+    screenshotScores = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                           .getChildFile ("hvd-screenshot-scores-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()));
+    options.scoresFolder = screenshotScores;
+
+    headless = std::make_unique<MainComponent> (options);
+    headless->getSession().getAudio().setOutputMuted (true);
+
+    if (scoreArgument.isNotEmpty())
+    {
+        hvd::Score score;
+        auto name = juce::String ("demo");
+
+        if (scoreArgument == "demo")
+        {
+            score = makeDemoScore (trackFile);
+        }
+        else
+        {
+            const auto file = resolvePath (scoreArgument);
+            name = file.getFileNameWithoutExtension();
+
+            if (! readScoreFile (file, score))
+            {
+                std::fprintf (stderr, "score not read: %s\n", file.getFullPathName().toRawUTF8());
+                screenshotStatesApplied = false;
+            }
+            else if (trackFile == juce::File() && score.hasSong())
+            {
+                trackFile = juce::File::createFileWithoutCheckingPath (fromUtf8 (score.songFile));
+            }
+        }
+
+        if (const auto error = headless->getSession().addScore (std::move (score), name); error.isNotEmpty())
+            screenshotStatesApplied = false;
+    }
+
+    if (screenshotSize.x > 0 && screenshotSize.y > 0)
+        headless->setSize (juce::jlimit (400, 4000, screenshotSize.x), juce::jlimit (300, 3000, screenshotSize.y));
+
+    headless->showPage (page);
+
+    if (footswitch)
+        headless->getSession().pretendFootswitchConnected();
+
+    if (trackFile.existsAsFile())
+        headless->getSession().loadTrack (trackFile);
+
+    juce::Timer::callAfterDelay (250, [this, page, pressKeys = std::move (pressKeys)]
+    {
+        if (headless == nullptr)
+            return;
+
+        applyScreenshotStates (page);
+
+        // 패드가 켜진 모습도 보이도록 키 몇 개를 누른 뒤에 찍는다. 기본은 Space, J, D.
+        auto& session = headless->getSession();
+
+        // 반주는 재생기가 곡을 받은 뒤에 옮긴다.
+        if (session.getTrack().getLength() > 0.0)
+            session.getTrack().seek (session.getTrack().getLength() / 3.0);
+
+        for (const auto key : pressKeys.empty() ? std::vector<hvd::KeyCode> { 0x39, 0x24, 0x20 } : pressKeys)
+            session.handleKey (key, true);
+    });
+
+    juce::Timer::callAfterDelay (juce::jmax (300, afterMs), [this, path]
+    {
+        auto file = resolvePath (path);
+        file.deleteFile();
+
+        if (headless != nullptr)
+        {
+            headless->refreshStatus();
+            const auto image = headless->createComponentSnapshot (headless->getLocalBounds(), true, 2.0f);
+
+            if (auto stream = file.createOutputStream())
+            {
+                juce::PNGImageFormat png;
+                png.writeImageToStream (image, *stream);
+            }
+        }
+
+        setApplicationReturnValue (file.existsAsFile() && screenshotStatesApplied ? 0 : 1);
+        headless = nullptr;
+        screenshotScores.deleteRecursively();
+        quit();
+    });
+}
+
+void DrumApplication::makeScoreVideo (const juce::String& reportPath, const juce::File& output, const juce::String& scoreArgument, const juce::File& trackFile,
+                                      int firstBar, int numBars, bool portrait)
+{
+    auto options = headlessOptions();
+    screenshotScores = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                           .getChildFile ("hvd-score-video-scores-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()));
+    options.scoresFolder = screenshotScores;
+
+    headless = std::make_unique<MainComponent> (options);
+    auto& session = headless->getSession();
+    session.getAudio().setOutputMuted (true);
+    session.setSetting ("videoPortrait", portrait);
+
+    hvd::Score score;
+    juce::String failure;
+
+    if (scoreArgument.isEmpty() || scoreArgument == "demo")
+        score = makeDemoScore (trackFile);
+    else if (! readScoreFile (resolvePath (scoreArgument), score))
+        failure = "score not read: " + scoreArgument;
+
+    if (failure.isEmpty())
+        failure = session.addScore (std::move (score), "video");
+
+    if (failure.isEmpty())
+        failure = session.startScoreVideo (firstBar, numBars, output);
+
+    if (failure.isNotEmpty())
+    {
+        writeReport (reportPath, "FAILED: " + failure + "\n");
+        finishScoreVideo (1);
+        return;
+    }
+
+    waitForScoreVideo (reportPath, juce::Time::getMillisecondCounterHiRes());
+}
+
+void DrumApplication::waitForScoreVideo (const juce::String& reportPath, double startedAt)
+{
+    juce::Timer::callAfterDelay (100, [this, reportPath, startedAt]
+    {
+        if (headless == nullptr)
+            return;
+
+        auto& session = headless->getSession();
+        const auto seconds = (juce::Time::getMillisecondCounterHiRes() - startedAt) / 1000.0;
+
+        if (session.isMakingVideo() && seconds < 1800.0)
+        {
+            waitForScoreVideo (reportPath, startedAt);
+            return;
+        }
+
+        const auto timedOut = session.isMakingVideo();
+
+        if (timedOut)
+            session.cancelVideo();
+
+        const auto failed = timedOut || session.didVideoFail();
+        writeReport (reportPath, (failed ? "FAILED: " + (timedOut ? juce::String ("TIMEOUT") : session.getVideoMessage()) + "\n" : juce::String())
+                                     + session.getVideoReport() + "made in " + juce::String (seconds, 1) + " s\n");
+        finishScoreVideo (failed ? 1 : 0);
+    });
+}
+
+void DrumApplication::finishScoreVideo (int exitCode)
+{
+    headless = nullptr;
+    screenshotScores.deleteRecursively();
+    setApplicationReturnValue (exitCode);
+    quit();
+}
+
+void DrumApplication::makeScoreSheet (const juce::String& reportPath, const juce::File& output, const juce::String& scoreArgument, int barsPerRow, bool plain)
+{
+    auto options = headlessOptions();
+    screenshotScores = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                           .getChildFile ("hvd-score-sheet-scores-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()));
+    options.scoresFolder = screenshotScores;
+
+    headless = std::make_unique<MainComponent> (options);
+    auto& session = headless->getSession();
+    session.getAudio().setOutputMuted (true);
+
+    // 악보 화면에서 고르는 것들. 이 실행의 설정은 파일에 남지 않는다.
+    if (barsPerRow > 0)
+        session.setSetting ("scoreBarsPerRow", barsPerRow);
+
+    session.setSetting ("scoreColours", ! plain);
+
+    hvd::Score score;
+    juce::String failure;
+
+    if (scoreArgument.isEmpty() || scoreArgument == "demo")
+        score = makeDemoScore ({});
+    else if (! readScoreFile (resolvePath (scoreArgument), score))
+        failure = "score not read: " + scoreArgument;
+
+    const auto numBars = score.barCount();
+
+    if (failure.isEmpty() && (output == juce::File() || output.isDirectory()))
+        failure = "no file to write (is --out given, and is it a file name?)";
+
+    if (failure.isEmpty())
+        failure = session.addScore (std::move (score), "sheet");
+
+    scoresheet::Result made;
+    const auto began = juce::Time::getMillisecondCounterHiRes();
+
+    if (failure.isEmpty())
+        failure = output.hasFileExtension ("pdf") ? session.exportScoreAsPdf (output, &made) : session.exportScoreAsImages (output, &made);
+
+    const auto seconds = (juce::Time::getMillisecondCounterHiRes() - began) / 1000.0;
+    juce::String report;
+
+    if (failure.isNotEmpty())
+    {
+        report << "FAILED: " << failure << "\n";
+    }
+    else
+    {
+        const auto layout = scoresheet::layoutFor (numBars, static_cast<int> (session.getSetting ("scoreBarsPerRow", 4)));
+        juce::StringArray rowsOnPages;
+
+        for (const auto& page : layout.pages)
+            rowsOnPages.add (juce::String (page.numRows));
+
+        report << numBars << " bars, " << layout.barsPerRow << " to a row, " << (plain ? "plain" : "coloured") << " heads\n"
+               << "pages " << made.numPages << ", rows " << made.numRows << " (" << rowsOnPages.joinIntoString (", ") << "), row height "
+               << juce::String (layout.rowHeight * 0.254f, 1) << " mm, drawn at " << juce::String (layout.scale, 3) << "x\n";
+
+        for (const auto& file : made.files)
+            report << "file " << file.getFileName() << " " << juce::String (static_cast<double> (file.getSize()) / 1024.0, 1) << " KB\n";
+
+        report << "made in " << juce::String (seconds, 2) << " s\nALL OK\n";
+    }
+
+    writeReport (reportPath, report);
+    finishScoreVideo (failure.isEmpty() ? 0 : 1);
+}
+
+void DrumApplication::applyScreenshotStates (int pageIndex)
+{
+    auto& page = headless->getPage (pageIndex);
+
+    for (const auto& state : screenshotStates)
+    {
+        auto done = false;
+
+        if (state == "tiles")
+            done = pressButton (page, ko ("타일"));
+        else if (state == "edit")
+            done = pressButton (page, ko ("배치 편집")) || pressButton (page, ko ("편집"));    // 연주 화면의 배치 편집, 악보 화면의 편집
+        else if (state == "notice")
+            done = (headless->getSession().giveUpMouseTakeover(), true);    // 마우스 맡기기를 그만두면 문제 띠에 한 줄이 뜬다
+        else if (state == "drumless")
+            done = (headless->getSession().setDrumless (true), true);    // --track으로 준 곡의 드럼 뺀 반주로 바꾼다 (없으면 만들기 시작한다)
+        else if (state == "hover")
+            done = hoverOnScore (page);    // 악보를 고치는 중에 마우스를 빈 칸에 올린 모습 (놓일 음표와 악기 이름)
+        else if (auto& track = headless->getSession().getTrack(); state == "loop" && track.getLength() > 0.0)
+            done = (track.setLoop (track.getLength() * 0.25, track.getLength() * 0.45, true), true);    // 찍는 자리(3분의 1)를 걸친 구간을 반복한다
+
+        if (! done)
+        {
+            std::fprintf (stderr, "screenshot state not made: %s\n", state.toRawUTF8());
+            screenshotStatesApplied = false;
+        }
+    }
+}
+
+bool DrumApplication::hoverOnScore (juce::Component& page)
+{
+    auto* scorePage = dynamic_cast<ScorePage*> (&page);
+    const auto* score = headless->getSession().getScores().getCurrent();
+
+    if (scorePage == nullptr || score == nullptr)
+        return false;
+
+    auto& view = scorePage->getScoreView();
+    const auto bar = view.getFirstRow() * view.getBarsPerRow() + 1;
+    view.hoverAt (view.pointOf (static_cast<std::int64_t> (bar) * score->ticksPerBar() + 240, 1));
+    return true;
+}
+
+bool DrumApplication::pressButton (juce::Component& parent, const juce::String& text)
+{
+    for (auto* child : parent.getChildren())
+    {
+        if (auto* button = dynamic_cast<juce::Button*> (child); button != nullptr && button->getButtonText() == text && button->onClick != nullptr)
+        {
+            button->onClick();
+            return true;
+        }
+
+        if (pressButton (*child, text))
+            return true;
+    }
+
+    return false;
+}
