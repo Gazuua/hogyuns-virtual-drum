@@ -8,7 +8,7 @@
 #include "KitLoader.h"
 #include "LoudnessTool.h"
 #include "PracticeLog.h"
-#include "ScoreCheck.h"
+#include "ScoreTool.h"
 #include "Text.h"
 #include "Ui.h"
 

@@ -3,7 +3,7 @@
 #include "DrumApplication.h"
 
 #include "CommandLine.h"
-#include "ScoreCheck.h"
+#include "ScoreDemo.h"
 #include "ScoreFile.h"
 #include "ScorePage.h"
 #include "ScoreSheet.h"

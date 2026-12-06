@@ -8,6 +8,7 @@
 #include "PlayLog.h"
 #include "PracticePage.h"
 #include "ScoreCheck.h"
+#include "ScoreDemo.h"
 #include "SelfTestChecks.h"
 #include "SessionLog.h"
 #include "Text.h"

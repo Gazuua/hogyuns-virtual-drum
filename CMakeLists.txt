@@ -195,6 +195,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/PracticePage.cpp
     src/app/ScoreCheck.cpp
     src/app/ScoreControls.cpp
+    src/app/ScoreDemo.cpp
     src/app/ScoreFile.cpp
     src/app/ScoreImport.cpp
     src/app/ScoreMidi.cpp
@@ -202,6 +203,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/ScorePlayer.cpp
     src/app/ScoreSheet.cpp
     src/app/ScoreStore.cpp
+    src/app/ScoreTool.cpp
     src/app/ScoreView.cpp
     src/app/RawKeyboard.cpp
     src/app/SampleCache.cpp
