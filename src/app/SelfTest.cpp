@@ -232,6 +232,7 @@ void DrumApplication::runSelfTest (const juce::String& reportPath, bool pretendN
     test->expect (! session.isKeyCaptureArmed(), "leaving the keys page stops waiting for a key");
     session.cancelKeyCapture();
     test->ok = checkPageRebuilds (*headless, test->temp, test->report) && test->ok;
+    test->ok = checkDesign (*headless, test->report) && test->ok;
 
     // 5. Raw Input 등록이 되는지 (받은 키는 버린다)
     const auto registered = session.getKeyboard().start ([] (hvd::KeyCode, bool) {});

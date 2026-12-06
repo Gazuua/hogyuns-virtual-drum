@@ -158,8 +158,10 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/AppSettings.cpp
     src/app/AudioHost.cpp
     src/app/BackingLibrary.cpp
+    src/app/ComponentGallery.cpp
     src/app/Backups.cpp
     src/app/CommandLine.cpp
+    src/app/DesignCheck.cpp
     src/app/DocumentBar.cpp
     src/app/DocumentCheck.cpp
     src/app/Documents.cpp

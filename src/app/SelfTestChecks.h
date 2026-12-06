@@ -61,3 +61,6 @@ bool checkPageRebuilds (MainComponent& main, const juce::File& temp, juce::Strin
 
 // 킷·키 배열·믹서 화면을 작은 킷으로 열어 보는 검사 (EditPagesCheck.cpp)
 bool checkEditPages (const juce::File& temp, juce::String& report);
+
+// 무대 2 디자인의 기반(토큰, 글꼴, 아이콘, 버튼, 알림)을 보는 검사 (DesignCheck.cpp)
+bool checkDesign (MainComponent& main, juce::String& report);

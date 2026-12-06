@@ -3,6 +3,7 @@
 #include "DrumApplication.h"
 
 #include "CommandLine.h"
+#include "ComponentGallery.h"
 #include "ScoreDemo.h"
 #include "ScoreFile.h"
 #include "ScorePage.h"
@@ -105,6 +106,27 @@ void DrumApplication::saveScreenshot (const juce::String& path, int page, int af
         screenshotScores.deleteRecursively();
         quit();
     });
+}
+
+void DrumApplication::saveGalleryScreenshot (const juce::String& path)
+{
+    auto gallery = makeComponentGallery();
+
+    if (screenshotSize.x > 0 && screenshotSize.y > 0)
+        gallery->setSize (juce::jlimit (400, 4000, screenshotSize.x), juce::jlimit (300, 3000, screenshotSize.y));
+
+    auto file = resolvePath (path);
+    file.deleteFile();
+    const auto image = gallery->createComponentSnapshot (gallery->getLocalBounds(), true, 2.0f);
+
+    if (auto stream = file.createOutputStream())
+    {
+        juce::PNGImageFormat png;
+        png.writeImageToStream (image, *stream);
+    }
+
+    setApplicationReturnValue (file.existsAsFile() ? 0 : 1);
+    quit();
 }
 
 void DrumApplication::makeScoreVideo (const juce::String& reportPath, const juce::File& output, const juce::String& scoreArgument, const juce::File& trackFile,
@@ -264,6 +286,11 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
             done = (headless->getSession().giveUpMouseTakeover(), true);    // 마우스 맡기기를 그만두면 문제 띠에 한 줄이 뜬다
         else if (state == "drumless")
             done = (headless->getSession().setDrumless (true), true);    // --track으로 준 곡의 드럼 뺀 반주로 바꾼다 (없으면 만들기 시작한다)
+        else if (state == "toast")
+            done = (ui::notify (ko ("킷을 읽지 못해 지금 킷으로 계속합니다"), ui::NoticeKind::warning, ko ("자세히"), [] {}), true);    // 창 없는 알림 하나
+        else if (state == "lamp")
+            done = (headless->getStatusLamp().setState ({ ui::StatusLamp::Kind::record, {}, ko ("받아 적는 중"), ko ("37타"), 1 }),
+                    headless->getStatusLamp().setStop (true, ko ("받아 적기 마치기")), headless->resized(), true);    // 윗줄 가운데 상태 등 (보기)
         else if (state == "hover")
             done = hoverOnScore (page);    // 악보를 고치는 중에 마우스를 빈 칸에 올린 모습 (놓일 음표와 악기 이름)
         else if (auto& track = headless->getSession().getTrack(); state == "loop" && track.getLength() > 0.0)

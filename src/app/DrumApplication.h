@@ -208,6 +208,9 @@ private:
     void saveScreenshot (const juce::String& path, int page, int afterMs, std::vector<hvd::KeyCode> pressKeys, bool footswitch,
                          juce::File trackFile, const juce::String& scoreArgument);
 
+    /** --screenshot --page components: 부품 모음을 그려 PNG로 저장하고 끝낸다. 세션은 열지 않는다. */
+    void saveGalleryScreenshot (const juce::String& path);
+
     /** --scorevideo: 창 없이 세션을 열어 악보 하나를 영상으로 만들고 끝낸다. 악보는 임시 폴더에 둔다. */
     void makeScoreVideo (const juce::String& reportPath, const juce::File& output, const juce::String& scoreArgument, const juce::File& trackFile,
                          int firstBar, int numBars, bool portrait);

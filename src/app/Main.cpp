@@ -320,7 +320,8 @@ void DrumApplication::initialise (const juce::String&)
     // --footswitch는 풋스위치가 꽂혀 있는 것으로 친다. --track <음악>은 그 곡을 반주로 열어 3분의 1쯤에 둔다.
     // --size <가로x세로>는 창 크기(기본 1120x760, 가장 작은 창은 1000x680).
     // --state <상태,상태>는 찍기 전에 만들 화면 상태다: tiles(연주 화면 타일 보기), edit(연주 화면의 배치 편집, 악보 화면의 편집), notice(문제 띠 한 줄), drumless(반주 화면의 [드럼 빼기]),
-    // hover(악보를 고치는 중에 마우스를 빈 칸에 올린 모습), loop(--track의 곡에 구간 반복).
+    // hover(악보를 고치는 중에 마우스를 빈 칸에 올린 모습), loop(--track의 곡에 구간 반복), toast(창 없는 알림 하나), lamp(윗줄 상태 등 보기).
+    // --page components는 무대 2 부품 모음이다 (세션 없이 그린다).
     // --score <demo|악보 파일>은 그 악보를 고른다. demo는 보기 악보이고 --track의 곡에 이어진다. 악보 파일은 사본을 쓰고,
     // --track을 주지 않으면 그 악보의 곡을 연다. 주지 않으면 악보가 없는 화면이다 (사용자의 악보 폴더는 읽지 않는다).
     if (const auto index = args.indexOf ("--screenshot"); index >= 0)
@@ -348,6 +349,13 @@ void DrumApplication::initialise (const juce::String&)
             for (const auto& name : juce::StringArray::fromTokens (args[pressIndex + 1], ",", {}))
                 if (const auto key = hvd::keyFromName (name.trim().toStdString()))
                     pressKeys.push_back (*key);
+
+        // --page components: 무대 2 부품 모음 (ComponentGallery)
+        if (pageName == "components")
+        {
+            saveGalleryScreenshot (args[index + 1]);
+            return;
+        }
 
         saveScreenshot (args[index + 1], MainComponent::pageIndexFromName (pageName), afterIndex >= 0 ? args[afterIndex + 1].getIntValue() : 360,
                         pressKeys, args.contains ("--footswitch"), trackIndex >= 0 ? resolvePath (args[trackIndex + 1]) : juce::File(),
