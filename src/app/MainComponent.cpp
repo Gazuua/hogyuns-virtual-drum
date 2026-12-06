@@ -1094,7 +1094,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     // 키 배열 화면의 [키 지정]이나 페달 등록이 키를 기다리는 동안에는 그 키가 지정될 키다 (입력 스레드가 받는다).
     // 단축키로도 쓰면 지정하면서 곡이 멈추거나 소리가 꺼진다. 입력 스레드가 키를 먼저 받아 기다림이 끝났을 수 있어
     // 끝난 뒤 잠깐(keysQuietUntil)도 쉰다.
-    if (session.isKeyCaptureArmed() || session.isPedalLearning() || juce::Time::currentTimeMillis() < keysQuietUntil)
+    // 키 배열 화면에서 [누른 키 따라가기]로 키를 살펴보는 동안도 같다 (F3을 눌러 보는 것만으로 곡이 멈추지 않게).
+    if (session.isKeyCaptureArmed() || session.isPedalLearning() || juce::Time::currentTimeMillis() < keysQuietUntil || page.isWatchingKeys())
         return true;
 
     // Esc는 보고 있는 화면에 먼저 넘긴다 (고른 마디 풀기, 편집 마치기, 고른 구간 풀기). 화면이 쓰지 않았으면 소리를 끈다.

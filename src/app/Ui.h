@@ -53,6 +53,9 @@ public:
         아니면 윗줄 상태 등 끝에 [■]가 붙는다. 배치 편집 · 편집 막대처럼 그 버튼이 숨거나 꺼진 동안에는 false다. */
     virtual bool canStopJob (statusjobs::Job) const { return false; }
 
+    /** 누른 키를 살펴보는 중이라 앱 전체의 단축키(F3, Home, Esc 등)를 쓰지 않는지 (키 배열 화면의 [누른 키 따라가기]). */
+    virtual bool isWatchingKeys() const { return false; }
+
     /** 다른 화면으로 넘어간다 ("play", "track" 등 MainComponent의 화면 이름). MainComponent가 채운다. */
     std::function<void (const juce::String& pageName)> showPageNamed;
 };

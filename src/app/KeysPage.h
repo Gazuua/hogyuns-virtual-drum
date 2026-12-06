@@ -64,6 +64,10 @@ public:
     void pageHidden() override;
     void shortcutPressed (const juce::KeyPress&) override;    // Ctrl+Z, Ctrl+Y: 되돌리기, 다시
 
+    /** [누른 키 따라가기]를 켠 동안은 누른 키를 살펴보는 중이라 앱 단축키(F3, Home, Esc)를 쓰지 않는다. */
+    bool isWatchingKeys() const override    { return followButton.getToggleState(); }
+    juce::Button& getFollowButton() noexcept    { return followButton; }    // 검사용
+
 private:
     /** 킷이나 키 배열이 바뀌었을 때만 다시 채운다. 반주·녹음·영상 알림은 이 화면과 상관없다.
         다시 채워도 커서가 있는 패턴 칸의 글은 showBinding이 덮지 않는다. */

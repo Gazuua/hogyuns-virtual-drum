@@ -1,5 +1,6 @@
 // 자체 검사의 한 부분: 화면 틀(윗줄, 상태 등, 상태 줄, 단축키, 설정 창)을 본다.
 
+#include "KeysPage.h"
 #include "MainComponent.h"
 #include "ScoreDemo.h"
 #include "ScorePage.h"
@@ -478,6 +479,29 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
             const auto ignoredWhileCapturing = ! track.isPlaying();
             session.cancelKeyCapture();
             expect (ignoredWhileCapturing, "a key pressed while the keys page waits for a key is not used as a shortcut");
+
+            // 키 배열 화면에서 [누른 키 따라가기]로 키를 살펴보는 동안에도 F3 · Home · Esc는 단축키가 아니다. 끄면 다시 단축키다.
+            if (auto* keysPage = dynamic_cast<KeysPage*> (&main.getPage (MainComponent::pageIndexFromName ("keys"))))
+            {
+                const auto wasFollowing = keysPage->getFollowButton().getToggleState();
+                main.showPage (MainComponent::pageIndexFromName ("keys"));
+                keysPage->getFollowButton().setToggleState (true, juce::dontSendNotification);
+                const auto before = track.getRequestSerial();
+                main.keyPressed (f3);
+                main.keyPressed (home);
+                const auto ignoredWhileWatching = ! track.isPlaying() && track.getRequestSerial() == before;
+                keysPage->getFollowButton().setToggleState (false, juce::dontSendNotification);
+                main.keyPressed (f3);
+                const auto usedAfter = track.isPlaying();
+                main.keyPressed (f3);
+                keysPage->getFollowButton().setToggleState (wasFollowing, juce::dontSendNotification);
+                main.showPage (playIndex);
+                expect (ignoredWhileWatching && usedAfter, "while the keys page follows pressed keys F3 and Home are only looked at, not used");
+            }
+            else
+            {
+                expect (false, "the keys page exists");
+            }
         }
 
         session.unloadTrack();
