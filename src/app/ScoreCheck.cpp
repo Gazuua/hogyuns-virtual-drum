@@ -2359,8 +2359,18 @@ juce::String runScoreTool (const ScoreToolOptions& options, bool& ok)
             extras += static_cast<int> (note.extras.size());
         }
 
+        // 박자표와 기준점 수. 템포가 바뀌는 곡으로 읽었으면(기준점이 여럿) 가장 느린 템포와 가장 빠른 템포도 적는다.
+        const auto& anchors = score.tempo.getAnchors();
+        const auto [slowest, fastest] = std::minmax_element (anchors.begin(), anchors.end(),
+                                                             [] (const hvd::TempoAnchor& a, const hvd::TempoAnchor& b) { return a.bpm < b.bpm; });
+        juce::String meter;
+        meter << score.beatsPerBar() << "/4, " << static_cast<int> (anchors.size()) << (anchors.size() == 1 ? " anchor" : " anchors");
+
+        if (anchors.size() > 1)
+            meter << " " << juce::String (slowest->bpm, 2) << " ~ " << juce::String (fastest->bpm, 2) << " BPM";
+
         const auto notes = static_cast<int> (score.notes.size());
-        line << juce::String (score.tempo.bpmAt (0.0), 2) << " BPM, first beat " << juce::String (score.tempo.secondsAt (0.0), 3) << " s, "
+        line << juce::String (score.tempo.bpmAt (0.0), 2) << " BPM, first beat " << juce::String (score.tempo.secondsAt (0.0), 3) << " s, " << meter << ", "
              << score.barCount() << " bars, " << notes << " notes of " << take.numPlayed << " hits, uncertain " << result.numUncertain
              << " (" << juce::String (100.0 * result.numUncertain / juce::jmax (1, notes), 1) << "%), merged " << result.numMerged
              << ", replayed " << result.numReplayed << ", lean " << juce::String (result.leanMs, 1) << " ms, "

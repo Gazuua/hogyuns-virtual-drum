@@ -40,17 +40,30 @@ int divisionOf (const hvd::Score& score)
     return triplets > straight ? 3 : 4;
 }
 
-/** 두 박 격자의 템포가 같은지: 같거나 두 배·절반이면(1% 안) 같은 곡의 같은 격자를 달리 센 것으로 본다. */
-bool sameTempo (const hvd::TempoMap& a, const hvd::TempoMap& b)
+/** 두 박 격자의 템포가 친 구간(from ~ to, 곡의 자리)에서 같은지: 같거나 두 배·절반이면(1% 안) 같은 곡의 같은 격자를
+    달리 센 것으로 본다. 템포가 바뀌는 격자도 견줄 수 있게, 구간을 넷으로 나눠 토막마다 두 격자가 센 박의 수를 견준다
+    (어느 토막에서나 같은 배수여야 한다). 기준점이 하나씩인 격자는 템포의 비를 보는 것과 같다. */
+bool sameTempo (const hvd::TempoMap& a, const hvd::TempoMap& b, double from, double to)
 {
-    if (! a.isValid() || ! b.isValid())
+    if (! a.isValid() || ! b.isValid() || ! (to > from))
         return false;
 
-    const auto ratio = a.bpmAt (0.0) / b.bpmAt (0.0);
+    constexpr int numPieces = 4;
 
     for (const auto multiple : { 0.5, 1.0, 2.0 })
-        if (std::abs (ratio / multiple - 1.0) < 0.01)
+    {
+        auto same = true;
+
+        for (int piece = 0; piece < numPieces && same; ++piece)
+        {
+            const auto start = from + (to - from) * piece / numPieces, end = from + (to - from) * (piece + 1) / numPieces;
+            const auto ratio = (a.beatAt (end) - a.beatAt (start)) / (b.beatAt (end) - b.beatAt (start));
+            same = std::abs (ratio / multiple - 1.0) < 0.01;
+        }
+
+        if (same)
             return true;
+    }
 
     return false;
 }
@@ -132,14 +145,19 @@ ScoreImport makeScoreFromHits (std::vector<hvd::PlayedHit> hits, const juce::Fil
         if (hvd::DrumPart part; ! hit.generated && hvd::drumPartOfPad (hit.pad, part))
             played.push_back ({ hit.seconds, part });
 
+    // 곡에 맞춰 친 것이면 템포가 바뀌거나 흐르는 곡도 따라간다 (기준점이 여럿인 격자). 곡 없이 친 것은 템포 하나로 찾는다:
+    // 따라갈 곡이 없으니 템포가 달라진 것은 연주자가 흔들린 것이다.
     hvd::TempoFitOptions fitOptions;
     fitOptions.hintBpm = hintBpm;
+    fitOptions.followTempoChanges = song != juce::File();
     const auto fit = hvd::fitTempo (played, fitOptions);
 
     const auto hasOther = sameSong != nullptr && sameSong->tempo.isValid();
+    const auto [firstPlayed, lastPlayed] = std::minmax_element (played.begin(), played.end(),
+                                                                [] (const hvd::TempoFitHit& a, const hvd::TempoFitHit& b) { return a.seconds < b.seconds; });
     hvd::TempoMap grid;
 
-    if (hasOther && (! fit.found || sameTempo (fit.map, sameSong->tempo)))
+    if (hasOther && (! fit.found || sameTempo (fit.map, sameSong->tempo, firstPlayed->seconds, lastPlayed->seconds)))
     {
         grid = sameSong->tempo;
         result.reusedGrid = true;
