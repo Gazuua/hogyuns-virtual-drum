@@ -43,6 +43,7 @@ public:
     void pageShown() override;
     void pageHidden() override;
     bool escapePressed() override;
+    bool canStopJob (statusjobs::Job) const override;
     void shortcutPressed (const juce::KeyPress&) override;
     void resized() override;
     void paint (juce::Graphics&) override;
@@ -258,7 +259,7 @@ private:
     double cursorTick = 0.0;                // 악보의 곡이 열려 있지 않을 때 [자동연주]가 시작할 자리 (누른 마디)
     double shownTick = -1.0e9;              // 지난 tick에 보인 재생선의 자리
     int tickCount = 0;
-    bool videoStartedHere = false;          // 이 화면에서 시작한 영상 (다 되면 알린다)
+    bool videoStartedHere = false;          // 이 화면에서 시작한 영상 (다 되면 버튼을 되돌린다)
     int videoPortraitShown = -1;            // [영상 만들기 | ▾]에 보인 방향 (1 세로, 0 가로, -1 아직)
     bool tempoFixShown = false;             // 지난 tick에 [박자 고치기] 창이 열려 있었는지
     int layoutKey = -1;                     // 지난번 배치 때 보이던 부품들 (바뀌면 다시 놓는다)

@@ -32,6 +32,7 @@ public:
     void resized() override;
     void paint (juce::Graphics&) override;
     juce::Component* getStatusTools() override    { return &statusTools; }
+    bool canStopJob (statusjobs::Job) const override;
 
     /** 악보 줄이 보이는지 (지금 곡에 악보가 있고 [악보]가 켜져 있다). */
     bool isScoreStripShown() const noexcept       { return stand.areRowsShown(); }
@@ -87,6 +88,7 @@ private:
         ui::SwitchChip labelsChip;
         juce::TextButton editButton, silenceButton, resetButton, doneButton;
         juce::Rectangle<int> captionArea, editTitleArea;
+        juce::String silenceTip;    // "울리는 소리를 모두 멈춤 (Esc)"
         bool editing = false;
         int form = 0;
     };

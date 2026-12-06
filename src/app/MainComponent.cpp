@@ -27,7 +27,7 @@ constexpr int lampReserve = 170;     // 상태 등 자리로 늘 남겨 두는 �
 constexpr int lampMaxWidth = 320;
 constexpr int groupGap = ui::space::large;
 constexpr int stepWidth = 26;        // 템포 [−] [+]
-constexpr int valueBoxWidth = 44;    // 음량 값 "×1.60"
+constexpr int valueBoxWidth = MasterGainSlider::valueBoxWidth;    // 음량 값 "×1.60"
 constexpr int maxMetronomeDots = 8;
 constexpr int dotSize = 5, dotGap = 4;
 
@@ -531,8 +531,24 @@ void MainComponent::DocumentsLabel::setClickable (bool shouldClick)
 
     clickable = shouldClick;
     setMouseCursor (clickable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
-    setTooltip (clickable ? ko ("눌러서 킷 · 키 배열 바꾸기") : ko ("킷 · 키 배열 (킷 · 키 배열 화면에서 바꿈)"));
+    updateTooltip();
     setColour (juce::Label::textColourId, ui::theme().faint);
+}
+
+void MainComponent::DocumentsLabel::setTruncated (bool isTruncated)
+{
+    if (truncated != isTruncated)
+    {
+        truncated = isTruncated;
+        updateTooltip();
+    }
+}
+
+void MainComponent::DocumentsLabel::updateTooltip()
+{
+    // 글이 줄었으면 툴팁 첫 줄에 전부 적는다.
+    const auto what = clickable ? ko ("눌러서 킷 · 키 배열 바꾸기") : ko ("킷 · 키 배열 (킷 · 키 배열 화면에서 바꿈)");
+    setTooltip (truncated ? getText() + "\n" + what : what);
 }
 
 void MainComponent::DocumentsLabel::mouseEnter (const juce::MouseEvent&)
@@ -753,7 +769,17 @@ void MainComponent::layoutStatusTools()
     if (rightLabel.getText() != rightText)
         rightLabel.setText (rightText, juce::dontSendNotification);
 
-    rightLabel.setBounds (area.removeFromRight (juce::jmin (area.getWidth() / 2, ui::textWidth (rightLabel))));
+    // 지연 · CPU 글은 틱마다 길이가 바뀐다. 가장 긴 모양의 자리를 잡아 두어 도구가 옆으로 움직이지 않게 한다.
+    auto rightRoom = ui::textWidth (rightLabel);
+
+    for (const auto& longest : { ko ("지연 888.8ms"), ko ("장치 없음") })
+    {
+        right.set (right.size() - 1, longest + ui::separator() + "CPU 888%");
+        rightRoom = juce::jmax (rightRoom, ui::textWidth (rightLabel.getFont(), right.joinIntoString (ui::separator()))
+                                              + rightLabel.getBorderSize().getLeftAndRight() + 4);
+    }
+
+    rightLabel.setBounds (area.removeFromRight (juce::jmin (area.getWidth() / 2, rightRoom)));
 
     if (dropouts > 0)
     {
@@ -772,12 +798,21 @@ void MainComponent::layoutStatusTools()
 
     if (tools == nullptr)
     {
-        documentsLabel.setBounds (area.removeFromLeft (juce::jmin (area.getWidth(), documentsWidth)));
+        const auto width = juce::jmin (area.getWidth(), documentsWidth);
+        documentsLabel.setBounds (area.removeFromLeft (width));
+        documentsLabel.setTruncated (width < documentsWidth);
         return;
     }
 
-    // 도구는 글 사이의 자리 전부를 받는다. 킷 · 키 배열 글은 길면 줄인다 (툴팁과 누르면 뜨는 목록에 전부 있다).
-    documentsLabel.setBounds (area.removeFromLeft (juce::jmin (documentsWidth, area.getWidth() * 2 / 5)));
+    // 도구는 글 사이의 자리 전부를 받는다. 킷 · 키 배열 글은 제 폭대로 두고, 도구가 가장 작게 줄어도(속성 "minWidth")
+    // 모자랄 때만 줄인다 (툴팁에 전부 있다). 가장 작은 폭을 알리지 않는 도구에게는 글이 자리의 2/5까지만 쓴다.
+    const auto& toolProperties = tools->getProperties();
+    const auto limit = toolProperties.contains ("minWidth")
+                         ? area.getWidth() - 2 * ui::space::large - static_cast<int> (toolProperties["minWidth"])
+                         : area.getWidth() * 2 / 5;
+    const auto width = juce::jlimit (0, documentsWidth, limit);
+    documentsLabel.setBounds (area.removeFromLeft (width));
+    documentsLabel.setTruncated (width < documentsWidth);
     area.removeFromLeft (ui::space::large);
     area.removeFromRight (ui::space::large);
     tools->setBounds (area.withSizeKeepingCentre (juce::jmax (0, area.getWidth()), ui::size::compact));
@@ -1222,7 +1257,9 @@ statusjobs::Jobs MainComponent::readJobs()
 
 void MainComponent::updateStatusLamp()
 {
-    const auto lamp = statusjobs::choose (jobsPreview.has_value() ? *jobsPreview : readJobs(), pageNameOf (currentPage));
+    const auto& page = *pages[static_cast<std::size_t> (currentPage)];
+    const auto lamp = statusjobs::choose (jobsPreview.has_value() ? *jobsPreview : readJobs(),
+                                          [&page] (statusjobs::Job job) { return page.canStopJob (job); });
 
     lampJob = lamp.job;
     lampChosen = lamp.state;
@@ -1329,13 +1366,12 @@ void MainComponent::previewJobs (std::optional<statusjobs::Jobs> jobs)
 
 void MainComponent::noticeFinishedWork()
 {
-    // 영상이 다 만들어지면 알린다. 그 화면(반주 · 연습 기록 · 악보)에 있으면 화면이 결과를 보이므로 알리지 않는다.
-    // 취소하면 결과 글이 비어 알리지 않는다.
+    // 영상이 다 만들어지면 어느 화면에서든 여기서 한 번 알린다 (화면들은 알리지 않는다). 취소하면 결과 글이 비어 알리지 않는다.
     if (const auto message = session.getVideoMessage(); message != seenVideoMessage)
     {
         seenVideoMessage = message;
 
-        if (message.isNotEmpty() && ! session.isMakingVideo() && ! statusjobs::pageCanStop (statusjobs::Job::makingVideo, pageNameOf (currentPage)))
+        if (message.isNotEmpty() && ! session.isMakingVideo())
         {
             if (session.didVideoFail())
             {

@@ -12,6 +12,9 @@ public:
     explicit MasterGainSlider (Session& sessionToUse);
     ~MasterGainSlider() override;
 
+    /** 값 상자의 폭 ("×1.60"). 윗줄도 이 폭으로 자리를 잡는다. */
+    static constexpr int valueBoxWidth = 50;
+
     /** 값 상자를 보일지. 윗줄이 좁으면 뺀다. */
     void setValueBoxShown (bool shouldShow);
 

@@ -96,6 +96,7 @@ public:
     void pageShown() override;
     void tick() override;
     bool escapePressed() override;
+    bool canStopJob (statusjobs::Job) const override;
 
     /** 로그 폴더를 다시 읽는다. */
     void reload();

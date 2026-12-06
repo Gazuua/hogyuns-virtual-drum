@@ -641,6 +641,41 @@ void DrumApplication::checkPortraitToggles (SelfTest& test)
                  "the track page follows a portrait change made on the practice page");
 
     session.setSetting ("videoPortrait", before);    // 검사가 바꾼 설정을 되돌린다
+
+    // 반주 · 녹음 화면: MIDI 기록 칸은 기본 접힘(머리만), 펼치면 버튼이 보인다 (기록하거나 다시 듣는 동안에는 늘 펼친다).
+    // 박자 연습 칸은 아직 친 것이 없고 메트로놈이 꺼져 있으면 [메트로놈 켜기]를 둔다.
+    test.report << "\n[track page]\n";
+    const auto midiBefore = session.getSetting ("trackMidi", false);
+    const auto metronomeBefore = session.getEngine().isMetronomeOn();
+    headless->showPage (MainComponent::pageIndexFromName ("track"));
+
+    const auto findButton = [] (juce::Component& parent, const juce::String& text) -> juce::Button*
+    {
+        for (auto* child : parent.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*> (child); button != nullptr && button->isVisible() && button->getButtonText() == text)
+                return button;
+
+        return nullptr;
+    };
+
+    trackPage->setMidiShown (false);
+    const auto foldedHidden = ! trackPage->isMidiShown() && findButton (*trackPage, ko ("기록")) == nullptr;
+    trackPage->setMidiShown (true);
+    const auto openShown = findButton (*trackPage, ko ("기록")) != nullptr && findButton (*trackPage, ko ("내보내기")) != nullptr;
+    trackPage->setMidiShown (false);
+    test.expect (foldedHidden && openShown, "the MIDI take card folds to its head and opens again");
+
+    session.resetTiming();
+    session.getEngine().setMetronomeOn (false);
+    for (int i = 0; i < 6; ++i)
+        trackPage->tick();
+    const auto offered = trackPage->getMetronomeButton().isVisible();
+    trackPage->getMetronomeButton().onClick();
+    test.expect (offered && session.getEngine().isMetronomeOn() && ! trackPage->getMetronomeButton().isVisible(),
+                 "with nothing played the timing card offers the metronome, and the button turns it on and hides");
+
+    session.getEngine().setMetronomeOn (metronomeBefore);
+    session.setSetting ("trackMidi", midiBefore);
 }
 
 void DrumApplication::waitForVideo (const std::shared_ptr<SelfTest>& test, const juce::File& videoFile, int stage)

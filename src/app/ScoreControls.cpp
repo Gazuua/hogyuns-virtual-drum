@@ -1,5 +1,7 @@
 #include "ScoreControls.h"
 
+#include "Shortcuts.h"
+
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -119,42 +121,20 @@ juce::PopupMenu makeRecordMenu (Session& session)
     return menu;
 }
 
-void updatePlayButton (juce::TextButton& button, Session& session)
-{
-    const auto* score = session.getScores().getCurrent();
-    const auto recording = session.isScoreRecording();
-
-    button.setButtonText (session.isScoreAutoplaying() && ! recording ? ko ("멈춤") : ko ("자동연주"));
-    button.setEnabled (! recording && score != nullptr && (! score->hasSong() || session.isTrackOfScore()));
-}
-
-void setupRecordButton (juce::Component& parent, juce::TextButton& button, std::function<void()> onClick)
-{
-    ui::setupButton (parent, button, ko ("받아 적기"), std::move (onClick));
-    ui::setButtonKind (button, ui::ButtonKind::record);    // 받아 적는 중(켜짐)이면 녹음 중 모양
-}
-
 juce::String recordTooltip (Session::ScoreRecording kind)
 {
     using Kind = Session::ScoreRecording;
 
-    return kind == Kind::overdub      ? ko ("치는 대로 악보에 더합니다. 한 마디 세고 시작하고, 적힌 음표는 드럼이 쳐 주고, 구간을 돌리면 겹쳐 쌓입니다")
-         : kind == Kind::newForSong ? ko ("곡을 틀고, 마칠 때 친 것으로 이 곡의 새 악보를 만듭니다")
-         : kind == Kind::freehand   ? ko ("곡 없이 받아 적습니다. 메트로놈을 켜 두면 한 마디 세고 그 박에 맞춰 적고, 꺼 두면 친 것에서 박자를 찾습니다")
-                                    : ko ("곡을 열거나 악보 화면에서 새 악보를 만들면 쓸 수 있습니다");
+    return kind == Kind::overdub      ? ko ("치는 대로 악보에 더하기 · 적힌 음표는 드럼이 침, 구간을 돌리면 겹쳐 쌓임")
+         : kind == Kind::newForSong ? ko ("곡을 틀고 친 것으로 이 곡의 새 악보 · 마칠 때 박자를 찾음")
+         : kind == Kind::freehand   ? ko ("곡 없이 받아 적기 · 메트로놈을 켜면 그 박에, 끄면 친 것에서 박자를 찾음")
+                                    : ko ("곡을 열거나 새 악보를 만들면 켜짐");
 }
 
-void updateRecordButton (juce::TextButton& button, Session& session)
+juce::String autoplayKey (Session& session)
 {
-    using Kind = Session::ScoreRecording;
-
-    const auto recording = session.isScoreRecording();
-    const auto kind = targetOf (session);
-
-    button.setButtonText (recording ? ko ("마치기") : ko ("받아 적기"));
-    button.setToggleState (recording, juce::dontSendNotification);    // 받아 적는 중이면 빨간 바탕
-    button.setEnabled (kind != Kind::none);
-    button.setTooltip (recordTooltip (kind));
+    const auto mapping = session.getMapping();
+    return shortcuts::isDrumKey (juce::KeyPress (juce::KeyPress::returnKey), mapping.get()) ? juce::String() : juce::String ("Enter");
 }
 
 void toggleRecording (Session& session, double fromTick)
@@ -205,7 +185,7 @@ AutoplayButton::AutoplayButton (Session& sessionToUse)
     ui::setButtonIcon (listButton, ui::Icon::play);
     listButton.setPrefix (ko ("자동연주"));
     listButton.setToggleState (true, juce::dontSendNotification);
-    listButton.setTooltip (ko ("받아 적는 동안 드럼이 칠 악기"));
+    listButton.setTooltip (ko ("받아 적는 동안 드럼이 칠 악기 · 누르면 고름"));
     listButton.onClick = [this] { showVoicesMenu (session, listButton); };
     addChildComponent (listButton);
 }
@@ -234,31 +214,43 @@ void AutoplayButton::update (bool canPlay, const juce::String& disabledReason)
         listButton.setButtonText (voices.startsWith (ko ("악기")) ? voices : ko ("악기 ") + voices);
     }
 
+    // 쓸 수 없으면(악보 없는 곡, 곡 없음) 고를 악기도 없으니 ▾ 칸을 감추고 본 버튼이 폭 전부를 쓴다 (폭은 그대로).
+    const auto hideMenu = ! recording && ! canPlay;
+
     // 받아 적는 동안에는 자동연주가 함께 돌므로 재생 · 멈춤 버튼이 아니라 켜진 악기 목록 하나만 보인다.
-    if (wasRecording != recording)
+    if (wasRecording != recording || hideMenu != menuHidden)
     {
+        menuHidden = hideMenu;
         getMainButton().setVisible (! recording);
-        getMenuTarget()->setVisible (! recording);
+        getMainButton().setConnectedEdges (menuHidden ? 0 : juce::Button::ConnectedOnRight);
+        getMenuTarget()->setVisible (! recording && ! menuHidden);
         listButton.setVisible (recording);
+        resized();
         repaint();
     }
 
     setEnabled (recording || canPlay);
-    setTooltips (canPlay ? (playing ? ko ("자동연주 멈춤 (Enter)") : ko ("드럼이 악보대로 칩니다 (Enter). 마디를 누르면 거기서부터 칩니다"))
+
+    const auto key = autoplayKey (session);
+    setTooltips (canPlay ? (playing ? shortcuts::withKey (ko ("자동연주 멈춤"), key) : shortcuts::withKey (ko ("드럼이 악보대로 침"), key))
                          : disabledReason,
-                 ko ("자동연주가 대신 칠 악기. 킥만 고르면 킥은 드럼이 치고 나머지는 직접 칩니다"));
+                 ko ("대신 칠 악기 · 킥만 고르면 나머지는 직접 침"));
 }
 
 void AutoplayButton::resized()
 {
     SplitButton::resized();
+
+    if (menuHidden)
+        getMainButton().setBounds (getLocalBounds());
+
     listButton.setBounds (getLocalBounds());
 }
 
 void AutoplayButton::paintOverChildren (juce::Graphics& g)
 {
     // 두 칸 사이 나눔선은 두 칸이 보일 때만
-    if (! recording)
+    if (! recording && ! menuHidden)
         SplitButton::paintOverChildren (g);
 }
 
@@ -275,7 +267,7 @@ RecordButton::RecordButton (Session& sessionToUse)
 
     ui::setupButton (*this, stopButton, ko ("마치기"), [this] { if (onClick != nullptr) onClick(); });
     ui::setButtonKind (stopButton, ui::ButtonKind::recording);
-    stopButton.setTooltip (ko ("받아 적기를 마칩니다"));
+    stopButton.setTooltip (ko ("받아 적기 마치기"));
     stopButton.setVisible (false);
 
     setWantsKeyboardFocus (false);
@@ -291,7 +283,7 @@ void RecordButton::update()
     split.setVisible (! recording);
     stopButton.setVisible (recording);
     split.setEnabled (kind != Session::ScoreRecording::none);
-    split.setTooltips (recordTooltip (kind), ko ("받아 적기 설정: 카운트인, 덮어쓰기"));
+    split.setTooltips (recordTooltip (kind), ko ("받아 적기 설정 · 카운트인 · 덮어쓰기"));
 }
 
 int RecordButton::getIdealWidth() const
@@ -309,9 +301,10 @@ void RecordButton::resized()
 RecordTarget::RecordTarget (Session& sessionToUse)
     : session (sessionToUse)
 {
-    // 누르기는 받지 않지만 마우스는 받는다 (툴팁이 뜨게).
+    // 누르기는 받지 않지만 마우스는 받는다 (툴팁이 뜨게). 눌러도 포커스가 글자 입력 칸으로 가지 않게.
     setInterceptsMouseClicks (true, false);
-    setTooltip (ko ("친 것이 적힐 곳. 카운트인 · 덮어쓰기는 [받아 적기 ▾]에서"));
+    ui::noFocus (*this);
+    setTooltip (ko ("친 것이 적힐 곳 · 카운트인 · 덮어쓰기는 [받아 적기 ▾]"));
 }
 
 bool RecordTarget::update (double fromTick)

@@ -2,6 +2,8 @@
 
 #include "KitLayout.h"
 #include "ScoreControls.h"
+#include "Shortcuts.h"
+#include "StatusJobs.h"
 #include "core/PadKinds.h"
 
 namespace
@@ -17,7 +19,7 @@ juce::String strokeTag (const hvd::Stroke& stroke)
         case hvd::Stroke::Type::multi:      return stroke.firstScale >= 1.0f ? ko ("(더블)")
                                                  : stroke.numExtra >= 2 ? ko ("(드래그)") : ko ("(플램)");
         case hvd::Stroke::Type::repeat:     return ko ("(반복)");
-        case hvd::Stroke::Type::buzz:       return ko ("(롤)");
+        case hvd::Stroke::Type::buzz:       return ko ("(버즈)");
         case hvd::Stroke::Type::pattern:    return ko ("(패턴)");
     }
 
@@ -31,8 +33,7 @@ constexpr int stripGap = 8;       // 드럼 그림과 반주 줄 사이
 constexpr int toolGap = 6;        // 보기 전환 · 이름 · 키 · 배치 편집 사이
 constexpr int silenceGap = ui::space::large;    // 왼쪽 묶음과 [소리 끄기] 사이 (최소)
 
-juce::String editTip()       { return ko ("악기를 끌어 옮기고 휠로 크기를 바꿉니다"); }
-juce::String silenceTip()    { return ko ("울리는 소리를 모두 멈춤 (Esc)"); }
+juce::String editTip()       { return ko ("악기를 끌어 옮기고 휠로 크기를 바꿈"); }
 
 int captionWidth()           { return ui::textWidth (ui::font (ui::type::caption), ko ("보기")) + 8; }
 
@@ -63,7 +64,8 @@ PlayPage::StatusTools::StatusTools (PlayPage& owner)
     ui::setButtonKind (editButton, ui::ButtonKind::quiet);
     ui::setButtonIcon (editButton, ui::Icon::move);
 
-    ui::setupButton (*this, silenceButton, ko ("소리 끄기"), [this] { page.session.allSoundOff(); });
+    // 소리 끄기는 Esc와 같다: 울리는 소리만 멈추고, 자동연주 · 받아 적기가 미리 넘겨 둔 음표와 박은 둔다.
+    ui::setupButton (*this, silenceButton, ko ("소리 끄기"), [this] { shortcuts::perform (shortcuts::Action::soundOff, page.session); });
     ui::setButtonKind (silenceButton, ui::ButtonKind::quiet);
     ui::setButtonIcon (silenceButton, ui::Icon::mute);
 
@@ -79,7 +81,7 @@ PlayPage::StatusTools::StatusTools (PlayPage& owner)
     ui::setupButton (*this, doneButton, ko ("완료"), [this] { page.setEditing (false); });
     ui::setButtonKind (resetButton, ui::ButtonKind::danger);
     ui::setButtonKind (doneButton, ui::ButtonKind::primary);
-    doneButton.setTooltip (ko ("배치 편집 마치기 (Esc)"));
+    doneButton.setTooltip (shortcuts::withKey (ko ("배치 편집 완료"), "Esc"));
 
     for (auto* button : std::initializer_list<juce::Component*> { &viewButtons[0], &viewButtons[1], &labelsChip, &editButton, &silenceButton, &resetButton, &doneButton })
         ui::setCompact (*button, true);
@@ -92,6 +94,13 @@ PlayPage::StatusTools::StatusTools (PlayPage& owner)
 void PlayPage::StatusTools::update()
 {
     editing = page.kitView.isEditing();
+
+    // [소리 끄기]의 툴팁에 단축키를 적는다 (Esc를 드럼 키로 쓰는 키 배열이면 키가 없다).
+    if (const auto tip = shortcuts::tooltip (ko ("울리는 소리를 모두 멈춤"), shortcuts::Action::soundOff, page.session.getMapping().get()); tip != silenceTip)
+    {
+        silenceTip = tip;
+        applyForm (form);
+    }
 
     viewButtons[0].setToggleState (! page.showingSet, juce::dontSendNotification);
     viewButtons[1].setToggleState (page.showingSet, juce::dontSendNotification);
@@ -138,7 +147,7 @@ void PlayPage::StatusTools::applyForm (int level)
     set (viewButtons[0], form < 2, form < 2 ? juce::String() : viewButtons[0].getName());
     set (viewButtons[1], form < 2, form < 2 ? juce::String() : viewButtons[1].getName());
     set (editButton, form < 3, form < 3 ? editTip() : editButton.getName() + ui::separator() + editTip());
-    set (silenceButton, form < 3, form < 3 ? silenceTip() : silenceButton.getName() + ui::separator() + silenceTip());
+    set (silenceButton, form < 3, form < 3 ? silenceTip : silenceButton.getName() + ui::separator() + silenceTip);
     set (labelsChip, form < 4, form < 4 ? juce::String() : labelsChip.getName());
 }
 
@@ -408,23 +417,36 @@ void PlayPage::paint (juce::Graphics& g)
 
 bool PlayPage::escapePressed()
 {
-    // Esc: 배치 편집 중이면 마친다. 아니면 소리를 끈다 (키 배열이 Esc를 쓰면 그쪽에 맡긴다).
+    // Esc: 배치 편집 중이면 마친다. 아니면 넘겨 MainComponent가 소리를 끈다 (Esc가 드럼 키이면 여기까지 오지 않는다).
     if (kitView.isEditing())
     {
         setEditing (false);
         return true;
     }
 
-    if (const auto mapping = session.getMapping(); mapping != nullptr)
-        if (const auto escape = hvd::keyFromName ("Escape"); escape.has_value() && ! mapping->onPress[*escape].empty())
-            return false;
+    return false;
+}
 
-    session.allSoundOff();
-    return true;
+bool PlayPage::canStopJob (statusjobs::Job job) const
+{
+    // 보면대 머리줄의 [마치기] · [자동연주]가 보이고 눌릴 때만 (배치 편집 중에는 [자동연주]가 꺼진다)
+    switch (job)
+    {
+        case statusjobs::Job::scoreRecording:   return stand.canFinishRecording();
+        case statusjobs::Job::autoplay:         return stand.canStopAutoplay();
+        default:                                return false;
+    }
 }
 
 void PlayPage::shortcutPressed (const juce::KeyPress& key)
 {
+    // Enter: 자동연주를 켜고 끈다 (악보 화면과 같다). Enter가 드럼 키이면 MainComponent가 넘기지 않는다.
+    if (key == juce::KeyPress::returnKey)
+    {
+        stand.togglePlay();
+        return;
+    }
+
     // 악보 줄이 보일 때 좌우 방향키로 한 마디씩, PageUp / PageDown으로 구간 하나씩 옮긴다.
     if (stand.areRowsShown() && (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey))
         session.stepScoreBar (key == juce::KeyPress::rightKey ? 1 : -1);
@@ -500,6 +522,7 @@ void PlayPage::rebuild()
         seenChokeCounts[i] = session.getEngine().getChokeCount (static_cast<int> (i));
     }
 
+    statusTools.update();    // 키 배열이 바뀌면 [소리 끄기]의 단축키도 바뀔 수 있다
     publishMouseTargets();
 }
 

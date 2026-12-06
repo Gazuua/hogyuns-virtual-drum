@@ -1,5 +1,7 @@
 #include "TrackPage.h"
 
+#include "Shortcuts.h"
+#include "StatusJobs.h"
 #include "VideoOrientation.h"
 
 namespace
@@ -20,11 +22,31 @@ void TimingView::setTiming (const hvd::MetronomeTiming& newTiming)
     repaint();
 }
 
+void TimingView::setEmptyText (const juce::String& text)
+{
+    if (text != emptyText)
+    {
+        emptyText = text;
+        repaint();
+    }
+}
+
 void TimingView::paint (juce::Graphics& g)
 {
     const auto& t = ui::theme();
     const auto bounds = getLocalBounds().toFloat();
     ui::fillWell (g, bounds, juce::jmin (6.0f, t.controlRadius));
+
+    // 아직 친 것이 없으면 빈 그래프 대신 가운데에 할 일 한 줄 (그 아래에 화면이 [메트로놈 켜기]를 둘 수 있다)
+    if (timing.count == 0)
+    {
+        auto area = getLocalBounds().withSizeKeepingCentre (getWidth(), 24 + 8 + ui::size::control);
+        ui::icons::draw (g, ui::Icon::metronome, area.removeFromTop (24).toFloat().withSizeKeepingCentre (20.0f, 20.0f).translated (0.0f, -26.0f), t.faint);
+        g.setColour (t.muted);
+        g.setFont (ui::font (ui::type::body));
+        g.drawText (emptyText, getLocalBounds().withSizeKeepingCentre (getWidth(), 24).translated (0, -10), juce::Justification::centred, true);
+        return;
+    }
 
     const auto centreX = bounds.getCentreX();
     const auto toX = [&bounds, centreX] (float ms)
@@ -220,6 +242,15 @@ TrackPage::TrackPage (Session& sessionToUse)
     timingResetButton.setTooltip (ko ("지금까지 잰 것 지우기"));
     addAndMakeVisible (timingView);
 
+    // 아직 친 것이 없고 메트로놈이 꺼져 있으면 그 자리에서 켠다 (윗줄 [메트로놈]과 같다).
+    ui::setupButton (*this, metronomeButton, ko ("메트로놈 켜기"), [this] { session.getEngine().setMetronomeOn (true); updateEmptyParts(); });
+    ui::setButtonIcon (metronomeButton, ui::Icon::metronome);
+    metronomeButton.setTooltip (shortcuts::withKey (ko ("메트로놈 켜기"), shortcuts::keymapKeyOf (session.getMapping().get(), hvd::KeyAction::Type::metronome)));
+
+    // MIDI 기록은 늘 남는 연주 로그(연습 기록)와 겹쳐 잘 쓰지 않는다: 기본은 접어 둔다.
+    midiFoldButton.onClick = [this] { setMidiShown (! isMidiShown()); };
+    addAndMakeVisible (midiFoldButton);
+
     // 버튼 종류: 재생이 주요, 녹음 계열은 불씨 점(켜지면 녹음 중 모양), 폴더 열기 · 다시 재기는 조용한 버튼
     ui::setButtonKind (playButton, ui::ButtonKind::primary);
     ui::setButtonKind (recordButton, ui::ButtonKind::record);
@@ -354,11 +385,16 @@ void TrackPage::resized()
     //==============================================================================
     // 아래: 높이가 넉넉하면 [녹음 · 녹화] [MIDI 기록]을 한 줄에 두고 박자 연습을 그 아래 전체 폭으로,
     // 아니면 왼쪽에 둘을 쌓고 오른쪽에 박자 연습. (빈 칸이 크게 남지 않게)
+    // MIDI 기록을 접으면 머리만 남는다: 한 줄일 때는 좁은 칸, 쌓을 때는 낮은 칸.
+    const auto midiShown = isMidiShown();
+    midiShownLaidOut = midiShown;
     area.removeFromTop (ui::space::medium);
     constexpr int cardHeight = 120;
+    constexpr int foldedHeight = 26 + 2 * ui::space::medium;
+    const auto foldedWidth = ui::textWidth (takeTitle) + ui::space::small + ui::space::control + 2 * ui::space::large;
     const auto inRow = area.getHeight() - cardHeight - ui::space::medium >= 220;
     auto left = inRow ? area.removeFromTop (cardHeight) : area.removeFromLeft (area.getWidth() / 2 - ui::space::medium / 2);
-    auto midiCard = inRow ? left.removeFromRight (left.getWidth() / 2 - ui::space::medium / 2) : juce::Rectangle<int>();
+    auto midiCard = inRow ? left.removeFromRight (midiShown ? left.getWidth() / 2 - ui::space::medium / 2 : foldedWidth) : juce::Rectangle<int>();
 
     if (inRow)
     {
@@ -388,11 +424,13 @@ void TrackPage::resized()
     record.removeFromTop (ui::space::small);
     recordLabel.setBounds (record.removeFromTop (22));
 
-    // MIDI 기록
+    // MIDI 기록 (접으면 머리 줄만: 제목과 [▾])
     left.removeFromTop (ui::space::medium);
-    sections[2] = inRow ? midiCard : left;
+    sections[2] = inRow ? midiCard : (midiShown ? left : left.removeFromTop (foldedHeight));
     auto take = sections[2].reduced (ui::space::large, ui::space::medium);
-    takeTitle.setBounds (take.removeFromTop (26));
+    row = take.removeFromTop (26);
+    midiFoldButton.setBounds (row.removeFromRight (ui::space::control).withSizeKeepingCentre (ui::space::control, 26));
+    takeTitle.setBounds (row);
     take.removeFromTop (ui::space::small);
     row = take.removeFromTop (ui::space::control);
     takeRecordButton.setBounds (row.removeFromLeft (juce::jmax (84, ui::idealButtonWidth (takeRecordButton))));
@@ -415,6 +453,10 @@ void TrackPage::resized()
     timingLabel.setBounds (timing.removeFromTop (22));
     timing.removeFromTop (ui::space::small);
     timingView.setBounds (timing);
+
+    // 빈 그래프의 안내 글 아래에 [메트로놈 켜기]
+    const auto metronomeWidth = ui::idealButtonWidth (metronomeButton);
+    metronomeButton.setBounds (timing.withSizeKeepingCentre (metronomeWidth, ui::space::control).translated (0, 26));
 
     repaint();
 }
@@ -446,6 +488,11 @@ void TrackPage::refresh()
     drumlessToggle.setToggleState (session.wantsDrumless() || session.isTrackDrumless(), juce::dontSendNotification);
     playButton.setButtonText (transport::playText (session));
     ui::setButtonIcon (playButton, track.isPlaying() ? ui::Icon::pause : ui::Icon::play);
+
+    // 단축키를 툴팁에 (F3 · Home 등. 드럼 키로 쓰는 키는 빠진다)
+    const auto mapping = session.getMapping();
+    playButton.setTooltip (shortcuts::tooltip (track.isPlaying() ? ko ("멈춤") : ko ("재생"), shortcuts::Action::playPause, mapping.get()));
+    rewindButton.setTooltip (shortcuts::tooltip (track.isLoopEnabled() ? ko ("구간 처음으로") : ko ("처음으로"), shortcuts::Action::toStart, mapping.get()));
     updateLoop();
 
     if (! gainSlider.isMouseButtonDown())
@@ -471,9 +518,37 @@ void TrackPage::refresh()
     const auto takePlaying = session.isTakePlaying();
     takeRecordButton.setButtonText (takeRecording ? ko ("정지") : ko ("기록"));
     takeRecordButton.setToggleState (takeRecording, juce::dontSendNotification);
-    takePlayButton.setButtonText (takePlaying ? ko ("정지") : ko ("다시 듣기"));
+    takePlayButton.setButtonText (takePlaying ? ko ("멈춤") : ko ("다시 듣기"));    // 재생은 멈춤, 녹음 · 기록은 정지
     takePlayButton.setEnabled (session.hasTake() || takeRecording);
     takeExportButton.setEnabled (session.hasTake());
+    updateEmptyParts();
+}
+
+bool TrackPage::isMidiShown() const
+{
+    return static_cast<bool> (session.getSetting ("trackMidi", false)) || session.isTakeRecording() || session.isTakePlaying();
+}
+
+void TrackPage::setMidiShown (bool shouldShow)
+{
+    session.setSetting ("trackMidi", shouldShow);
+    updateEmptyParts();
+}
+
+bool TrackPage::canStopJob (statusjobs::Job job) const
+{
+    // 녹음 · 녹화 · 기록 · 다시 듣기의 [정지]와 영상의 [취소]는 이 화면에 늘 있다.
+    const auto shown = [] (const juce::Component& component) { return component.isVisible() && component.isEnabled(); };
+
+    switch (job)
+    {
+        case statusjobs::Job::wavRecording:     return shown (recordButton);
+        case statusjobs::Job::takeRecording:    return shown (takeRecordButton);
+        case statusjobs::Job::takePlayback:     return shown (takePlayButton);
+        case statusjobs::Job::videoMarking:
+        case statusjobs::Job::makingVideo:      return shown (videoButton);
+        default:                                return false;
+    }
 }
 
 void TrackPage::updateTrackName()
@@ -719,15 +794,8 @@ void TrackPage::tick()
 
     juce::String timingText;
 
-    if (! session.getEngine().isMetronomeOn())
-    {
-        timingText << ko ("메트로놈을 켜고 치기");
-    }
-    else if (timing.count == 0)
-    {
-        timingText << ko ("메트로놈에 맞춰 치기");
-    }
-    else
+    // 아직 친 것이 없으면 그래프 자리에 안내가 있다 (TimingView::setEmptyText).
+    if (timing.count > 0)
     {
         // 최근 타격 가운데 박에 맞은 비율 (연습 기록의 "박에 맞음"과 같은 기준)
         const auto used = timing.stored();
@@ -742,4 +810,25 @@ void TrackPage::tick()
     }
 
     timingLabel.setText (timingText, juce::dontSendNotification);
+    updateEmptyParts();
+}
+
+void TrackPage::updateEmptyParts()
+{
+    // 아직 친 것이 없으면 그래프 대신 안내, 메트로놈이 꺼져 있으면 [메트로놈 켜기]
+    const auto metronomeOn = session.getEngine().isMetronomeOn();
+    timingView.setEmptyText (metronomeOn ? ko ("메트로놈에 맞춰 치면 박자가 쌓입니다") : ko ("메트로놈을 켜고 치면 박자가 쌓입니다"));
+    metronomeButton.setVisible (timingView.isEmpty() && ! metronomeOn);
+
+    // MIDI 기록 칸: 접으면 머리만 남는다.
+    const auto midiShown = isMidiShown();
+
+    for (auto* component : std::initializer_list<juce::Component*> { &takeRecordButton, &takePlayButton, &takeExportButton, &takeImportButton, &takeLabel })
+        component->setVisible (midiShown);
+
+    midiFoldButton.setIcon (midiShown ? ui::Icon::chevronUp : ui::Icon::chevronDown);
+    midiFoldButton.setTooltip (midiShown ? ko ("MIDI 기록 접기") : ko ("MIDI 기록 펼치기 · 기록 · 다시 듣기 · MIDI 파일"));
+
+    if (midiShown != midiShownLaidOut)
+        resized();
 }

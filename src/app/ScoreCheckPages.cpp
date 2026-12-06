@@ -992,7 +992,8 @@ void checkScorePages (ScoreCheckContext& context)
                 page.tick();
 
             expect (session.getScoreRecordingKind() == Session::ScoreRecording::newForSong && session.getTrack().isPlaying()
-                        && findButton (play, finishText) == onPlay && findButton (page, finishText) != nullptr && ! page.getScoreView().isVisible()
+                        && findButton (play, finishText) != nullptr && findButton (play, recordText) == nullptr    // 연주 화면: 빨간 [마치기]가 따로 있다
+                        && findButton (page, finishText) != nullptr && ! page.getScoreView().isVisible()
                         && page.createComponentSnapshot (page.getLocalBounds(), true, 1.0f).isValid(),
                     "pressed on the play page with another song open, it writes down a new score of that song; the score page hides the other score");
             expect (! page.getAutoplayButton().isVisible(), "while writing down a new score there is nothing for autoplay, so its button hides");

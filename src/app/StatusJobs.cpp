@@ -104,30 +104,13 @@ juce::String stopTooltipOf (Job job)
         case Job::makingVideo:      return ko ("영상 만들기 취소");
         case Job::makingBacking:    return {};
         case Job::autoplay:         return ko ("자동연주 멈춤");
-        case Job::takePlayback:     return ko ("다시 듣기 정지");
+        case Job::takePlayback:     return ko ("다시 듣기 멈춤");
     }
 
     return {};
 }
 
 } // namespace
-
-bool pageCanStop (Job job, const juce::String& page)
-{
-    switch (job)
-    {
-        case Job::scoreRecording:   return page == "play" || page == "score";                         // [마치기]
-        case Job::wavRecording:
-        case Job::takeRecording:
-        case Job::videoMarking:
-        case Job::takePlayback:     return page == "track";                                           // [정지]
-        case Job::makingVideo:      return page == "track" || page == "practice" || page == "score";  // [취소]
-        case Job::makingBacking:    return true;                                                      // [■] 없음
-        case Job::autoplay:         return page == "play" || page == "score";                         // [멈춤]
-    }
-
-    return true;
-}
 
 juce::String describe (Job job, const Jobs& jobs)
 {
@@ -181,7 +164,7 @@ std::vector<ui::StatusLamp::State> shortenings (const ui::StatusLamp::State& sta
     return list;
 }
 
-Lamp choose (const Jobs& jobs, const juce::String& page)
+Lamp choose (const Jobs& jobs, const std::function<bool (Job)>& canStopHere)
 {
     Lamp lamp;
     juce::StringArray lines;
@@ -205,7 +188,7 @@ Lamp choose (const Jobs& jobs, const juce::String& page)
     const auto more = lamp.state.more;
     lamp.state = stateOf (*lamp.job, jobs);
     lamp.state.more = more;
-    lamp.stop = ! pageCanStop (*lamp.job, page);
+    lamp.stop = *lamp.job != Job::makingBacking && ! (canStopHere != nullptr && canStopHere (*lamp.job));
     lamp.stopTooltip = lamp.stop ? stopTooltipOf (*lamp.job) : juce::String();
     lamp.tooltip = lines.joinIntoString ("\n");
     return lamp;

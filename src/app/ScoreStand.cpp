@@ -31,49 +31,16 @@ ScoreStand::ScoreStand (Session& sessionToUse)
     };
     addAndMakeVisible (scoreChip);
 
-    // 자동연주: 지금 곡의 자리부터 (곡 없는 악보는 처음부터). ▾는 대신 칠 악기.
-    autoplayButton.setText (ko ("자동연주"));
-    autoplayButton.setIcon (ui::Icon::play);
-    autoplayButton.onClick = [this]
-    {
-        if (session.isScoreAutoplaying())
-            session.stopScore();
-        else if (const auto error = session.playScore (session.isTrackOfScore() ? session.getScoreTick() : 0.0); error.isNotEmpty())
-            ui::showMessage (ko ("자동연주를 시작하지 못했습니다"), error, ui::NoticeKind::warning);
-
-        update();
-    };
-    autoplayButton.onMenu = [this] { scorecontrols::showVoicesMenu (session, *autoplayButton.getMenuTarget()); };
+    // 자동연주: 지금 곡의 자리부터 (곡 없는 악보는 처음부터). ▾는 대신 칠 악기. 받아 적는 동안에는 켜진 악기 목록 하나.
+    autoplayButton.onPlay = [this] { togglePlay(); };
     addAndMakeVisible (autoplayButton);
 
-    // 받아 적기: 악보에 더할 때는 지금 곡의 자리부터 (곡 없는 악보는 처음부터). ▾는 카운트인 · 덮어쓰기.
-    recordButton.setText (ko ("받아 적기"));
-    recordButton.setKind (ui::ButtonKind::record);    // 받아 적는 중(켜짐)이면 빨간 [마치기]
-    recordButton.setMenuText ({}, {});
-    recordButton.onClick = [this]
-    {
-        const auto from = session.isTrackOfScore() ? session.getScoreTick() : 0.0;
-
-        if (! session.isScoreRecording())
-        {
-            const auto* score = session.getScores().getCurrent();
-            recordFromBar = score != nullptr ? juce::jmax (0, score->barOfTick (static_cast<std::int64_t> (juce::jmax (0.0, from)))) + 1 : -1;
-            startedHere = true;
-        }
-
-        scorecontrols::toggleRecording (session, from);
-
-        // 시작하지 못했으면 이 보면대의 시작 마디를 남기지 않는다 (다음에 악보 화면에서 시작한 것에 붙지 않게).
-        if (! session.isScoreRecording())
-        {
-            startedHere = false;
-            recordFromBar = -1;
-        }
-
-        update();
-    };
-    recordButton.onMenu = [this] { showRecordMenu(); };
+    // 받아 적기: 악보에 더할 때는 지금 곡의 자리부터. ▾는 카운트인 · 덮어쓰기. 받아 적는 동안에는 빨간 [마치기].
+    recordButton.onClick = [this] { toggleRecording(); };
     addAndMakeVisible (recordButton);
+
+    // 받아 적는 곳: 테두리 없는 글 (누르기는 받지 않는다)
+    addChildComponent (recordTarget);
 
     rows.setFixedRows (2);
     rows.setInterceptsMouseClicks (false, false);
@@ -116,57 +83,65 @@ void ScoreStand::setRowSpace (float space)
     }
 }
 
-void ScoreStand::showRecordMenu()
+double ScoreStand::startTick() const
 {
-    const auto countIn = static_cast<bool> (session.getSetting ("countIn", true));
-    const auto replace = static_cast<bool> (session.getSetting ("recordReplace", false));
-
-    juce::PopupMenu menu;
-    menu.addSectionHeader (ko ("받아 적기"));
-    menu.addItem (ko ("카운트인 (한 마디 세고 시작)"), true, countIn, [this, countIn] { session.setSetting ("countIn", ! countIn); });
-    menu.addItem (ko ("덮어쓰기 (친 악기의 음표를 바꿈)"), true, replace, [this, replace] { session.setSetting ("recordReplace", ! replace); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (recordButton.getMenuTarget()));
+    // 악보의 곡이 열려 있으면 지금 곡의 자리, 곡 없는 악보는 처음부터
+    return session.isTrackOfScore() ? session.getScoreTick() : 0.0;
 }
 
-juce::String ScoreStand::targetText (bool& tag) const
+bool ScoreStand::canPlayNow() const
 {
-    // 받아 적는 곳. 악보 화면과 함께 쓰는 글이 ScoreControls에 생기면 그것으로 바꾼다.
-    using Kind = Session::ScoreRecording;
+    if (session.isScoreRecording())
+        return false;    // 받아 적는 동안의 자동연주는 받아 적기의 일이다
 
-    const auto recording = session.isScoreRecording();
-    const auto kind = recording ? session.getScoreRecordingKind() : session.getScoreRecordingTarget();
-    const auto replace = static_cast<bool> (session.getSetting ("recordReplace", false));
-    tag = false;
+    if (session.isScoreAutoplaying())
+        return true;     // 멈추기는 언제나
 
-    switch (kind)
+    const auto* score = session.getScores().getCurrent();
+    return ! folded && score != nullptr && (! score->hasSong() || session.isTrackOfScore());
+}
+
+bool ScoreStand::togglePlay()
+{
+    if (session.isScoreRecording())
+        return false;
+
+    if (session.isScoreAutoplaying())
     {
-        case Kind::overdub:
-        {
-            auto text = ko ("이 악보에 더하기");
-            auto bar = -1;
+        session.stopScore();
+    }
+    else
+    {
+        if (! canPlayNow())
+            return false;
 
-            if (recording)
-                bar = recordFromBar;
-            else if (const auto* score = session.getScores().getCurrent())
-                bar = juce::jmax (0, score->barOfTick (static_cast<std::int64_t> (juce::jmax (0.0, session.isTrackOfScore() ? session.getScoreTick() : 0.0)))) + 1;
-
-            if (bar > 0)
-                text << ko (" · ") << juce::String (bar) << ko ("마디부터");
-
-            tag = replace;
-
-            if (recording && ! replace)
-                text << ko (" · 덮어쓰기 끔");
-
-            return text;
-        }
-
-        case Kind::newForSong:  return ko ("새 악보");
-        case Kind::freehand:    return ko ("곡 없는 새 악보") + (session.getEngine().isMetronomeOn() ? ko (" · 메트로놈 박에") : juce::String());
-        case Kind::none:        break;
+        if (const auto error = session.playScore (startTick()); error.isNotEmpty())
+            ui::showMessage (ko ("자동연주를 시작하지 못했습니다"), error, ui::NoticeKind::warning);
     }
 
-    return {};
+    update();
+    return true;
+}
+
+void ScoreStand::toggleRecording()
+{
+    // 배치 편집 중에는 시작하지 않는다 (마치기는 언제나).
+    if (folded && ! session.isScoreRecording())
+        return;
+
+    scorecontrols::toggleRecording (session, startTick());
+    update();
+}
+
+bool ScoreStand::canStopAutoplay() const
+{
+    const auto& main = autoplayButton.getMainButton();
+    return session.isScoreAutoplaying() && ! session.isScoreRecording() && autoplayButton.isVisible() && main.isVisible() && main.isEnabled();
+}
+
+bool ScoreStand::canFinishRecording() const
+{
+    return session.isScoreRecording() && recordButton.isVisible() && recordButton.isEnabled() && recordButton.isFinishShown();
 }
 
 void ScoreStand::update()
@@ -174,17 +149,6 @@ void ScoreStand::update()
     const auto* score = session.getScores().getCurrent();
     const auto hasSong = session.getTrackFile() != juce::File();
     eligible = score != nullptr && (session.isTrackOfScore() || ! score->hasSong());
-
-    // 다른 화면(악보 화면)에서 시작한 받아 적기는 시작 마디를 모른다.
-    if (const auto recording = session.isScoreRecording(); recording != recordingSeen)
-    {
-        recordingSeen = recording;
-
-        if (recording && ! startedHere)
-            recordFromBar = -1;
-
-        startedHere = false;
-    }
 
     const auto chipOn = static_cast<bool> (session.getSetting ("playScore", true));
     scoreChip.setToggleState (chipOn && eligible, juce::dontSendNotification);    // 보일 악보가 없으면 꺼진 모양 (설정은 그대로)
@@ -231,52 +195,29 @@ void ScoreStand::update()
         quiet = true;
     }
 
-    auto tag = false;
-    const auto newTarget = targetText (tag);
-    const auto active = session.isScoreRecording();
+    // 버튼과 받아 적는 곳: 악보 화면과 같은 부품이 글자 · 켜짐 · 설명을 맞춘다.
+    // 배치 편집 중(접어 둠)에는 악보 일을 시작하지 않는다. 받아 적는 중이면 [마치기]와 악기 목록은 남긴다.
+    const auto recording = session.isScoreRecording();
+    autoplayButton.update (canPlayNow(), folded ? ko ("배치 편집 중에는 쉼")
+                                         : score == nullptr ? ko ("악보가 없음")
+                                         : ko ("곡을 열거나 곡 없는 악보를 고르면 켜짐"));
 
-    // 배치 편집 중(접어 둠)에는 악보 일을 시작하지 않는다. 받아 적는 중이면 [마치기]는 남긴다.
-    // 나눔 버튼은 켜질 때 두 칸을 다 켜므로, 아래에서 ScoreControls가 본 버튼을 다시 맞추기 전에 정한다.
-    autoplayButton.setEnabled (! folded);
-    recordButton.setEnabled (! folded || active);
+    // 곡의 새 악보를 받아 적는 동안에는 드럼이 칠 음표가 없다. 자리는 그대로 두고 숨긴다.
+    autoplayButton.setVisible (! (recording && session.getScoreRecordingKind() == Session::ScoreRecording::newForSong));
 
-    // 버튼: ScoreControls가 글자 · 켜짐 · 설명을 맞춘다.
-    auto& autoplayMain = autoplayButton.getMainButton();
-    scorecontrols::updatePlayButton (autoplayMain, session);
-
-    // 나눔 버튼의 아이콘과 ▾ 글은 바뀔 때만 (틱마다 다시 놓고 그리지 않게)
-    if (const auto icon = session.isScoreAutoplaying() && ! active ? ui::Icon::stop : ui::Icon::play; ui::getButtonIcon (autoplayMain) != icon)
-        autoplayButton.setIcon (icon);
-
-    if (const auto voices = scorecontrols::voicesText (session.getAutoplayVoices()); voices != shownVoices)
-    {
-        shownVoices = voices;
-        autoplayButton.setMenuText (ko ("악기"), voices);
-    }
-
-    autoplayButton.setTooltips (autoplayMain.isEnabled() || active ? ko ("드럼이 악보대로 칩니다")
-                                    : (score == nullptr ? ko ("악보가 없음") : ko ("곡을 열거나 곡 없는 악보를 고르면 켜짐")),
-                                ko ("자동연주가 대신 칠 악기"));
-
-    auto& recordMain = recordButton.getMainButton();
-    scorecontrols::updateRecordButton (recordMain, session);
-    recordButton.setTooltips (recordMain.getTooltip(), ko ("받아 적기 설정"));
-
-    // 자동연주를 쓸 수 없으면 대신 칠 악기도 고를 것이 없다.
-    autoplayButton.getMenuTarget()->setEnabled (autoplayMain.isEnabled() || active);
+    recordButton.update();
+    recordButton.setEnabled (! folded || recording);
+    const auto targetChanged = recordTarget.update (startTick());
 
     const auto rowsChanged = wanted != rowsShown;
-    const auto textChanged = newTitle != title || newBar != barText || newTarget != target || quiet != titleQuiet || tag != replaceTag || active != targetActive;
+    const auto textChanged = newTitle != title || newBar != barText || quiet != titleQuiet;
 
     if (textChanged)
     {
-        const auto widthChanged = newTitle != title || newBar.length() != barText.length() || newTarget != target || tag != replaceTag;
+        const auto widthChanged = newTitle != title || newBar.length() != barText.length();
         title = newTitle;
         barText = newBar;
-        target = newTarget;
         titleQuiet = quiet;
-        replaceTag = tag;
-        targetActive = active;
 
         if (widthChanged)
             layoutHeader();
@@ -284,8 +225,8 @@ void ScoreStand::update()
         repaint (headerArea);
     }
 
-    // 나눔 버튼의 글이 바뀌어 폭이 달라졌으면 다시 놓는다.
-    if (autoplayButton.getWidth() != autoplayButton.getIdealWidth() || recordButton.getWidth() != recordButton.getIdealWidth())
+    // 버튼의 폭이나 받아 적는 곳 글이 바뀌었으면 다시 놓는다.
+    if (targetChanged || recordButton.getIdealWidth() != laidRecordWidth || autoplayButton.getIdealWidth() != laidAutoplayWidth)
         layoutHeader();
 
     if (rowsChanged)
@@ -336,8 +277,10 @@ void ScoreStand::layoutHeader()
     // 오른쪽: [받아 적기 ▾] · [자동연주 | 악기 ▾] · 받아 적는 곳
     const auto recordWidth = recordButton.getIdealWidth();
     const auto autoplayWidth = autoplayButton.getIdealWidth();
-    const auto tagWidth = replaceTag ? 6 + ui::textWidth (ui::font (ui::type::caption, true), ko ("덮어쓰기 켬")) + 16 : 0;
-    auto targetWidth = target.isEmpty() ? 0 : 14 + 6 + ui::textWidth (captionFont, target) + tagWidth;
+    recordTarget.setCompact (false);
+    laidRecordWidth = recordWidth;
+    laidAutoplayWidth = autoplayWidth;
+    auto targetWidth = recordTarget.getIdealWidth();
 
     // 왼쪽: [악보] | 제목 · 마디 n / 전체
     const auto chipWidth = scoreChip.getIdealWidth();
@@ -347,13 +290,19 @@ void ScoreStand::layoutHeader()
 
     const auto rightWidth = [&] { return recordWidth + 8 + autoplayWidth + (targetWidth > 0 ? 14 + targetWidth : 0); };
     const auto leftFixed = chipWidth + 10 + 1 + 10 + barWidth + subWidth;
+    const auto spare = [&] { return area.getWidth() - leftFixed - rightWidth() - 16; };
 
-    // 자리가 모자라면 받아 적는 곳 글부터 뺀다 (버튼의 설명에도 있다). 그다음 제목을 줄인다.
-    if (area.getWidth() - leftFixed - rightWidth() - 16 < 80)
+    // 자리가 모자라면 받아 적는 곳 글을 줄이고 ('덮어쓰기 끔'을 뺀다), 그래도 모자라면 뺀다 (버튼의 설명에도 있다). 그다음 제목을 줄인다.
+    if (targetWidth > 0 && spare() < 80)
+    {
+        recordTarget.setCompact (true);
+        targetWidth = recordTarget.getIdealWidth();
+    }
+
+    if (spare() < 80)
         targetWidth = 0;
 
-    const auto titleWidth = juce::jlimit (0, juce::jmin (titleLimit, ui::textWidth (titleFont, title) + 2),
-                                          area.getWidth() - leftFixed - rightWidth() - 16);
+    const auto titleWidth = juce::jlimit (0, juce::jmin (titleLimit, ui::textWidth (titleFont, title) + 2), spare());
 
     place (scoreChip, area.removeFromLeft (chipWidth));
     area.removeFromLeft (10);
@@ -366,7 +315,11 @@ void ScoreStand::layoutHeader()
     area.removeFromRight (8);
     place (autoplayButton, area.removeFromRight (autoplayWidth));
     area.removeFromRight (14);
-    targetArea = targetWidth > 0 ? area.removeFromRight (targetWidth) : juce::Rectangle<int>();
+
+    recordTarget.setVisible (targetWidth > 0);
+
+    if (targetWidth > 0)
+        recordTarget.setBounds (area.removeFromRight (targetWidth).withSizeKeepingCentre (targetWidth, controlHeight));
 }
 
 void ScoreStand::paint (juce::Graphics& g)
@@ -404,7 +357,7 @@ void ScoreStand::paint (juce::Graphics& g)
     g.setColour (t.line);
     g.drawRoundedRectangle (body.reduced (0.5f), radius, 1.0f);
 
-    // 머리줄: 나눔선, 제목, 마디, 받아 적는 곳
+    // 머리줄: 나눔선, 제목, 마디 (받아 적는 곳은 RecordTarget이 그린다)
     const auto centreY = headerArea.getCentreY();
     g.setColour (t.line);
     g.fillRect (juce::Rectangle<int> (dividerX, centreY - 9, 1, 18));
@@ -435,37 +388,6 @@ void ScoreStand::paint (juce::Graphics& g)
             g.setColour (t.text);
             g.setFont (ui::numberFont (ui::type::body));
             g.drawText (barText, area, juce::Justification::centredLeft, false);
-        }
-    }
-
-    // 받아 적는 곳: 테두리 없는 글. 기다리는 동안은 흐리게, 받아 적는 동안은 밝게. 덮어쓰기가 켜졌을 때만 노란 꼬리표.
-    if (! targetArea.isEmpty())
-    {
-        auto area = targetArea;
-        const auto colour = targetActive ? t.quiet : t.faint;
-        ui::icons::draw (g, ui::Icon::flag, area.removeFromLeft (14).toFloat().withSizeKeepingCentre (14.0f, 14.0f), colour);
-        area.removeFromLeft (6);
-
-        juce::Rectangle<int> tagArea;
-
-        if (replaceTag)
-            tagArea = area.removeFromRight (ui::textWidth (ui::font (ui::type::caption, true), ko ("덮어쓰기 켬")) + 16).withSizeKeepingCentre (
-                          ui::textWidth (ui::font (ui::type::caption, true), ko ("덮어쓰기 켬")) + 16, 22);
-
-        g.setColour (colour);
-        g.setFont (captionFont);
-        ui::drawTextLine (g, target, area.withTrimmedRight (replaceTag ? 6 : 0));
-
-        if (! tagArea.isEmpty())
-        {
-            const auto box = tagArea.toFloat();
-            g.setColour (t.spark.withAlpha (t.dark ? 0.10f : 0.18f));
-            g.fillRoundedRectangle (box, 5.0f);
-            g.setColour (t.spark.withAlpha (t.dark ? 0.45f : 0.9f));
-            g.drawRoundedRectangle (box.reduced (0.5f), 5.0f, 1.0f);
-            g.setColour (t.warning);
-            g.setFont (ui::font (ui::type::caption, true));
-            g.drawText (ko ("덮어쓰기 켬"), tagArea, juce::Justification::centred, false);
         }
     }
 

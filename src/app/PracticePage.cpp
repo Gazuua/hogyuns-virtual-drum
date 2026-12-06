@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "ScoreImport.h"
+#include "StatusJobs.h"
 #include "VideoOrientation.h"
 #include "core/PadKinds.h"
 
@@ -1022,6 +1023,12 @@ bool PracticePage::selectSections (int fromSection, int toSection, double& logSt
 
     return juce::isPositiveAndBelow (shown, static_cast<int> (rows.size())) && flowChart.getSelection (from, to)
         && logRangeOf (rows[static_cast<std::size_t> (shown)].take, from, to, logStart, logEnd);
+}
+
+bool PracticePage::canStopJob (statusjobs::Job job) const
+{
+    // 영상을 만드는 동안 [영상 만들기]가 [취소]다 (연주를 고른 동안만 보인다).
+    return job == statusjobs::Job::makingVideo && session.isMakingVideo() && videoButton.isVisible() && videoButton.isEnabled();
 }
 
 bool PracticePage::escapePressed()

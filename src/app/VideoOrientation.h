@@ -26,27 +26,45 @@ inline void setPortrait (Session& session, bool portrait)
     session.setSetting ("videoPortrait", portrait);
 }
 
-/** 메뉴를 띄운다. 고르면 설정에 적고 onChanged를 부른다. */
-inline void showMenu (Session& session, juce::Component& target, std::function<void()> onChanged)
+/** 크기 글: "1920×1080" (곱하기는 ×, 띄우지 않는다). */
+inline juce::String sizeText (bool portrait)
+{
+    return portrait ? ko ("1080×1920") : ko ("1920×1080");
+}
+
+/** 메뉴: 가로 · 세로 (고른 것에 체크). 고르면 설정에 적고 onChanged를 부른다. */
+inline juce::PopupMenu makeMenu (Session& session, std::function<void()> onChanged)
 {
     const auto portrait = isPortrait (session);
     juce::PopupMenu menu;
     menu.addSectionHeader (ko ("영상 방향"));
-    menu.addItem (1, ko ("가로") + "  1920" + juce::String::fromUTF8 ("\xc3\x97") + "1080", true, ! portrait);
-    menu.addItem (2, ko ("세로") + "  1080" + juce::String::fromUTF8 ("\xc3\x97") + "1920", true, portrait);
 
+    for (const auto choice : { false, true })
+    {
+        juce::PopupMenu::Item item (label (choice) + "  " + sizeText (choice));
+        item.setTicked (choice == portrait).setAction ([&session, choice, onChanged]
+        {
+            setPortrait (session, choice);
+
+            if (onChanged != nullptr)
+                onChanged();
+        });
+        menu.addItem (std::move (item));
+    }
+
+    return menu;
+}
+
+/** 메뉴를 target 아래에 띄운다. target이 없어지면 onChanged는 부르지 않는다. */
+inline void showMenu (Session& session, juce::Component& target, std::function<void()> onChanged)
+{
     juce::Component::SafePointer<juce::Component> safe (&target);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target),
-                        [&session, safe, onChanged = std::move (onChanged)] (int result)
-                        {
-                            if (result <= 0 || safe == nullptr)
-                                return;
-
-                            setPortrait (session, result == 2);
-
-                            if (onChanged != nullptr)
-                                onChanged();
-                        });
+    makeMenu (session, [safe, onChanged = std::move (onChanged)]
+              {
+                  if (safe != nullptr && onChanged != nullptr)
+                      onChanged();
+              })
+        .showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target));
 }
 
 } // namespace videoorientation

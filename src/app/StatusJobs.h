@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -59,11 +60,9 @@ struct Lamp
     juce::String tooltip;           // 도는 일 전부, 한 줄에 하나
 };
 
-/** page는 지금 화면의 이름 ("play", "track" ...). */
-Lamp choose (const Jobs&, const juce::String& page);
-
-/** 그 화면에 그 일을 멈출 버튼이 있는지 (있으면 상태 등에 [■]를 붙이지 않는다). 드럼 빼기는 [■]가 없다(반주 화면의 [드럼 빼기]로 끈다). */
-bool pageCanStop (Job, const juce::String& page);
+/** canStopHere는 지금 화면에 그 일을 멈출 버튼이 보이는지다 (ui::Page::canStopJob). 있으면 [■]를 붙이지 않는다.
+    드럼 빼기는 [■]가 없다 (반주 화면의 [드럼 빼기]로 끈다). */
+Lamp choose (const Jobs&, const std::function<bool (Job)>& canStopHere);
 
 /** 한 줄 설명: "받아 적는 중 · 37타". 툴팁과 검사에 쓴다. */
 juce::String describe (Job, const Jobs&);

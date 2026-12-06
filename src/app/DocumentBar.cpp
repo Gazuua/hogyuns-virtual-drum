@@ -1,5 +1,7 @@
 #include "DocumentBar.h"
 
+#include "Shortcuts.h"
+
 namespace
 {
 
@@ -96,14 +98,14 @@ void DocumentBar::addMenuItem (const juce::String& text, std::function<void()> a
     menuItems.push_back ({ text, std::move (action), separatorBefore, {}, {} });
 }
 
-void DocumentBar::addToggleItem (const juce::String& text, std::function<bool()> isTicked, std::function<void()> action)
+void DocumentBar::addToggleItem (const juce::String& text, std::function<bool()> isTicked, std::function<void()> action, bool separatorBefore)
 {
-    menuItems.push_back ({ text, std::move (action), false, std::move (isTicked), {} });
+    menuItems.push_back ({ text, std::move (action), separatorBefore, std::move (isTicked), {} });
 }
 
-void DocumentBar::addSubmenu (const juce::String& text, std::function<juce::PopupMenu()> build)
+void DocumentBar::addSubmenu (const juce::String& text, std::function<juce::PopupMenu()> build, bool separatorBefore)
 {
-    menuItems.push_back ({ text, {}, false, {}, std::move (build) });
+    menuItems.push_back ({ text, {}, separatorBefore, {}, std::move (build) });
 }
 
 void DocumentBar::setInfo (const juce::String& text)
@@ -270,8 +272,8 @@ bool DocumentBar::redo()
 
 void DocumentBar::setShortcutsShown (bool shown)
 {
-    undoButton.setTooltip (shown ? ko ("되돌리기 · Ctrl+Z") : ko ("되돌리기"));
-    redoButton.setTooltip (shown ? ko ("다시 · Ctrl+Y") : ko ("다시"));
+    undoButton.setTooltip (shortcuts::withKey (ko ("되돌리기"), shown ? juce::String ("Ctrl+Z") : juce::String()));
+    redoButton.setTooltip (shortcuts::withKey (ko ("다시"), shown ? juce::String ("Ctrl+Y") : juce::String()));
 }
 
 void DocumentBar::updateUndoButtons()

@@ -83,6 +83,7 @@ public:
 
     juce::Component* getMenuTarget() noexcept    { return &menuPart; }
     juce::TextButton& getMainButton() noexcept    { return mainPart; }
+    const juce::TextButton& getMainButton() const noexcept    { return mainPart; }
 
     void setTooltips (const juce::String& main, const juce::String& menu);
 
@@ -198,6 +199,7 @@ public:
 
     /** [■] (24 원). 그 일을 멈출 버튼이 지금 화면에 없을 때만 보인다. */
     void setStop (bool shown, const juce::String& tooltip = {});
+    bool hasStop() const noexcept    { return stopShown; }
     std::function<void()> onStop;
 
     /** 내용을 다 넣은 폭. 자리가 모자라면 꼬리(tail)부터 줄인다. */

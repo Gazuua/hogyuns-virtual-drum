@@ -5,6 +5,8 @@
 
 #include "Format.h"
 #include "ScoreControls.h"
+#include "StatusJobs.h"
+#include "VideoOrientation.h"
 #include "core/StandardPads.h"
 
 namespace
@@ -37,8 +39,8 @@ ScorePage::ScorePage (Session& sessionToUse)
         const auto has = session.getScores().getCurrent() != nullptr && ! session.isScoreRecording();
         const auto making = session.isMakingVideo();
         menu.addSectionHeader (ko ("영상"));
-        menu.addItem (ko ("가로 (1920 x 1080)"), has && ! making, false, [this] { session.setSetting ("videoPortrait", false); toggleVideo(); });
-        menu.addItem (ko ("세로 (1080 x 1920)"), has && ! making, false, [this] { session.setSetting ("videoPortrait", true); toggleVideo(); });
+        menu.addItem (ko ("가로  ") + videoorientation::sizeText (false), has && ! making, false, [this] { videoorientation::setPortrait (session, false); toggleVideo(); });
+        menu.addItem (ko ("세로  ") + videoorientation::sizeText (true), has && ! making, false, [this] { videoorientation::setPortrait (session, true); toggleVideo(); });
         menu.addSectionHeader (ko ("파일"));
         menu.addItem ("PDF", has, false, [this] { exportSheet (true); });
         menu.addItem (ko ("그림 (PNG)"), has, false, [this] { exportSheet (false); });
@@ -62,7 +64,7 @@ ScorePage::ScorePage (Session& sessionToUse)
                           [this, beats] { setTimeSignature (beats, true); });
 
         return menu;
-    });
+    }, true);
     documents->addSubmenu (ko ("보기"), [this]
     {
         // 악보를 어떻게 보이는지: 한 줄의 마디 수, 머리를 악기 색으로
@@ -102,8 +104,7 @@ ScorePage::ScorePage (Session& sessionToUse)
     uncertainChip.onClick = [this] { goToNextUncertain(); };
     uncertainChip.onNext = [this] { goToNextUncertain(); };
     uncertainChip.onPrevious = [this] { goToPreviousUncertain(); };
-    uncertainChip.setTooltip (ko ("칸의 경계 가까이에서 쳐서 옆 칸일 수 있는 음표. 누르면 다음 것으로 갑니다 (‹ › 앞뒤). "
-                                  "옆 칸이 맞으면 끌어 옮기고, 이 칸이 맞으면 편집 중 음표 메뉴의 맨 위에서"));
+    uncertainChip.setTooltip (ko ("옆 칸일 수 있는 음표 · 누르면 다음 것 (‹ › 앞뒤)\n옆 칸이 맞으면 끌어 옮기고, 이 칸이 맞으면 음표 메뉴 맨 위 [이 칸이 맞음]"));
     addChildComponent (uncertainChip);
 
     // [영상 만들기 | 가로 ▾]: 드럼이 악보대로 치는 영상. ▾는 방향 (가로 · 세로)
@@ -148,11 +149,11 @@ ScorePage::ScorePage (Session& sessionToUse)
     emptyLabel.setJustificationType (juce::Justification::centredTop);
     ui::setupButton (*this, newScoreButton, ko ("새 악보"), [this] { createNewScore(); });
     ui::setButtonIcon (newScoreButton, ui::Icon::plus);
-    newScoreButton.setTooltip (ko ("곡 없는 빈 악보를 만들고 편집을 켭니다 (템포는 지금 프로그램 템포)"));
+    newScoreButton.setTooltip (ko ("곡 없는 빈 악보 · 템포는 지금 템포"));
     ui::setupButton (*this, emptyImportButton, ko ("연주 가져오기"), [this] { showTakeMenu(); });
     ui::setButtonIcon (emptyImportButton, ui::Icon::importIn);
     ui::setButtonKind (emptyImportButton, ui::ButtonKind::primary);
-    emptyImportButton.setTooltip (ko ("곡을 틀고 친 연주를 박자에 맞춰 악보로 만듭니다"));
+    emptyImportButton.setTooltip (ko ("곡을 틀고 친 연주를 악보로 · 박자에 맞춤"));
 
     addAndMakeVisible (scoreView);
     scoreView.setColoured (static_cast<bool> (session.getSetting ("scoreColours", true)));
@@ -418,18 +419,18 @@ void ScorePage::updateButtons()
         layoutKey = -1;    // 폭이 바뀐다
     }
 
-    const auto portrait = static_cast<bool> (session.getSetting ("videoPortrait", false));
+    const auto portrait = videoorientation::isPortrait (session);
 
     if ((portrait ? 1 : 0) != videoPortraitShown)
     {
         videoPortraitShown = portrait ? 1 : 0;
-        videoButton.setMenuText ({}, portrait ? ko ("세로") : ko ("가로"));
+        videoButton.setMenuText ({}, videoorientation::label (portrait));
     }
 
     videoButton.setEnabled ((has && ! recording) || making);
     videoButton.setTooltips (making ? ko ("영상 만들기 취소")
-                                    : ko ("드럼이 악보대로 치는 영상을 악보와 함께 녹음 폴더에 MP4로 저장. 줄 위쪽의 마디 번호를 끌어 고르면 그 마디만"),
-                             ko ("영상 방향: 가로 (1920 x 1080) · 세로 (1080 x 1920)"));
+                                    : ko ("드럼이 악보대로 치는 MP4 · 마디를 고르면 그 마디만"),
+                             ko ("영상 방향"));
 
     // 편집 막대와 평소의 도구 줄은 같은 자리를 나눠 쓴다.
     toolbar.setVisible (! editing);
@@ -462,17 +463,11 @@ void ScorePage::tick()
         updateButtons();
     }
 
-    // 이 화면에서 시작한 영상이 다 되면 알린다 (진행은 윗줄의 상태 등이 보인다).
+    // 이 화면에서 시작한 영상이 다 되면 [취소]를 되돌린다. 진행은 윗줄의 상태 등이, 다 된 알림은 MainComponent가 한 번 띄운다.
     if (videoStartedHere && ! session.isMakingVideo())
     {
         videoStartedHere = false;
         updateButtons();
-
-        if (const auto message = session.getVideoMessage(); message.isNotEmpty() && session.didVideoFail())
-            ui::showMessage (ko ("영상을 만들지 못했습니다"), message, ui::NoticeKind::warning);
-        else if (message.isNotEmpty())
-            ui::notify (ko ("영상을 만들었습니다 · ") + session.getVideoFile().getFileName(), ui::NoticeKind::done, ko ("폴더 열기"),
-                        [file = session.getVideoFile()] { file.revealToUser(); });
     }
 
     const auto* score = session.getScores().getCurrent();
@@ -683,10 +678,26 @@ void ScorePage::setEditing (bool shouldEdit)
 {
     shouldEdit = shouldEdit && session.getScores().getCurrent() != nullptr;
     scoreView.setEditing (shouldEdit);
-    session.setControlShortcuts (shouldEdit && isShowing());
+    // 숨어 있을 때(바뀜 알림으로 편집을 마칠 때)는 건드리지 않는다: 지금 보이는 킷 · 키 배열 화면이 켠 값을 지우지 않게.
+    if (isVisible())
+        session.setControlShortcuts (shouldEdit);
     updateButtons();
     resized();
     repaint();    // 보면대 테두리
+}
+
+bool ScorePage::canStopJob (statusjobs::Job job) const
+{
+    // 도구 줄의 [마치기], [자동연주 | 악기 ▾]의 [멈춤], 윗줄의 [취소]가 보이고 눌릴 때만 (편집 막대일 때는 [마치기]가 없다)
+    const auto shown = [] (const juce::Component& component) { return component.isVisible() && component.isEnabled(); };
+
+    switch (job)
+    {
+        case statusjobs::Job::scoreRecording:   return toolbar.canFinishRecording();
+        case statusjobs::Job::autoplay:         return session.isScoreAutoplaying() && shown (playButton) && shown (playButton.getMainButton());
+        case statusjobs::Job::makingVideo:      return session.isMakingVideo() && shown (videoButton);
+        default:                                return false;
+    }
 }
 
 bool ScorePage::escapePressed()
@@ -1051,12 +1062,12 @@ void ScorePage::showVideoMenu()
 
 juce::PopupMenu ScorePage::makeVideoMenu()
 {
-    const auto portrait = static_cast<bool> (session.getSetting ("videoPortrait", false));
-    juce::PopupMenu menu;
-    menu.addSectionHeader (ko ("영상 방향"));
-    menu.addItem (ko ("가로 (1920 x 1080)"), true, ! portrait, [this] { session.setSetting ("videoPortrait", false); updateButtons(); });
-    menu.addItem (ko ("세로 (1080 x 1920)"), true, portrait, [this] { session.setSetting ("videoPortrait", true); updateButtons(); });
-    return menu;
+    // 반주 · 녹음, 연습 기록과 같은 메뉴와 설정 (VideoOrientation.h)
+    return videoorientation::makeMenu (session, [safe = juce::Component::SafePointer<ScorePage> (this)]
+    {
+        if (safe != nullptr)
+            safe->updateButtons();
+    });
 }
 
 //==============================================================================
@@ -1067,7 +1078,7 @@ ScorePage::RowScroller::RowScroller (ScoreView& viewToFollow)
     setMouseClickGrabsKeyboardFocus (false);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
     setRepaintsOnMouseActivity (true);
-    setTooltip (ko ("악보의 어디를 보고 있는지. 눌러서 · 끌어서 넘깁니다 (눈금은 구간 이름표)"));
+    setTooltip (ko ("보고 있는 자리 · 누르거나 끌어 넘김 (눈금은 구간 이름표)"));
 }
 
 void ScorePage::RowScroller::setMarks (std::vector<int> rowsWithNames)

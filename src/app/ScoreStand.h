@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include "ScoreControls.h"
 #include "ScoreView.h"
 #include "Session.h"
 #include "Ui.h"
@@ -12,8 +13,8 @@
     [자동연주 | 악기 ▾], [받아 적기 ▾]. 악보를 끄거나, 곡에 악보가 없거나, 곡이 없으면 머리줄만 남게 접힌다 (버튼은 그대로).
     악보 줄은 누를 수 없다 (연주하다 잘못 눌러 곡이 옮겨지지 않게). 지금 줄 왼쪽에 불빛 막대, 다음 줄 왼쪽에 회색 막대.
 
-    자동연주 · 받아 적기 버튼은 지금 ScoreControls의 함수로 움직인다. 악보 화면과 함께 쓰는 나눔 버튼과 받아 적는 곳 글이
-    ScoreControls에 생기면 그것으로 바꾼다 (targetText는 그때까지의 임시 글이다). */
+    버튼과 받아 적는 곳 글은 악보 화면과 같은 부품이다 (scorecontrols::AutoplayButton, RecordButton, RecordTarget).
+    받아 적는 동안 [자동연주]는 켜진 악기 목록, [받아 적기]는 빨간 [마치기]다. 보면대 테두리는 바꾸지 않는다 (상태는 윗줄 상태 등). */
 class ScoreStand final : public juce::Component
 {
 public:
@@ -49,7 +50,21 @@ public:
     /** 악보 줄이 앞뒤로 차지하는 폭 (막대와 여백). 악보 그림은 보면대 폭에서 이만큼 뺀 폭이다. */
     static constexpr int rowsInset = 21;
 
+    /** Enter · [자동연주]: 지금 곡의 자리부터 (곡 없는 악보는 처음부터) 드럼이 악보대로 친다. 치는 중이면 멈춘다.
+        받아 적는 중이거나, 들을 악보가 없거나, 배치 편집 중이면 하지 않는다 (false). */
+    bool togglePlay();
+
+    /** [받아 적기] / [마치기]: 악보에 더할 때는 지금 곡의 자리부터 (곡 없는 악보는 처음부터). */
+    void toggleRecording();
+
+    /** 상태 등의 [■]를 붙일지: 자동연주를 멈출 버튼, 받아 적기를 마칠 버튼이 지금 보이고 눌리는지. */
+    bool canStopAutoplay() const;
+    bool canFinishRecording() const;
+
     ScoreView& getRows() noexcept                       { return rows; }
+    scorecontrols::AutoplayButton& getAutoplayButton() noexcept    { return autoplayButton; }
+    scorecontrols::RecordButton& getRecordButton() noexcept        { return recordButton; }
+    scorecontrols::RecordTarget& getRecordTarget() noexcept        { return recordTarget; }
     juce::Rectangle<int> getHeaderBounds() const        { return headerArea; }
 
     std::function<void()> onRowsChanged;
@@ -63,25 +78,26 @@ public:
 
 private:
     void layoutHeader();
-    void showRecordMenu();
-    juce::String targetText (bool& replaceTag) const;
+    bool canPlayNow() const;
+    double startTick() const;
 
     Session& session;
 
     ui::SwitchChip scoreChip;
-    ui::SplitButton autoplayButton, recordButton;
+    scorecontrols::AutoplayButton autoplayButton { session };
+    scorecontrols::RecordButton recordButton { session };
+    scorecontrols::RecordTarget recordTarget { session };
     ScoreView rows;
 
     bool rowsShown = false, folded = false, eligible = false;
     float rowSpace = wantedSpace;
-    int recordFromBar = -1;    // 이 보면대에서 받아 적기를 시작한 마디 (1부터). 다른 화면에서 시작했으면 -1
-    bool startedHere = false, recordingSeen = false;
 
     // 머리줄의 글 (paint가 그린다)
-    juce::String title, barText, target, shownVoices;
-    bool titleQuiet = false, targetActive = false, replaceTag = false;
-    juce::Rectangle<int> headerArea, rowsArea, titleArea, barArea, targetArea;
+    juce::String title, barText;
+    bool titleQuiet = false;
+    juce::Rectangle<int> headerArea, rowsArea, titleArea, barArea;
     int dividerX = 0;
+    int laidRecordWidth = -1, laidAutoplayWidth = -1;    // 머리줄을 놓을 때 버튼의 폭 (바뀌면 다시 놓는다)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ScoreStand)
 };

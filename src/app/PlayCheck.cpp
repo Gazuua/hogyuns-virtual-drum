@@ -5,6 +5,7 @@
 #include "MainComponent.h"
 #include "MouseRouter.h"
 #include "PlayPage.h"
+#include "StatusJobs.h"
 #include "ScoreDemo.h"
 #include "SelfTestChecks.h"
 #include "TrackControls.h"
@@ -475,16 +476,19 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
                 "1000px: the kit and keymap text shows whole while writing down, and the status tools sit between the texts with every part");
     }
 
-    // Esc: 배치 편집 중이면 편집을 마친다. 키 배열이 Esc를 쓰면 그 키에 맡긴다 (소리를 끄지 않는다). 그 밖에는 모든 소리를 끈다.
+    // Esc는 창이 받는다 (MainComponent::keyPressed): 화면이 먼저(배치 편집 중이면 마침), 남으면 소리를 끈다.
+    // 키 배열이 Esc를 쓰면 그 키는 드럼이다: 화면에도 소리 끄기에도 넘기지 않는다.
     {
         const auto escape = hvd::keyFromName ("Escape");
+        const juce::KeyPress escapeKey (juce::KeyPress::escapeKey);
         expect (escape.has_value(), "the Escape key is known by name");
 
         play->setShowingSet (true);
         play->setEditing (true);
         const auto editing = kit.isEditing();
-        const auto handled = play->escapePressed();
-        expect (editing && handled && ! kit.isEditing(), "Esc ends layout editing");
+        const auto pageTakes = play->escapePressed();
+        expect (editing && pageTakes && ! kit.isEditing() && ! play->escapePressed(),
+                "Esc ends layout editing; otherwise the play page leaves Esc to the window");
 
         // 소리 끄기는 엔진이 받아 처리하면 runnerResets가 는다 (패드를 치지 않으므로 뒤의 장치 검사의 타격 수에 섞이지 않는다).
         auto& engine = session.getEngine();
@@ -498,16 +502,25 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
 
         if (session.getAudio().getStatus().open)
         {
+            play->setEditing (true);
+            main.keyPressed (escapeKey);
             const auto before = engine.getRunnerResetCount();
-            const auto stops = play->escapePressed();
-            expect (stops && resetsAfter (before, 500), "otherwise Esc stops every sound");
+            const auto ended = ! kit.isEditing() && ! resetsAfter (before, 100);
+            main.keyPressed (escapeKey);
+            expect (ended && resetsAfter (before, 500), "the first Esc ends layout editing without stopping the sound, the next one stops every sound");
+
+            // [소리 끄기]는 Esc와 같다. 툴팁에 키가 있다.
+            const auto silenceBefore = engine.getRunnerResetCount();
+            play->getSilenceButton().onClick();
+            expect (resetsAfter (silenceBefore, 500) && play->getSilenceButton().getTooltip().contains ("(Esc)"),
+                    "the sound-off button does what Esc does and shows Esc in its tooltip (" + play->getSilenceButton().getTooltip() + ")");
         }
         else
         {
             report << "skipped Esc stopping the sound (the output device is not open)\n";
         }
 
-        // 키 배열에 Esc를 넣으면 그 키는 드럼이다: 화면은 Esc를 받지 않고 소리도 끄지 않는다.
+        // 키 배열에 Esc를 넣으면 그 키는 드럼이다: 배치 편집도 그대로, 소리도 그대로.
         const auto backupsBefore = keymapBackups();
         auto& keymap = session.getKeymapDocument();
         juce::DynamicObject::Ptr binding = new juce::DynamicObject();
@@ -516,18 +529,71 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
         binding->setProperty ("velocity", 1.0);
         const auto at = keymap.addBinding (juce::var (binding.get()));
         session.saveKeymap();
+        session.dispatchPendingMessages();
         const auto mapped = escape.has_value() && session.getMapping() != nullptr && ! session.getMapping()->onPress[*escape].empty();
 
+        play->setEditing (true);
         const auto before = engine.getRunnerResetCount();
-        const auto passed = ! play->escapePressed();
+        main.keyPressed (escapeKey);
+        const auto keptEditing = kit.isEditing();
         const auto keptSound = ! resetsAfter (before, session.getAudio().getStatus().open ? 100 : 0);
-        expect (mapped && passed && keptSound, "with Esc in the keymap, Esc is left to the keymap and the sound is not stopped");
+        play->setEditing (false);
+        expect (mapped && keptEditing && keptSound && ! play->getSilenceButton().getTooltip().contains ("Esc"),
+                "with Esc in the keymap, Esc is left to the keymap: editing goes on, the sound is not stopped, the tooltip drops the key");
 
         keymap.removeBinding (at);
         session.saveKeymap();
         dropNewBackups (backupsBefore);
         session.dispatchPendingMessages();
         expect (escape.has_value() && session.getMapping() != nullptr && session.getMapping()->onPress[*escape].empty(), "the keymap is put back");
+    }
+
+    // 보면대 머리줄: 악보 화면과 같은 [자동연주 | 악기 ▾], [받아 적기 ▾], 받아 적는 곳. Enter로 자동연주를 켜고 끈다.
+    // 상태 등의 [■]는 그 일을 멈출 버튼이 지금 보이지 않을 때만 붙는다 (배치 편집 중에는 [자동연주]가 꺼진다).
+    if (session.getAudio().getStatus().open && session.getTrack().getLength() > 0.0)
+    {
+        auto& autoplay = stand.getAutoplayButton();
+        auto& record = stand.getRecordButton();
+        session.getTrack().seek (session.getTrack().getLength() / 3.0);
+        play->tick();
+
+        const auto enabledBefore = autoplay.getMainButton().isEnabled() && ! autoplay.isMenuHidden() && record.getSplit().isEnabled();
+        main.keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+        play->tick();
+        const auto started = session.isScoreAutoplaying() && autoplay.getMainButton().getButtonText() == ko ("멈춤");
+        main.updateStatusLamp();
+        const auto noStopMark = main.getLampJob() == statusjobs::Job::autoplay && ! main.getStatusLamp().hasStop();
+        expect (enabledBefore && started && noStopMark, "Enter starts autoplay from the stand; the stand has its stop, so the lamp has no stop mark");
+
+        // 다른 화면에는 [멈춤]이 없으니 상태 등에 [■]가 붙는다 (화면에 묻는다: ui::Page::canStopJob).
+        main.showPage (MainComponent::pageIndexFromName ("keys"));
+        const auto stopMarkElsewhere = main.getStatusLamp().hasStop();
+        main.showPage (playIndex);
+        play->tick();
+        main.keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+        play->tick();
+        main.updateStatusLamp();
+        expect (stopMarkElsewhere && ! main.getStatusLamp().hasStop() && ! session.isScoreAutoplaying()
+                    && autoplay.getMainButton().getButtonText() == ko ("자동연주"),
+                "on a page without the stop button the lamp gets one; Enter again stops autoplay");
+
+        // 받아 적기: [마치기]는 따로 있는 빨간 버튼이고, 받아 적는 동안 [자동연주]는 켜진 악기 목록이다.
+        record.getSplit().getMainButton().onClick();
+        play->tick();
+        const auto recording = session.isScoreRecording() && record.isFinishShown() && ! record.getSplit().isVisible()
+                            && autoplay.getListButton().isVisible() && stand.getRecordTarget().getText().isNotEmpty();
+        const auto finishHere = play->canStopJob (statusjobs::Job::scoreRecording);
+        main.keyPressed (juce::KeyPress (juce::KeyPress::returnKey));    // 받아 적는 동안 Enter는 아무것도 하지 않는다
+        const auto stillRecording = session.isScoreRecording();
+        record.getFinishButton().onClick();
+        play->tick();
+        expect (recording && finishHere && stillRecording && ! session.isScoreRecording() && record.getSplit().isVisible(),
+                "writing down from the stand: a red finish button, the autoplay list and the target text; Enter does not stop it");
+        session.getTrack().setPlaying (false);
+    }
+    else
+    {
+        report << "skipped the stand's autoplay and writing down (the output device is not open)\n";
     }
 
     session.setSetting ("playScore", scoreWasOn);

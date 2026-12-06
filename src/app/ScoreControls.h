@@ -20,16 +20,6 @@ void showVoicesMenu (Session& session, juce::Component& target);
 void showRecordMenu (Session& session, juce::Component& target);
 juce::PopupMenu makeRecordMenu (Session& session);    // 그 메뉴 (검사가 항목을 본다)
 
-/** [자동연주] 버튼의 글자와 켜짐을 지금 상태로 맞춘다. 고른 악보를 지금 들을 수 있을 때만 켜진다
-    (악보의 곡이 열려 있거나 곡 없는 악보). 받아 적는 동안에는 꺼진다. tick에서 불러도 된다. */
-void updatePlayButton (juce::TextButton& button, Session& session);
-
-/** [받아 적기] 버튼을 만든다. 받아 적는 동안에는 빨간 바탕의 [마치기]가 된다 (updateRecordButton). */
-void setupRecordButton (juce::Component& parent, juce::TextButton& button, std::function<void()> onClick);
-
-/** 버튼의 글자, 켜짐, 설명을 지금 상태로 맞춘다. tick에서 불러도 된다. */
-void updateRecordButton (juce::TextButton& button, Session& session);
-
 /** 받아 적기를 시작하거나 마친다. 못 하면 알림으로 알린다. fromTick은 고른 악보에 더할 때 시작할 자리다. */
 void toggleRecording (Session& session, double fromTick);
 
@@ -39,6 +29,9 @@ juce::String recordingText (Session& session);
 
 /** 받아 적기의 설명 (툴팁): 무엇을 하게 되는지. */
 juce::String recordTooltip (Session::ScoreRecording kind);
+
+/** 자동연주를 켜고 끄는 키 ("Enter"). 지금 키 배열이 Enter를 드럼 키로 쓰면 빈 글 (shortcuts::isDrumKey). */
+juce::String autoplayKey (Session& session);
 
 //==============================================================================
 /** 아래 화살표가 붙은 버튼: [⏲ 박자 고치기 ▾], [칸 16분 ▾], [Ⅱ 마디 ▾]. 누르면 메뉴나 작은 창을 연다 (onClick에서).
@@ -78,6 +71,9 @@ public:
     /** 받아 적는 동안 보이는 목록 버튼 (검사용). */
     const juce::TextButton& getListButton() const noexcept    { return listButton; }
 
+    /** 자동연주를 쓸 수 없어 ▾ 칸을 감추었는지 (본 버튼이 폭 전부를 쓴다). */
+    bool isMenuHidden() const noexcept    { return menuHidden; }
+
     void resized() override;
     void paintOverChildren (juce::Graphics&) override;
 
@@ -85,6 +81,7 @@ private:
     Session& session;
     DropButton listButton;
     bool recording = false;
+    bool menuHidden = false;     // 쓸 수 없어 ▾ 칸을 감춤 (고를 악기가 없다)
     juce::String shownVoices;    // 오른쪽 칸에 보인 악기 ("전부")
 };
 
@@ -103,6 +100,11 @@ public:
 
     int getIdealWidth() const;
     void resized() override;
+
+    /** 받아 적는 동안의 [마치기]가 보이는지. */
+    bool isFinishShown() const noexcept             { return stopButton.isVisible(); }
+    juce::TextButton& getFinishButton() noexcept    { return stopButton; }
+    ui::SplitButton& getSplit() noexcept            { return split; }
 
 private:
     Session& session;

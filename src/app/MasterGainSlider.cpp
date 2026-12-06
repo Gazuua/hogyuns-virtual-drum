@@ -3,7 +3,6 @@
 namespace
 {
 
-constexpr int valueBoxWidth = 50;
 constexpr int valueBoxHeight = 22;
 
 } // namespace

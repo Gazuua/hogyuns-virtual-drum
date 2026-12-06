@@ -115,8 +115,11 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
     //==============================================================================
     // 1. 상태 등이 띄울 것: 앞선 하나와 +n, 멈출 버튼이 없는 화면에서만 [■]
     {
-        const auto onKit = statusjobs::choose (busyJobs(), "kit");
-        const auto onPlay = statusjobs::choose (busyJobs(), "play");
+        // 화면이 멈출 버튼을 가졌는지는 화면에 묻는다 (ui::Page::canStopJob). 여기서는 두 화면을 흉내 낸다.
+        const auto noButtons = [] (Job) { return false; };
+        const auto withFinish = [] (Job job) { return job == Job::scoreRecording || job == Job::autoplay; };
+        const auto onKit = statusjobs::choose (busyJobs(), noButtons);
+        const auto onPlay = statusjobs::choose (busyJobs(), withFinish);
         expect (onKit.job == Job::scoreRecording && onKit.state.more == 1 && onKit.state.kind == ui::StatusLamp::Kind::record
                     && onKit.tooltip.contains ("\n") && onKit.state.tail == ko ("1,234타"),
                 "the lamp shows the first running job and +1 (" + onKit.tooltip.replace ("\n", " / ") + ")");
@@ -128,7 +131,7 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
         countIn.countingIn = true;
         countIn.countInBeats = 3;
         countIn.countInBeat = 1;
-        const auto counting = statusjobs::choose (countIn, "play");
+        const auto counting = statusjobs::choose (countIn, withFinish);
         expect (counting.state.kind == ui::StatusLamp::Kind::normal && counting.state.beats == 3 && counting.state.beat == 1
                     && counting.state.text == ko ("한 마디 세는 중"),
                 "counting in shows its beats in the lamp, not in red");
@@ -136,11 +139,11 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
         statusjobs::Jobs video;
         video.set (Job::makingVideo);
         video.videoProgress = 0.42f;
-        const auto making = statusjobs::choose (video, "practice");
-        expect (! making.stop && statusjobs::choose (video, "keys").stop && making.state.progress > 0.41f && making.state.tail == "42%",
+        const auto making = statusjobs::choose (video, [] (Job job) { return job == Job::makingVideo; });
+        expect (! making.stop && statusjobs::choose (video, noButtons).stop && making.state.progress > 0.41f && making.state.tail == "42%",
                 "making a video shows its progress and is cancelled on pages without a cancel button");
 
-        expect (! statusjobs::choose ({}, "kit").job.has_value(), "nothing running shows no lamp");
+        expect (! statusjobs::choose ({}, noButtons).job.has_value(), "nothing running shows no lamp");
     }
 
     //==============================================================================
@@ -157,15 +160,17 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
             const auto overlaps = headerOverlaps (parts, size.x);
             const auto label = juce::String (size.x) + "x" + juce::String (size.y);
 
-            const auto sliderLength = parts.slider.getWidth() - (parts.valueBox ? 44 : 0);
+            const auto sliderLength = parts.slider.getWidth() - (parts.valueBox ? MasterGainSlider::valueBoxWidth : 0);
             expect (overlaps.isEmpty(), label + ": the header parts do not overlap" + (overlaps.isEmpty() ? juce::String() : " (" + overlaps + ")"));
             expect (parts.lamp.getWidth() >= 125 && sliderLength >= 64,
                     label + ": the lamp keeps its words, " + juce::String (parts.lamp.getWidth()) + "px, volume slider " + juce::String (sliderLength) + "px"
                         + (parts.valueBox ? juce::String() : ", no volume value") + (parts.tapIcon ? ", tap tempo as an icon" : ""));
 
+            // 가운데에 두되, [■]가 붙어 넓으면 오른쪽 묶음에 groupGap(16)만큼 떨어져 멈춘다 ([■]는 화면이 정한다: ui::Page::canStopJob).
             if (size.x == 1440)
-                expect (std::abs (parts.lamp.getCentreX() - size.x / 2) <= 1 && parts.valueBox && ! parts.tapIcon,
-                        label + ": the lamp sits in the middle and nothing is shortened");
+                expect ((std::abs (parts.lamp.getCentreX() - size.x / 2) <= 1 || parts.lamp.getRight() >= parts.volume.getX() - 17)
+                            && parts.valueBox && ! parts.tapIcon,
+                        label + ": the lamp sits in the middle (or as near as the right group lets it) and nothing is shortened");
         }
 
         // 메트로놈을 꺼도 고른 줄임은 그대로다 (상태 등이 뜨고 져도 같다).

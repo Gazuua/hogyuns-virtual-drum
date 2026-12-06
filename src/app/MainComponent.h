@@ -168,12 +168,17 @@ private:
         std::function<void()> onClick;
         void setClickable (bool shouldClick);
         bool isClickable() const noexcept    { return clickable; }
+
+        /** 자리가 모자라 글이 줄었는지. 줄었으면 툴팁에 전부 적는다. */
+        void setTruncated (bool isTruncated);
         void mouseEnter (const juce::MouseEvent&) override;
         void mouseExit (const juce::MouseEvent&) override;
         void mouseUp (const juce::MouseEvent&) override;
 
     private:
-        bool clickable = true;
+        void updateTooltip();
+
+        bool clickable = true, truncated = false;
     };
 
     Session session;

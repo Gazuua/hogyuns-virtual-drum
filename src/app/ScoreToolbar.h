@@ -45,6 +45,9 @@ public:
     juce::Component& getImportButton() noexcept     { return importButton; }
     juce::Component& getTempoFixButton() noexcept   { return tempoButton; }
 
+    /** 받아 적기를 마칠 [마치기]가 보이는지 (상태 등의 [■]를 붙일지). */
+    bool canFinishRecording() const    { return isVisible() && recordButton.isVisible() && recordButton.isFinishShown(); }
+
     /** 받아 적는 곳 글 (검사용). */
     const scorecontrols::RecordTarget& getRecordTarget() const noexcept    { return target; }
 

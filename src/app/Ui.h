@@ -14,6 +14,8 @@
 #include "Toast.h"
 #include "Widgets.h"
 
+namespace statusjobs { enum class Job; }    // StatusJobs.h
+
 /** 화면 여러 곳에서 함께 쓰는 작은 도우미들. 색과 크기는 Theme.h의 토큰을 쓴다. */
 namespace ui
 {
@@ -46,6 +48,10 @@ public:
         MainComponent는 왼쪽 글(킷 · 키 배열)과 오른쪽 글(솔로/뮤트 · 지연 · CPU) 사이의 자리 전부를 준다 (높이 size::compact 26).
         도구는 자기 resized()에서 그 안에 왼쪽 묶음과 오른쪽 끝 버튼을 스스로 놓는다. 양옆 글이 바뀌면 폭도 바뀐다. 없으면 nullptr. */
     virtual juce::Component* getStatusTools() { return nullptr; }
+
+    /** 돌아가는 일(받아 적기, 녹음, 영상 만들기 ...)을 이 화면에 지금 보이는 버튼으로 멈출 수 있는지.
+        아니면 윗줄 상태 등 끝에 [■]가 붙는다. 배치 편집 · 편집 막대처럼 그 버튼이 숨거나 꺼진 동안에는 false다. */
+    virtual bool canStopJob (statusjobs::Job) const { return false; }
 
     /** 다른 화면으로 넘어간다 ("play", "track" 등 MainComponent의 화면 이름). MainComponent가 채운다. */
     std::function<void (const juce::String& pageName)> showPageNamed;
