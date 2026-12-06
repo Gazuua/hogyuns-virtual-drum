@@ -32,13 +32,16 @@ struct Theme
     juce::Colour background;        // void: 창 바탕과 무대
     juce::Colour edge;              // 윗줄, 반주 줄, 상태 줄
     juce::Colour panel;             // 큰 칸 (킷 목록, 오른쪽 칸)
-    juce::Colour stand;             // 보면대(악보 바탕). 옛 surfaceSunken과 같다
+    juce::Colour stand;             // 보면대(악보 바탕). 무대 2 전의 악보 바탕과 같다
     juce::Colour lip;               // 보면대 아래 턱
     juce::Colour card;              // 칸 안의 카드 (소리, 조절, 샘플)
     juce::Colour field;             // 값 상자, 템포 칸, 콤보, 글 입력 칸, 상태 등
     juce::Colour raised;            // 보조 버튼, 녹음 버튼
-    juce::Colour select;            // 고른 세그먼트, 고른 목록 줄, 메뉴 올림, 켜진 버튼
+    juce::Colour select;            // 고른 목록 줄, 메뉴 올림, 켜진 버튼
     juce::Colour segmentTrack;      // 세그먼트 묶음의 바탕
+    juce::Colour segmentOn;         // 고른 세그먼트 칸 (어두운 테마는 select, light는 흰 알약)
+    juce::Colour segmentOnLine;     // 고른 세그먼트 칸의 테두리 (어두운 테마는 투명)
+    juce::Colour well;              // 오목한 자리: 진행 막대, 그래프, 값 타일의 바탕. 둘레에 line 테두리를 두른다
 
     // 떠 있는 것
     juce::Colour menu;              // 팝업 메뉴, 작은 창(CallOutBox), 창 없는 알림
@@ -65,6 +68,7 @@ struct Theme
     juce::Colour flameText;         // 불빛 위 글자
     juce::Colour ember;             // 불씨: 받아 적기 · 녹음 점, 녹음 계열 상태 등
     juce::Colour emberFill;         // [마치기], 녹음 중 버튼, 확인 창의 위험 동작
+    juce::Colour emberFillInk;      // emberFill 위의 글자와 아이콘
     juce::Colour emberInk;          // 위험 버튼 글자, 녹음 상태 등 글자
     juce::Colour spark;             // 불티: 애매한 음표 칩 · 고리, 알림 테두리 (채움과 테두리)
     juce::Colour dangerFill;        // 위험 버튼 바탕 (어두운 빨강)
@@ -73,6 +77,7 @@ struct Theme
     juce::Colour on;                // 스위치 홈, 체크, 재생 버튼, 고른 마디 선
     juce::Colour onInk;             // on 위의 글자와 아이콘
     juce::Colour switchKnob;        // 꺼진 스위치의 손잡이
+    juce::Colour knob;              // 슬라이더 손잡이
 
     // 쓸 수 없는 것 (알파를 곱하지 않고 이 색으로 그린다)
     juce::Colour disabledFill;
@@ -82,7 +87,7 @@ struct Theme
     // 옛 이름. 새 토큰을 가리킨다 (link()가 채운다). 새 코드는 위 이름을 쓴다.
     juce::Colour surface;           // = panel
     juce::Colour surfaceRaised;     // = raised
-    juce::Colour surfaceSunken;     // = stand (미터, 진행 막대, 그래프 바탕, 악보 바탕)
+    juce::Colour surfaceSunken;     // = well (진행 막대, 그래프 바탕). 악보 바탕은 stand를 바로 쓴다
     juce::Colour track;             // = select: 슬라이더와 진행 막대의 홈
     juce::Colour border;            // = line
     juce::Colour controlOutline;    // 조절 부품의 테두리. 어두운 테마는 투명
@@ -276,7 +281,11 @@ juce::Font fontFor (Text style);
 void drawTextLine (juce::Graphics&, const juce::String& text, juce::Rectangle<int> area,
                    juce::Justification justification = juce::Justification::centredLeft);
 
-/** 여러 줄 글: 낱말 단위로 줄을 바꿔 maxLines 줄까지 그리고, 넘치면 마지막 줄 끝을 줄인다 (가로로 누르지 않는다). */
+/** 글을 줄로 나눈다: 띄어쓰기와 줄바꿈에서만 나누고 낱말 가운데서는 끊지 않는다. 폭보다 긴 낱말은 그 줄 하나를 차지한다
+    (그릴 때 끝을 줄인다). maxLines를 넘는 글은 마지막 줄에 붙인다. 첫 줄의 폭만 따로 줄 수 있다 (firstWidth, 0이면 width). */
+juce::StringArray wrapText (const juce::String& text, const juce::Font& font, int width, int maxLines, int firstWidth = 0);
+
+/** 여러 줄 글: wrapText로 maxLines 줄까지 나눠 그리고, 넘치는 줄은 끝을 줄인다 (가로로 누르지 않는다). */
 void drawTextBlock (juce::Graphics&, const juce::String& text, const juce::Font& font, juce::Colour colour,
                     juce::Rectangle<int> area, juce::Justification justification, int maxLines);
 

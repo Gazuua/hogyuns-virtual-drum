@@ -74,7 +74,7 @@ PlayPage::PlayPage (Session& sessionToUse)
         if (session.isScoreAutoplaying())
             session.stopScore();
         else if (const auto error = session.playScore (session.isTrackOfScore() ? session.getScoreTick() : 0.0); error.isNotEmpty())
-            ui::showMessage (ko ("자동연주를 시작하지 못했습니다"), error);
+            ui::showMessage (ko ("자동연주를 시작하지 못했습니다"), error, ui::NoticeKind::warning);
 
         scorecontrols::updatePlayButton (autoplayButton, session);
     });
@@ -227,7 +227,7 @@ void PlayPage::paint (juce::Graphics& g)
     if (! scoreSheet.isEmpty())
     {
         const auto& t = ui::theme();
-        g.setColour (t.surfaceSunken);
+        g.setColour (t.stand);
         g.fillRoundedRectangle (scoreSheet.toFloat(), t.panelRadius);
     }
 }

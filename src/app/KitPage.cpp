@@ -638,7 +638,7 @@ void KitPage::applySamples (const juce::Array<juce::File>& files, bool append)
 
     if (const auto error = session.getKitDocument().setPadSamples (id, files, append); error.isNotEmpty())
     {
-        ui::showMessage (ko ("샘플을 바꾸지 못했습니다"), error);
+        ui::showMessage (ko ("샘플을 바꾸지 못했습니다"), error, ui::NoticeKind::warning);
         return;
     }
 
@@ -759,7 +759,7 @@ void KitPage::importKit()
                         }
 
                         if (error.isNotEmpty())
-                            ui::showMessage (ko ("킷을 가져오지 못했습니다"), error);
+                            ui::showMessage (ko ("킷을 가져오지 못했습니다"), error, ui::NoticeKind::warning);
                     });
 }
 
@@ -776,13 +776,13 @@ void KitPage::importSfzKit()
 
                         if (result.error.isNotEmpty())
                         {
-                            ui::showMessage (ko ("SFZ를 가져오지 못했습니다"), result.error);
+                            ui::showMessage (ko ("SFZ를 가져오지 못했습니다"), result.error, ui::NoticeKind::warning);
                             return;
                         }
 
                         if (const auto error = session.selectKit (result.kitFolderName); error.isNotEmpty())
                         {
-                            ui::showMessage (ko ("킷을 읽지 못했습니다"), error);
+                            ui::showMessage (ko ("킷을 읽지 못했습니다"), error, ui::NoticeKind::warning);
                             return;
                         }
 
@@ -794,7 +794,7 @@ void KitPage::importSfzKit()
 
                         summary << "\n\n" << ko ("샘플은 원래 자리의 파일을 씁니다. 그 폴더를 옮기면 소리가 나지 않습니다.")
                                 << "\n" << ko ("표준 드럼 번호가 아닌 패드는 키 배열 화면에서 키를 정하세요.");
-                        ui::showMessage (ko ("SFZ를 가져왔습니다"), summary);
+                        ui::showMessage (ko ("SFZ를 가져왔습니다"), summary, ui::NoticeKind::done);
                     });
 }
 
@@ -817,8 +817,9 @@ void KitPage::exportKit()
                         }
 
                         if (error.isNotEmpty())
-                            ui::showMessage (ko ("킷을 내보내지 못했습니다"), error);
+                            ui::showMessage (ko ("킷을 내보내지 못했습니다"), error, ui::NoticeKind::warning);
                         else
-                            ui::showMessage (ko ("킷을 내보냈습니다"), file.withFileExtension ("zip").getFullPathName());
+                            ui::notify (ko ("킷을 내보냈습니다"), ui::NoticeKind::done, ko ("폴더 열기"),
+                                        [zip = file.withFileExtension ("zip")] { zip.revealToUser(); });
                     });
 }

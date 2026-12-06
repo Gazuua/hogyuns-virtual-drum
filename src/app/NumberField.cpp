@@ -63,9 +63,13 @@ void NumberField::paint (juce::Graphics& g)
 {
     if (boxed)
     {
+        // 값 칸: field 면에 테두리 (값 상자와 같다)
         const auto& t = theme();
-        g.setColour (t.surfaceSunken);
-        g.fillRoundedRectangle (getLocalBounds().toFloat(), t.controlRadius);
+        const auto box = getLocalBounds().toFloat();
+        g.setColour (t.field);
+        g.fillRoundedRectangle (box, t.controlRadius);
+        g.setColour (t.dark ? t.line : t.controlOutline);
+        g.drawRoundedRectangle (box.reduced (0.5f), t.controlRadius, 1.0f);
     }
 
     juce::Label::paint (g);

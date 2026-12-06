@@ -21,7 +21,7 @@ enum class NoticeKind
 };
 
 /** 알림을 띄운다. actionText가 있으면 오른쪽에 그 버튼을 달고 누르면 action을 부른다 (예: "자세히", "폴더 열기").
-    알림을 받을 곳(ToastHost)이 없으면(창이 뜨기 전, 도구 실행) 모달 창으로 대신 알린다. */
+    알림을 받을 곳(ToastHost)이 없으면(창이 뜨기 전, 도구 실행) 모달 창으로 대신 알린다. 화면 스레드에서만 부른다. */
 void notify (const juce::String& text, NoticeKind kind = NoticeKind::info,
              const juce::String& actionText = {}, std::function<void()> action = {});
 
@@ -37,7 +37,7 @@ public:
     int getIdealWidth() const;
     bool hasAction() const noexcept    { return action != nullptr; }
 
-    /** 닫힐 때 (시간이 다 됐거나 [×]·동작을 눌렀을 때). */
+    /** 동작 버튼을 눌러 닫힐 때. */
     std::function<void (Toast&)> onDismiss;
 
     void paint (juce::Graphics&) override;
@@ -47,14 +47,15 @@ public:
     NoticeKind kind;
 
 private:
-    juce::TextButton actionButton, closeButton;
+    juce::TextButton actionButton;
     std::function<void()> action;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Toast)
 };
 
 /** 알림들을 담는 곳. MainComponent가 하나를 갖고 맨 위 자식으로 둔다. 자기 크기는 떠 있는 알림들만큼이고
-    (없으면 숨는다) 그 밖의 클릭은 받지 않는다. 연주 화면의 마우스 자리 목록은 이것을 가린 것으로 치지 않는다 (MouseRouter). */
+    (없으면 숨는다) 클릭은 알림의 동작 버튼만 받는다 (알림의 글과 그림자는 아래 부품이 받는다).
+    연주 화면의 마우스 자리 목록은 이것을 가린 것으로 치지 않는다 (MouseRouter). */
 class ToastHost final : public juce::Component,
                         private juce::Timer
 {
@@ -83,6 +84,7 @@ private:
     {
         std::unique_ptr<Toast> toast;
         juce::uint32 shownAt = 0;
+        juce::Image shadow;    // 맨 위 높이의 그림자 그림. 알림의 크기가 바뀔 때만 다시 만든다
     };
 
     juce::OwnedArray<Entry> toasts;

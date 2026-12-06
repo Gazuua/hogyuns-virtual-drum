@@ -20,6 +20,7 @@ void setFlames (Theme& t)
     t.flameText = rgb (0x1c0e02);
     t.ember = rgb (0xff4b3a);
     t.emberFill = rgb (0xd8301e);
+    t.emberFillInk = rgb (0xffffff);
     t.spark = rgb (0xffd43b);
 }
 
@@ -52,6 +53,9 @@ Theme makeMidnight()
     t.raised = rgb (0x202834);
     t.select = rgb (0x2e3846);
     t.segmentTrack = rgb (0x0c1016);
+    t.segmentOn = t.select;
+    t.segmentOnLine = juce::Colours::transparentBlack;
+    t.well = rgb (0x090c11);
 
     t.menu = rgb (0x1c232e);
     t.tip = rgb (0x26303d);
@@ -75,6 +79,7 @@ Theme makeMidnight()
     t.on = rgb (0xe6edf3);
     t.onInk = rgb (0x0e1117);
     t.switchKnob = rgb (0x8792a0);
+    t.knob = t.on;
     t.disabledFill = rgb (0x121821);
     t.disabledText = t.faint;
 
@@ -134,6 +139,9 @@ Theme makeGraphite()
     t.raised = rgb (0x27272c);
     t.select = rgb (0x36363c);
     t.segmentTrack = rgb (0x111113);
+    t.segmentOn = t.select;
+    t.segmentOnLine = juce::Colours::transparentBlack;
+    t.well = rgb (0x0c0c0e);
 
     t.menu = rgb (0x232327);
     t.tip = rgb (0x2e2e33);
@@ -157,6 +165,7 @@ Theme makeGraphite()
     t.on = rgb (0xf1efea);
     t.onInk = rgb (0x161618);
     t.switchKnob = rgb (0x8a898f);
+    t.knob = t.on;
     t.disabledFill = rgb (0x1a1a1d);
     t.disabledText = t.faint;
 
@@ -216,6 +225,9 @@ Theme makeLight()
     t.raised = rgb (0xffffff);
     t.select = rgb (0xe1e5eb);
     t.segmentTrack = rgb (0xe4e7eb);
+    t.segmentOn = rgb (0xffffff);           // 회색 묶음 위의 흰 알약
+    t.segmentOnLine = rgb (0xb8bfc9);
+    t.well = rgb (0xe9ebef);
 
     t.menu = rgb (0xffffff);
     t.tip = rgb (0xffffff);
@@ -239,6 +251,7 @@ Theme makeLight()
     t.on = rgb (0x111827);
     t.onInk = rgb (0xffffff);
     t.switchKnob = rgb (0xffffff);
+    t.knob = rgb (0xffffff);
     t.disabledFill = rgb (0xf1f3f5);
     t.disabledText = rgb (0x7d8795);
 
@@ -312,7 +325,7 @@ void Theme::link()
 {
     surface = panel;
     surfaceRaised = raised;
-    surfaceSunken = stand;
+    surfaceSunken = well;
     track = select;
     border = line;
     selection = select;
@@ -426,6 +439,53 @@ void drawTextLine (juce::Graphics& g, const juce::String& text, juce::Rectangle<
     g.drawFittedText (text, area, justification, 1, 1.0f);
 }
 
+juce::StringArray wrapText (const juce::String& text, const juce::Font& f, int width, int maxLines, int firstWidth)
+{
+    juce::StringArray lines;
+    juce::String current;
+    maxLines = juce::jmax (1, maxLines);
+
+    const auto widthOfLine = [&lines, width, firstWidth] { return lines.isEmpty() && firstWidth > 0 ? firstWidth : width; };
+
+    juce::StringArray paragraphs;
+    paragraphs.addLines (text);
+
+    for (const auto& paragraph : paragraphs)
+    {
+        juce::StringArray words;
+        words.addTokens (paragraph, " ", {});
+        words.removeEmptyStrings();
+
+        for (const auto& word : words)
+        {
+            const auto candidate = current.isEmpty() ? word : current + " " + word;
+
+            if (current.isEmpty() || textWidth (f, candidate) <= widthOfLine())
+            {
+                current = candidate;
+                continue;
+            }
+
+            lines.add (current);
+            current = word;
+        }
+
+        lines.add (current);
+        current = {};
+    }
+
+    lines.removeEmptyStrings();
+
+    // 줄 수를 넘는 글은 마지막 줄에 붙인다 (그릴 때 끝을 줄인다).
+    while (lines.size() > maxLines)
+    {
+        lines.set (maxLines - 1, lines[maxLines - 1] + " " + lines[maxLines]);
+        lines.remove (maxLines);
+    }
+
+    return lines;
+}
+
 void drawTextBlock (juce::Graphics& g, const juce::String& text, const juce::Font& f, juce::Colour colour,
                     juce::Rectangle<int> area, juce::Justification justification, int maxLines)
 {
@@ -439,27 +499,8 @@ void drawTextBlock (juce::Graphics& g, const juce::String& text, const juce::Fon
         return;
     }
 
-    juce::AttributedString attributed;
-    attributed.append (text, f, colour);
-    attributed.setWordWrap (juce::AttributedString::byWord);
-
-    juce::TextLayout layout;
-    layout.createLayout (attributed, static_cast<float> (area.getWidth()));
-
-    // 줄마다 그 줄의 글을 따로 그린다. 남는 글은 마지막 줄에 붙여 끝을 줄인다.
-    juce::StringArray lines;
-
-    for (int i = 0; i < layout.getNumLines(); ++i)
-    {
-        const auto range = layout.getLine (i).stringRange;
-        const auto piece = text.substring (range.getStart(), i == maxLines - 1 ? text.length() : range.getEnd()).trim();
-
-        lines.add (piece);
-
-        if (i == maxLines - 1)
-            break;
-    }
-
+    // 줄마다 그 줄의 글을 따로 그린다. 넘치는 줄(긴 낱말, 남은 글을 붙인 마지막 줄)은 끝을 줄인다.
+    const auto lines = wrapText (text, f, area.getWidth(), maxLines);
     const auto lineHeight = juce::roundToInt (f.getHeight());
     const auto block = juce::Rectangle<int> (area.getWidth(), lineHeight * lines.size()).withY (0);
     auto top = justification.getOnlyVerticalFlags() == juce::Justification::top ? area.getY()

@@ -118,6 +118,16 @@ inline void fillPanel (juce::Graphics& g, juce::Rectangle<float> area)
 
 inline void fillPanel (juce::Graphics& g, juce::Rectangle<int> area)    { fillPanel (g, area.toFloat()); }
 
+/** 오목한 자리(진행 막대, 그래프, 값 타일): well 면에 1px line 테두리를 두른 둥근 네모. 패널과 면 대비가 작아 테두리로 가른다. */
+inline void fillWell (juce::Graphics& g, juce::Rectangle<float> area, float radius)
+{
+    const auto& t = theme();
+    g.setColour (t.well);
+    g.fillRoundedRectangle (area, radius);
+    g.setColour (t.line);
+    g.drawRoundedRectangle (area.reduced (0.5f), radius, 1.0f);
+}
+
 /** 가로 슬라이더: 오른쪽에 값 상자, 더블 클릭하면 기본값으로 돌아간다. */
 inline void setupSlider (juce::Component& parent, juce::Slider& slider, double minimum, double maximum, double step,
                          double defaultValue, const juce::String& suffix = {}, int decimals = 2)
@@ -235,11 +245,12 @@ inline bool isAudioFile (const juce::File& file)
 inline const char* audioFilePatterns()    { return "*.wav;*.flac;*.mp3;*.ogg;*.aif;*.aiff"; }
 
 //==============================================================================
-/** 알린다: 창 없는 알림(ui::notify)에 제목을 띄우고, 내용이 있으면 [자세히]로 그 내용을 창에 연다.
-    제목에 "못"이 들어 있으면(못했습니다, 못 했습니다) 주의 알림이다. 새 코드는 ui::notify를 바로 쓴다. */
-inline void showMessage (const juce::String& title, const juce::String& text)
+/** 알린다: 결과(title, 예: "악보를 만들지 못했습니다")를 창 없는 알림(ui::notify)으로 띄운다. 종류는 부르는 쪽이 정한다.
+    내용(text)이 짧은 한 줄이면 "결과 · 내용"으로 함께 보이고, 길면 [자세히]로 창에 연다.
+    title은 일이 어떻게 됐는지를 적는다 ("MIDI 내보내기" 같은 일 이름만 적지 않는다). */
+inline void showMessage (const juce::String& title, const juce::String& text, NoticeKind kind)
 {
-    const auto kind = title.contains (ko ("못")) ? NoticeKind::warning : NoticeKind::info;
+    JUCE_ASSERT_MESSAGE_THREAD
 
     // 알림을 받을 곳이 없으면(창이 뜨기 전) 전처럼 창에 제목과 내용을 함께 띄운다.
     if (! canNotify())
@@ -252,6 +263,12 @@ inline void showMessage (const juce::String& title, const juce::String& text)
     if (text.isEmpty())
     {
         notify (title, kind);
+        return;
+    }
+
+    if (constexpr auto shortLength = 48; ! text.containsAnyOf ("\r\n") && text.length() <= shortLength)
+    {
+        notify (title + ko (" · ") + text.trimEnd().trimCharactersAtEnd ("."), kind);
         return;
     }
 

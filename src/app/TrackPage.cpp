@@ -22,8 +22,7 @@ void TimingView::paint (juce::Graphics& g)
 {
     const auto& t = ui::theme();
     const auto bounds = getLocalBounds().toFloat();
-    g.setColour (t.surfaceSunken);
-    g.fillRoundedRectangle (bounds, juce::jmin (6.0f, t.controlRadius));
+    ui::fillWell (g, bounds, juce::jmin (6.0f, t.controlRadius));
 
     const auto centreX = bounds.getCentreX();
     const auto toX = [&bounds, centreX] (float ms)
@@ -423,8 +422,13 @@ void TrackPage::refresh()
 
     // 녹화: 누르는 동안 "정지", 영상을 만드는 동안 "취소"
     const auto marking = session.isVideoMarking();
-    videoButton.setButtonText (marking ? ko ("정지") : session.isMakingVideo() ? ko ("취소") : ko ("녹화"));
+    const auto cancelling = ! marking && session.isMakingVideo();
+    videoButton.setButtonText (marking ? ko ("정지") : cancelling ? ko ("취소") : ko ("녹화"));
     videoButton.setToggleState (marking, juce::dontSendNotification);
+
+    // [취소]는 녹음 모양(불씨 점)이 아니라 보조 버튼으로
+    if (const auto kind = cancelling ? ui::ButtonKind::secondary : ui::ButtonKind::record; ui::getButtonKind (videoButton) != kind)
+        ui::setButtonKind (videoButton, kind);
 
     const auto takeRecording = session.isTakeRecording();
     const auto takePlaying = session.isTakePlaying();
@@ -534,7 +538,7 @@ void TrackPage::toggleRecording()
     }
 
     if (const auto error = session.startRecording (recordTrackToggle.getToggleState()); error.isNotEmpty())
-        ui::showMessage (ko ("녹음을 시작하지 못했습니다"), error);
+        ui::showMessage (ko ("녹음을 시작하지 못했습니다"), error, ui::NoticeKind::warning);
 }
 
 void TrackPage::toggleVideo()
@@ -548,7 +552,7 @@ void TrackPage::toggleVideo()
     const auto error = session.isVideoMarking() ? session.endVideoMark() : session.beginVideoMark();
 
     if (error.isNotEmpty())
-        ui::showMessage (ko ("녹화하지 못했습니다"), error);
+        ui::showMessage (ko ("녹화하지 못했습니다"), error, ui::NoticeKind::warning);
 }
 
 void TrackPage::exportMidi()
@@ -562,7 +566,7 @@ void TrackPage::exportMidi()
                     [this] (const juce::File& file)
                     {
                         if (const auto error = session.exportTakeAsMidi (file.withFileExtension ("mid")); error.isNotEmpty())
-                            ui::showMessage (ko ("내보내지 못했습니다"), error);
+                            ui::showMessage (ko ("MIDI로 내보내지 못했습니다"), error, ui::NoticeKind::warning);
                     });
 }
 
@@ -572,8 +576,11 @@ void TrackPage::importMidi()
                     juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                     [this] (const juce::File& file)
                     {
-                        if (const auto message = session.importTakeFromMidi (file); message.isNotEmpty())
-                            ui::showMessage (ko ("MIDI 불러오기"), message);
+                        auto imported = false;
+
+                        if (const auto message = session.importTakeFromMidi (file, &imported); message.isNotEmpty())
+                            ui::showMessage (imported ? ko ("MIDI를 불러왔습니다") : ko ("MIDI를 불러오지 못했습니다"), message,
+                                             imported ? ui::NoticeKind::done : ui::NoticeKind::warning);
                     });
 }
 

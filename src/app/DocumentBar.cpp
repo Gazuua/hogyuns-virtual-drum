@@ -37,7 +37,7 @@ DocumentBar::DocumentBar (Source sourceToUse)
         if (const auto error = source.select (entries[combo.getSelectedItemIndex()]); error.isNotEmpty())
         {
             refresh();    // 목록을 지금 쓰는 것으로 되돌린다
-            ui::showMessage (asObject (source.noun) + ko (" 읽지 못했습니다"), error);
+            ui::showMessage (asObject (source.noun) + ko (" 읽지 못했습니다"), error, ui::NoticeKind::warning);
         }
     });
 
@@ -56,7 +56,7 @@ DocumentBar::DocumentBar (Source sourceToUse)
                 return;
 
             if (const auto error = source.restore (backup); error.isNotEmpty())
-                ui::showMessage (ko ("되돌리지 못했습니다"), error);
+                ui::showMessage (ko ("되돌리지 못했습니다"), error, ui::NoticeKind::warning);
         });
     });
     restoreButton.setTooltip (ko ("고치기 전 상태로 되돌립니다"));
@@ -170,7 +170,7 @@ void DocumentBar::duplicate()
                        [this] (juce::String name)
                        {
                            if (const auto error = source.duplicate (name); error.isNotEmpty())
-                               ui::showMessage (asObject (source.noun) + ko (" 복제하지 못했습니다"), error);
+                               ui::showMessage (asObject (source.noun) + ko (" 복제하지 못했습니다"), error, ui::NoticeKind::warning);
                        },
                        ko ("복제"));
 }

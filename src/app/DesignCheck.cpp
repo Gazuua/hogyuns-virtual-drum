@@ -31,7 +31,7 @@ bool checkDesign (MainComponent& main, juce::String& report)
     {
         const auto t = ui::makeTheme (id);
         const juce::Colour tokens[] = { t.background, t.edge, t.panel, t.stand, t.lip, t.card, t.field, t.raised, t.select, t.segmentTrack,
-                                        t.menu, t.tip, t.tipLine, t.dialog, t.line, t.lineStrong, t.onLine,
+                                        t.segmentOn, t.well, t.emberFillInk, t.knob, t.menu, t.tip, t.tipLine, t.dialog, t.line, t.lineStrong, t.onLine,
                                         t.text, t.quiet, t.muted, t.faint, t.flame, t.flameShade, t.flameText,
                                         t.ember, t.emberFill, t.emberInk, t.spark, t.dangerFill, t.on, t.onInk, t.switchKnob,
                                         t.disabledFill, t.disabledText, t.warning, t.good, t.info,
@@ -42,7 +42,7 @@ bool checkDesign (MainComponent& main, juce::String& report)
             opaque = opaque && colour.isOpaque();
 
         expect (opaque, id + ": every colour token is set");
-        expect (t.surface == t.panel && t.surfaceRaised == t.raised && t.surfaceSunken == t.stand && t.accent == t.flame
+        expect (t.surface == t.panel && t.surfaceRaised == t.raised && t.surfaceSunken == t.well && t.accent == t.flame
                     && t.selection == t.select && t.textMuted == t.muted && t.textFaint == t.faint && t.border == t.line,
                 id + ": the old token names point at the new ones");
         expect (t.flame == juce::Colour (0xffff8c1a) && t.ember == juce::Colour (0xffff4b3a) && t.spark == juce::Colour (0xffffd43b),
@@ -60,7 +60,7 @@ bool checkDesign (MainComponent& main, juce::String& report)
             { t.flameText, t.flame, 4.5f, "text on the primary button" },
             { t.onInk, t.on, 4.5f, "ink on a switched-on mark" },
             { t.emberInk, t.dangerFill, 4.5f, "danger button text" },
-            { juce::Colours::white, t.emberFill, 4.5f, "white on the recording button" },
+            { t.emberFillInk, t.emberFill, 4.5f, "ink on the recording button" },
             { t.warning, t.background, 4.5f, "warning text on the window" },
             { t.warning, t.panel, 4.5f, "warning text on a panel" },
             { t.text, t.menu, 7.0f, "text in a menu" },
@@ -74,6 +74,16 @@ bool checkDesign (MainComponent& main, juce::String& report)
                 weak.add (juce::String (pair.what) + " " + juce::String (ratio, 2));
 
         expect (weak.isEmpty(), id + ": text contrast meets 4.5:1 (7:1 for body text)" + (weak.isEmpty() ? juce::String() : " (" + weak.joinIntoString (", ") + ")"));
+
+        // 면의 경계: 오목한 자리(값 타일, 진행 막대, 그래프)는 패널과 면이 다르고 테두리가 보인다.
+        // 고른 세그먼트 칸은 묶음 바탕과 뚜렷이 다르다 (light는 흰 알약에 테두리).
+        const auto wellOnPanel = ui::contrastRatio (t.well, t.panel), wellLine = ui::contrastRatio (t.line, t.well);
+        expect (wellOnPanel >= 1.08f && wellLine >= 1.15f,
+                id + ": a sunken well stands apart from its panel (face " + juce::String (wellOnPanel, 2) + ", outline " + juce::String (wellLine, 2) + ")");
+
+        const auto segment = ui::contrastRatio (t.segmentOn, t.segmentTrack);
+        expect (segment >= 1.2f && (t.dark || ! t.segmentOnLine.isTransparent()),
+                id + ": the chosen segment stands apart from its track (" + juce::String (segment, 2) + ")");
     }
 
     // 2. 영상 · 드럼 그림 · 악기 · 악보 바탕의 색은 무대 2 전 그대로다 (영상이 바뀌지 않게).
@@ -105,6 +115,13 @@ bool checkDesign (MainComponent& main, juce::String& report)
         juce::Component parent;
         ui::setupLabel (parent, label, ko ("가"), ui::Text::caption);
         expect (label.getMinimumHorizontalScale() == 1.0f, "labels shorten long text instead of squeezing it");
+
+        // 여러 줄 글은 띄어쓰기에서만 나눈다: 한 낱말은 좁아도 끊지 않고(그릴 때 끝을 줄인다), 두 낱말은 두 줄.
+        const auto caption = ui::font (ui::type::caption);
+        const auto oneWord = ui::wrapText (ko ("사이드스틱"), caption, 20, 2);
+        const auto twoWords = ui::wrapText (ko ("하이햇 스플래시"), caption, ui::textWidth (caption, ko ("스플래시")) + 2, 2);
+        expect (oneWord.size() == 1 && oneWord[0] == ko ("사이드스틱") && twoWords.size() == 2 && twoWords[1] == ko ("스플래시"),
+                "text blocks break lines only between words (" + oneWord.joinIntoString ("/") + ", " + twoWords.joinIntoString ("/") + ")");
     }
 
     // 4. 아이콘: 모두 모양이 있고 24 격자 안에 그린다.
@@ -189,9 +206,13 @@ bool checkDesign (MainComponent& main, juce::String& report)
                 "the toast sits just below the header, in the middle");
         expect (! clicksSelf && MouseRouter::visibleScreenArea (play) == before, "the toast does not take the mouse drum's place");
 
-        ui::showMessage (ko ("검사를 못 했습니다"), ko ("자세한 내용"));
-        expect (host.getNumShown() == shownBefore + 2 && juce::Component::getCurrentlyModalComponent() == nullptr,
-                "ui::showMessage is a toast too (details behind its button)");
+        // 짧은 내용은 알림 글에 함께, 긴 내용은 [자세히] 뒤에. 종류는 부르는 쪽이 정한다.
+        ui::showMessage (ko ("검사를 못 했습니다"), ko ("짧은 까닭."), ui::NoticeKind::warning);
+        const auto shortShown = host.getText (host.getNumShown() - 1);
+        ui::showMessage (ko ("검사 결과"), juce::String::repeatedString (ko ("긴 내용 "), 20), ui::NoticeKind::info);
+        expect (host.getNumShown() == juce::jmin (ui::ToastHost::maxShown, shownBefore + 3) && juce::Component::getCurrentlyModalComponent() == nullptr
+                    && shortShown == ko ("검사를 못 했습니다 · 짧은 까닭") && host.getText (host.getNumShown() - 1) == ko ("검사 결과"),
+                "ui::showMessage is a toast too: short details in its text, long ones behind its button");
     }
 
     // 7. 상태 줄 도구와 상태 등 자리

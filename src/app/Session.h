@@ -474,7 +474,8 @@ public:
     double getTakePlaybackSeconds() const noexcept           { return takes.getPlaybackSeconds(); }
 
     juce::String exportTakeAsMidi (const juce::File& file) const;
-    juce::String importTakeFromMidi (const juce::File& file);
+    /** 돌려주는 글은 오류나 덧붙이는 말(건너뛴 노트). 불러왔는지는 imported에. */
+    juce::String importTakeFromMidi (const juce::File& file, bool* imported = nullptr);
 
     //==============================================================================
     // 타이밍: 메트로놈이 켜져 있을 때 타격이 16분음표 격자에서 얼마나 벗어났는지

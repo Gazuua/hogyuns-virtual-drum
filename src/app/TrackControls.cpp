@@ -39,7 +39,7 @@ bool load (Session& session, const juce::File& file)
 
     if (error.isNotEmpty())
     {
-        ui::showMessage (ko ("음악을 열지 못했습니다"), error);
+        ui::showMessage (ko ("음악을 열지 못했습니다"), error, ui::NoticeKind::warning);
         return false;
     }
 
@@ -160,8 +160,11 @@ void TrackBar::paint (juce::Graphics& g)
         g.reduceClipRegion (outline);
     }
 
-    g.setColour (t.surfaceSunken);
+    // 오목한 자리: well 면에 line 테두리 (그 위에 구간 · 지나온 쪽 · 파형을 그린다)
+    g.setColour (t.well);
     g.fillRect (bounds);
+    g.setColour (t.line);
+    g.drawRoundedRectangle (bounds.reduced (0.5f), radius, 1.0f);
 
     if (length <= 0.0)
         return;

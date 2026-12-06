@@ -389,7 +389,7 @@ void DrumApplication::initialise (const juce::String&)
     mainWindow = std::make_unique<MainWindow> (getApplicationName(), options);
 
     if (! foundDataRoot)
-        ui::showMessage (ko ("데이터 폴더 없음"), ko ("킷 폴더(kits/default)를 찾지 못했습니다. 저장소 안의 실행 파일로 켜세요."));
+        ui::showMessage (ko ("데이터 폴더를 찾지 못했습니다"), ko ("킷 폴더(kits/default)를 찾지 못했습니다. 저장소 안의 실행 파일로 켜세요."), ui::NoticeKind::warning);
 }
 
 void DrumApplication::shutdown()

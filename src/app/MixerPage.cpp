@@ -38,20 +38,65 @@ int groupOf (const juce::String& padId)
     }
 }
 
-/** 패드 이름 버튼: 누르면 그 패드를 들어 본다. 오른쪽 위의 작은 ▶가 그것을 알린다. */
+/** 패드 이름 버튼: 누르면 그 패드를 들어 본다. 오른쪽 위의 작은 ▶가 그것을 알린다.
+    이름은 설명 글자로 띄어쓰기에서만 두 줄로 나눈다 (낱말 가운데서 끊지 않는다). 긴 낱말은 한 단계 작게 쓰고,
+    두 줄이면 첫 줄은 ▶ 자리를 비운다. */
 class PreviewButton final : public juce::TextButton
 {
 public:
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
-        juce::TextButton::paintButton (g, highlighted, down);
-
         const auto fill = findColour (juce::TextButton::buttonColourId);
-        const auto tip = juce::Rectangle<float> (4.0f, 6.0f).withPosition (static_cast<float> (getWidth()) - 9.0f, 5.0f);
+        getLookAndFeel().drawButtonBackground (g, *this, fill, highlighted, down);
+
+        const auto& t = ui::theme();
+        const auto ink = isEnabled() ? t.textOn (fill) : t.disabledText;
+
+        constexpr auto tipSpace = 9, tipReserve = 12;    // ▶ 자리, 그 둘레를 띄운 폭
+        const auto tip = juce::Rectangle<float> (4.0f, 6.0f).withPosition (static_cast<float> (getWidth() - tipSpace), 5.0f);
         juce::Path triangle;
         triangle.addTriangle (tip.getTopLeft(), tip.getBottomLeft(), { tip.getRight(), tip.getCentreY() });
-        g.setColour (ui::theme().textOn (fill).withAlpha (highlighted ? 0.9f : 0.5f));
+        g.setColour (ink.withAlpha (highlighted ? 0.9f : 0.5f));
         g.fillPath (triangle);
+
+        const auto area = getLocalBounds().reduced (2, 2);
+        const auto name = getButtonText();
+        auto f = ui::font (ui::type::caption);
+
+        if (longestWord (name, f) > area.getWidth())
+            f = ui::font (ui::type::small);
+
+        const auto lines = ui::wrapText (name, f, area.getWidth(), 2, area.getWidth() - tipReserve);
+        const auto lineHeight = juce::roundToInt (f.getHeight());
+        auto y = area.getCentreY() - lineHeight * lines.size() / 2;
+
+        g.setColour (ink);
+        g.setFont (f);
+
+        for (int i = 0; i < lines.size(); ++i)
+        {
+            auto line = juce::Rectangle<int> (area.getX(), y, area.getWidth(), lineHeight);
+
+            // 두 줄의 첫 줄: 가운데에 두어도 ▶에 닿지 않으면 그대로, 닿으면 ▶ 자리를 빼고 그 안에 둔다.
+            if (i == 0 && lines.size() > 1 && ui::textWidth (f, lines[i]) > area.getWidth() - 2 * tipReserve)
+                line = line.withTrimmedRight (tipReserve);
+
+            ui::drawTextLine (g, lines[i], line, juce::Justification::centred);
+            y += lineHeight;
+        }
+    }
+
+private:
+    static int longestWord (const juce::String& text, const juce::Font& f)
+    {
+        juce::StringArray words;
+        words.addTokens (text, " \n", {});
+        auto widest = 0;
+
+        for (const auto& word : words)
+            widest = juce::jmax (widest, ui::textWidth (f, word));
+
+        return widest;
     }
 };
 
@@ -132,7 +177,7 @@ public:
     Strip (MixerPage& ownerToUse, int padToUse, const juce::String& idToUse, const juce::String& name)
         : pad (padToUse), group (groupOf (idToUse)), owner (ownerToUse), id (idToUse)
     {
-        ui::setupButton (*this, nameButton, twoLines (name), [this] { owner.session.previewPad (pad, 0.9f); });
+        ui::setupButton (*this, nameButton, name, [this] { owner.session.previewPad (pad, 0.9f); });
         nameButton.setColour (juce::TextButton::buttonColourId, ui::theme().padTint (ui::padColour (id)));
         nameButton.setTooltip (name + ko ("  ·  들어 보기"));
 
@@ -251,24 +296,6 @@ public:
         const auto thumb = 7;
         const auto track = area.withTrimmedBottom (18 + thumb).withTrimmedTop (thumb);
         meter.setBounds (track.getCentreX() + 4, track.getY(), 3, track.getHeight());
-    }
-
-    /** 한 줄에 들어가지 않는 이름은 띄어쓰기에서 두 줄로 나눈다 (글자 가운데서 끊기지 않게). */
-    static juce::String twoLines (const juce::String& name)
-    {
-        const auto width = juce::GlyphArrangement::getStringWidth (ui::font (ui::type::body), name);
-
-        if (width <= static_cast<float> (stripWidth - 20) || ! name.containsChar (' '))
-            return name;
-
-        // 가운데에 가장 가까운 띄어쓰기
-        auto best = -1;
-
-        for (int i = 0; i < name.length(); ++i)
-            if (name[i] == ' ' && (best < 0 || std::abs (i - name.length() / 2) < std::abs (best - name.length() / 2)))
-                best = i;
-
-        return name.substring (0, best) + "\n" + name.substring (best + 1);
     }
 
     void mouseEnter (const juce::MouseEvent& event) override    { hovered = event.eventComponent; updateCaptions(); }

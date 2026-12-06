@@ -93,13 +93,13 @@ void toggleRecording (Session& session, double fromTick)
     if (session.isScoreRecording())
     {
         if (const auto error = session.stopScoreRecording(); error.isNotEmpty())
-            ui::showMessage (ko ("악보를 만들지 못했습니다"), error);
+            ui::showMessage (ko ("악보를 만들지 못했습니다"), error, ui::NoticeKind::warning);
 
         return;
     }
 
     if (const auto error = session.startScoreRecording (fromTick); error.isNotEmpty())
-        ui::showMessage (ko ("받아 적기를 시작하지 못했습니다"), error);
+        ui::showMessage (ko ("받아 적기를 시작하지 못했습니다"), error, ui::NoticeKind::warning);
 }
 
 juce::String recordingText (Session& session)

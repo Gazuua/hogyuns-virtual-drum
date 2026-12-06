@@ -367,7 +367,7 @@ void StatusLamp::StopButton::paintButton (juce::Graphics& g, bool highlighted, b
         g.fillEllipse (circle);
     }
 
-    icons::draw (g, Icon::stop, circle.withSizeKeepingCentre (12.0f, 12.0f), recordKind ? juce::Colours::white : t.text);
+    icons::draw (g, Icon::stop, circle.withSizeKeepingCentre (12.0f, 12.0f), recordKind ? t.emberFillInk : t.text);
 }
 
 StatusLamp::StatusLamp()

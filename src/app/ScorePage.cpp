@@ -147,8 +147,8 @@ ScorePage::ScorePage (Session& sessionToUse)
     ui::setupButton (*this, doneButton, ko ("완료"), [this] { setEditing (false); });
     ui::setButtonKind (undoButton, ui::ButtonKind::quiet);
     ui::setButtonKind (redoButton, ui::ButtonKind::quiet);
-    undoButton.setTooltip ("Ctrl+Z");
-    redoButton.setTooltip ("Ctrl+Y");
+    undoButton.setTooltip (ko ("되돌리기 (Ctrl+Z)"));
+    redoButton.setTooltip (ko ("다시 (Ctrl+Y)"));
     copyButton.setTooltip (ko ("고른 마디를 복사합니다 (Ctrl+C). 마디는 줄 위쪽의 번호를 누르거나 끌어 고릅니다"));
     pasteButton.setTooltip (ko ("복사한 마디를 고른 마디부터 넣습니다 (Ctrl+V)"));
     repeatButton.setTooltip (ko ("고른 마디를 바로 뒤에 한 번 더 넣습니다"));
@@ -481,7 +481,7 @@ void ScorePage::togglePlay()
             from = static_cast<double> (first) * static_cast<double> (score->ticksPerBar());
 
     if (const auto error = session.playScore (from); error.isNotEmpty())
-        ui::showMessage (ko ("자동연주를 시작하지 못했습니다"), error);
+        ui::showMessage (ko ("자동연주를 시작하지 못했습니다"), error, ui::NoticeKind::warning);
 }
 
 void ScorePage::toggleRecording()
@@ -587,7 +587,7 @@ void ScorePage::toggleVideo()
         first = 0;
 
     if (const auto error = session.startScoreVideo (first, count); error.isNotEmpty())
-        ui::showMessage (ko ("영상을 만들지 못했습니다"), error);
+        ui::showMessage (ko ("영상을 만들지 못했습니다"), error, ui::NoticeKind::warning);
 
     updateButtons();
 }
@@ -607,7 +607,7 @@ void ScorePage::shiftBarLines (int beats)
 void ScorePage::edit (const std::function<void (hvd::Score&)>& change)
 {
     if (const auto error = session.changeScore (change); error.isNotEmpty())
-        ui::showMessage (ko ("악보를 고치지 못했습니다"), error);
+        ui::showMessage (ko ("악보를 고치지 못했습니다"), error, ui::NoticeKind::warning);
 }
 
 void ScorePage::audition (const std::string& pad, float velocity)
@@ -705,13 +705,13 @@ void ScorePage::shortcutPressed (const juce::KeyPress& key)
 void ScorePage::undo()
 {
     if (const auto error = session.undoScore(); error.isNotEmpty())
-        ui::showMessage (ko ("되돌리지 못했습니다"), error);
+        ui::showMessage (ko ("되돌리지 못했습니다"), error, ui::NoticeKind::warning);
 }
 
 void ScorePage::redo()
 {
     if (const auto error = session.redoScore(); error.isNotEmpty())
-        ui::showMessage (ko ("다시 하지 못했습니다"), error);
+        ui::showMessage (ko ("다시 하지 못했습니다"), error, ui::NoticeKind::warning);
 }
 
 void ScorePage::copyBars()
@@ -1083,7 +1083,7 @@ void ScorePage::importTake (const PracticeTake& take)
     const ui::WaitCursor wait;
 
     if (const auto error = importTakeAsScore (session, take); error.isNotEmpty())
-        ui::showMessage (ko ("악보를 만들지 못했습니다"), error);
+        ui::showMessage (ko ("악보를 만들지 못했습니다"), error, ui::NoticeKind::warning);
 }
 
 const std::vector<PracticeTake>& ScorePage::findRecentTakes()
@@ -1148,7 +1148,7 @@ void ScorePage::promptNewScore()
                                return;
 
                            if (const auto error = session.newScore (name.trim()); error.isNotEmpty())
-                               ui::showMessage (ko ("악보를 만들지 못했습니다"), error);
+                               ui::showMessage (ko ("악보를 만들지 못했습니다"), error, ui::NoticeKind::warning);
                            else
                                setEditing (true);
                        },
@@ -1161,7 +1161,7 @@ void ScorePage::exportMidi()
 
     if (score == nullptr)
     {
-        ui::showMessage (ko ("MIDI 내보내기"), ko ("고른 악보가 없습니다."));
+        ui::notify (ko ("고른 악보가 없습니다"), ui::NoticeKind::warning);
         return;
     }
 
@@ -1178,20 +1178,19 @@ void ScorePage::exportMidi()
                         juce::String note;
 
                         if (const auto error = session.exportScoreAsMidi (file.withFileExtension ("mid"), &note); error.isNotEmpty())
-                            ui::showMessage (ko ("내보내지 못했습니다"), error);
+                            ui::showMessage (ko ("MIDI로 내보내지 못했습니다"), error, ui::NoticeKind::warning);
                         else if (note.isNotEmpty())
-                            ui::showMessage (ko ("MIDI 내보내기"), note);
+                            ui::showMessage (ko ("MIDI로 내보냈습니다"), note, ui::NoticeKind::done);
                     });
 }
 
 void ScorePage::exportSheet (bool asPdf)
 {
     const auto* score = session.getScores().getCurrent();
-    const auto heading = asPdf ? ko ("PDF 내보내기") : ko ("그림 내보내기");
 
     if (score == nullptr)
     {
-        ui::showMessage (heading, ko ("고른 악보가 없습니다."));
+        ui::notify (ko ("고른 악보가 없습니다"), ui::NoticeKind::warning);
         return;
     }
 
@@ -1205,7 +1204,7 @@ void ScorePage::exportSheet (bool asPdf)
                     folder.getChildFile (juce::File::createLegalFileName (label) + "." + extension), "*." + extension,
                     juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                         | juce::FileBrowserComponent::warnAboutOverwriting,
-                    [this, asPdf, heading, extension] (const juce::File& file)
+                    [this, asPdf, extension] (const juce::File& file)
                     {
                         const ui::WaitCursor wait;
                         scoresheet::Result made;
@@ -1214,10 +1213,10 @@ void ScorePage::exportSheet (bool asPdf)
 
                         // 여러 쪽인 그림은 고른 이름에 쪽 번호가 붙은 파일들로 나뉜다.
                         if (error.isNotEmpty())
-                            ui::showMessage (ko ("내보내지 못했습니다"), error);
+                            ui::showMessage (asPdf ? ko ("PDF로 내보내지 못했습니다") : ko ("그림으로 내보내지 못했습니다"), error, ui::NoticeKind::warning);
                         else if (made.files.size() > 1)
-                            ui::showMessage (heading, juce::String (made.files.size()) + ko ("장으로 저장했습니다: ")
-                                                          + made.files.getFirst().getFileName() + " ~ " + made.files.getLast().getFileName());
+                            ui::showMessage (juce::String (made.files.size()) + ko ("장으로 저장했습니다"),
+                                             made.files.getFirst().getFileName() + " ~ " + made.files.getLast().getFileName(), ui::NoticeKind::done);
                     });
 }
 
@@ -1230,9 +1229,9 @@ void ScorePage::importMidi()
                         juce::String note;
 
                         if (const auto error = session.importScoreFromMidi (file, &note); error.isNotEmpty())
-                            ui::showMessage (ko ("들여오지 못했습니다"), error);
+                            ui::showMessage (ko ("MIDI를 가져오지 못했습니다"), error, ui::NoticeKind::warning);
                         else if (note.isNotEmpty())
-                            ui::showMessage (ko ("MIDI 가져오기"), note);
+                            ui::showMessage (ko ("MIDI를 가져왔습니다"), note, ui::NoticeKind::done);
                     });
 }
 
@@ -1245,7 +1244,7 @@ void ScorePage::confirmRemove()
                  [this]
                  {
                      if (const auto error = session.removeScore(); error.isNotEmpty())
-                         ui::showMessage (ko ("악보를 지우지 못했습니다"), error);
+                         ui::showMessage (ko ("악보를 지우지 못했습니다"), error, ui::NoticeKind::warning);
                  },
                  true);
 }
@@ -1253,9 +1252,9 @@ void ScorePage::confirmRemove()
 //==============================================================================
 void ScorePage::paint (juce::Graphics& g)
 {
-    // 악보를 놓은 칸: 오목한 면. 고치는 중에는 강조색 테두리.
+    // 악보를 놓은 칸: 보면대 면. 고치는 중에는 강조색 테두리.
     const auto& t = ui::theme();
-    g.setColour (t.surfaceSunken);
+    g.setColour (t.stand);
     g.fillRoundedRectangle (sheet.toFloat(), t.panelRadius);
 
     if (isEditing())
@@ -1323,19 +1322,45 @@ void ScorePage::resized()
     for (std::size_t i = 0; i < gridButtons.size(); ++i)
         gridButtons[i].setBounds (editBar.removeFromLeft (i == 2 ? 64 : i == 4 ? 60 : 52));
 
+    // 고치기 버튼 여섯: 글자를 다 넣을 자리가 없으면(좁은 창) 아이콘만 둔다. 무엇인지는 툴팁에 있다.
+    struct EditTool { juce::TextButton& button; const char* label; ui::Icon icon; int width; };
+    const EditTool editTools[] = { { undoButton, "되돌리기", ui::Icon::undo, 76 }, { redoButton, "다시", ui::Icon::redo, 52 },
+                                   { copyButton, "복사", ui::Icon::copy, 64 }, { pasteButton, "붙이기", ui::Icon::paste, 64 },
+                                   { repeatButton, "되풀이", ui::Icon::repeat, 64 }, { clearButton, "비우기", ui::Icon::clear, 64 } };
+    constexpr auto barsWidth = 56;
+    auto withText = 2 * ui::space::large + (ui::space::large - ui::space::tight) + barsWidth;
+
+    for (int i = 0; i < 6; ++i)
+        withText += editTools[i].width + (i >= 2 ? ui::space::tight : 0);
+
+    const auto iconsOnly = editBar.getWidth() < withText;
+
+    for (const auto& tool : editTools)
+    {
+        if (const auto text = iconsOnly ? juce::String() : ko (tool.label); tool.button.getButtonText() != text)
+            tool.button.setButtonText (text);
+
+        if (iconsOnly)
+            ui::setButtonIcon (tool.button, tool.icon);
+        else
+            ui::clearButtonIcon (tool.button);
+    }
+
+    const auto widthOf = [iconsOnly] (const EditTool& tool) { return iconsOnly ? ui::size::control : tool.width; };
+
     editBar.removeFromLeft (ui::space::large);
-    undoButton.setBounds (editBar.removeFromLeft (76));
-    redoButton.setBounds (editBar.removeFromLeft (52));
+    undoButton.setBounds (editBar.removeFromLeft (widthOf (editTools[0])));
+    redoButton.setBounds (editBar.removeFromLeft (widthOf (editTools[1])));
     editBar.removeFromLeft (ui::space::large);
 
-    for (auto* button : { &copyButton, &pasteButton, &repeatButton, &clearButton })
+    for (int i = 2; i < 6; ++i)
     {
-        button->setBounds (editBar.removeFromLeft (64));
+        editTools[i].button.setBounds (editBar.removeFromLeft (widthOf (editTools[i])));
         editBar.removeFromLeft (ui::space::tight);
     }
 
     editBar.removeFromLeft (ui::space::large - ui::space::tight);
-    barsButton.setBounds (editBar.removeFromLeft (56));
+    barsButton.setBounds (editBar.removeFromLeft (barsWidth));
 
     // 아래 줄: 반주 (연주 화면과 같은 자리)
     trackStrip.setBounds (area.removeFromBottom (48).removeFromTop (ui::space::control));

@@ -194,8 +194,7 @@ void NoticeBand::paint (juce::Graphics& g)
     const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
     const auto radius = t.radius.chip;
 
-    // 내용 위에 떠 있으므로 불투명한 면에 불티를 살짝 섞고 불티 테두리를 두른다.
-    t.elevation.floating.drawForRectangle (g, getLocalBounds().reduced (6));
+    // 불투명한 면에 불티를 살짝 섞고 불티 테두리를 두른다.
     g.setColour (t.field.interpolatedWith (t.spark, t.dark ? 0.08f : 0.12f));
     g.fillRoundedRectangle (bounds, radius);
     g.setColour (t.spark.withAlpha (t.dark ? 0.35f : 0.8f));
@@ -849,7 +848,7 @@ void MainComponent::timerCallback()
 
         // 받아 적기가 저절로 끝났는데(곡이 끝남) 악보를 만들지 못했으면 어느 화면에서든 알린다.
         if (const auto message = session.takeRecordingMessage(); message.isNotEmpty())
-            ui::showMessage (ko ("악보를 만들지 못했습니다"), message);
+            ui::showMessage (ko ("악보를 만들지 못했습니다"), message, ui::NoticeKind::warning);
     }
 
     // 창이 다시 만들어져 핸들이 바뀌는 경우에 대비해 주기적으로 맞춰 둔다.

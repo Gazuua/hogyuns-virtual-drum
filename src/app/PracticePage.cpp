@@ -21,7 +21,6 @@ constexpr std::size_t maxFitHits = 8000;    // 곡의 박 격자를 찾을 때 �
 
 // 자료를 나타내는 색은 하나만 쓴다. 악기의 색은 이름 옆의 점에만 쓴다 (빨강과 초록이 "나쁨/좋음"으로 읽히지 않게).
 juce::Colour markColour()    { return ui::theme().info; }
-juce::Colour tileColour()    { return ui::theme().surfaceSunken; }
 juce::Colour zeroLine()      { return ui::theme().textFaint; }
 
 struct GroupInfo
@@ -208,8 +207,7 @@ float FlowChart::yOf (float offsetMs) const
 void FlowChart::paint (juce::Graphics& g)
 {
     const auto plot = plotArea();
-    g.setColour (tileColour());
-    g.fillRoundedRectangle (plot, 4.0f);
+    ui::fillWell (g, plot, 4.0f);
 
     if (points.empty())
         return;
@@ -600,8 +598,7 @@ void PracticePage::paint (juce::Graphics& g)
         auto area = tilesArea.removeFromLeft (tileWidth);
         tilesArea.removeFromLeft (ui::space::small);
 
-        g.setColour (tileColour());
-        g.fillRoundedRectangle (area.toFloat(), juce::jmin (8.0f, ui::theme().controlRadius));
+        ui::fillWell (g, area.toFloat(), juce::jmin (8.0f, ui::theme().controlRadius));
         area = area.reduced (ui::space::medium, ui::space::small);
 
         // 윗줄: 무엇인지. 가운데: 값. 아랫줄: 덧붙이는 말 (좁은 창에서도 글자가 겹치지 않게 줄을 나눈다).
@@ -1021,7 +1018,7 @@ void PracticePage::makeScore()
 
     if (const auto error = importTakeAsScore (session, rows[static_cast<std::size_t> (shown)].take); error.isNotEmpty())
     {
-        ui::showMessage (ko ("악보를 만들지 못했습니다"), error);
+        ui::showMessage (ko ("악보를 만들지 못했습니다"), error, ui::NoticeKind::warning);
         return;
     }
 
@@ -1049,7 +1046,7 @@ void PracticePage::toggleVideo()
     {
         if (! logRangeOf (take, from, to, start, end))
         {
-            ui::showMessage (ko ("영상을 만들지 못했습니다"), ko ("고른 구간에 친 것이 없습니다."));
+            ui::showMessage (ko ("영상을 만들지 못했습니다"), ko ("고른 구간에 친 것이 없습니다."), ui::NoticeKind::warning);
             return;
         }
 
@@ -1059,7 +1056,7 @@ void PracticePage::toggleVideo()
     const auto error = session.startVideo (take.logFile, start, end, take.getTitle());
 
     if (error.isNotEmpty())
-        ui::showMessage (ko ("영상을 만들지 못했습니다"), error);
+        ui::showMessage (ko ("영상을 만들지 못했습니다"), error, ui::NoticeKind::warning);
 }
 
 void PracticePage::practiceSection (const hvd::PracticeSection& section)
@@ -1074,7 +1071,7 @@ void PracticePage::practiceSection (const hvd::PracticeSection& section)
 
     if (! file.existsAsFile())
     {
-        ui::showMessage (ko ("곡을 열지 못했습니다"), ko ("파일이 없습니다: ") + file.getFileName());
+        ui::showMessage (ko ("곡을 열지 못했습니다"), ko ("파일이 없습니다: ") + file.getFileName(), ui::NoticeKind::warning);
         return;
     }
 

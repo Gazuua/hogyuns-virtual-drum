@@ -96,18 +96,18 @@ ButtonColours coloursFor (const juce::Button& button)
     switch (kind)
     {
         case ButtonKind::primary:      return { t.flame, t.flameText, none, t.flameText };
-        case ButtonKind::destroy:      return { t.emberFill, juce::Colours::white, none, juce::Colours::white };
-        case ButtonKind::recording:    return { t.emberFill, juce::Colours::white, none, juce::Colours::white };
+        case ButtonKind::destroy:      return { t.emberFill, t.emberFillInk, none, t.emberFillInk };
+        case ButtonKind::recording:    return { t.emberFill, t.emberFillInk, none, t.emberFillInk };
 
         case ButtonKind::record:
             if (on)
-                return { t.emberFill, juce::Colours::white, none, juce::Colours::white };
+                return { t.emberFill, t.emberFillInk, none, t.emberFillInk };
 
             return { t.raised, t.text, t.controlOutline, t.ember };
 
         case ButtonKind::danger:
             if (on)
-                return { t.emberFill, juce::Colours::white, none, juce::Colours::white };
+                return { t.emberFill, t.emberFillInk, none, t.emberFillInk };
 
             return { t.dangerFill, t.emberInk, none, t.emberInk };
 
@@ -387,7 +387,7 @@ void LookAndFeel::applyTheme()
     // 슬라이더: 채움은 중성색 (불빛은 '지금'에만 쓴다)
     set (juce::Slider::backgroundColourId, t.select);
     set (juce::Slider::trackColourId, t.quiet);
-    set (juce::Slider::thumbColourId, t.dark ? t.on : juce::Colours::white);
+    set (juce::Slider::thumbColourId, t.knob);
     set (juce::Slider::rotarySliderFillColourId, t.quiet);
     set (juce::Slider::rotarySliderOutlineColourId, t.select);
     set (juce::Slider::textBoxTextColourId, t.text);
@@ -431,7 +431,7 @@ void LookAndFeel::applyTheme()
     set (juce::GroupComponent::outlineColourId, t.line);
     set (juce::GroupComponent::textColourId, t.muted);
 
-    set (juce::ProgressBar::backgroundColourId, t.stand);
+    set (juce::ProgressBar::backgroundColourId, t.well);
     set (juce::ProgressBar::foregroundColourId, t.quiet);
 }
 
@@ -584,8 +584,15 @@ void LookAndFeel::drawSegment (juce::Graphics& g, juce::Button& button, bool hig
 
     if (button.getToggleState())
     {
-        g.setColour (button.isEnabled() ? t.select : t.disabledFill);
+        // 고른 칸: 어두운 테마는 회색 면, light는 회색 묶음 위의 흰 알약과 테두리
+        g.setColour (button.isEnabled() ? t.segmentOn : t.disabledFill);
         g.fillRoundedRectangle (pill, pillRadius);
+
+        if (button.isEnabled() && ! t.segmentOnLine.isTransparent())
+        {
+            g.setColour (t.segmentOnLine);
+            g.drawRoundedRectangle (pill.reduced (0.5f), pillRadius, 1.0f);
+        }
     }
     else if (button.isEnabled() && (highlighted || down))
     {
@@ -754,7 +761,7 @@ void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, 
 
     g.setColour (t.background.withAlpha (t.dark ? 0.7f : 0.5f));
     g.fillEllipse (knob.expanded (2.5f));
-    g.setColour (juce::Colours::black.withAlpha (t.dark ? 0.45f : 0.18f));
+    g.setColour (t.shadow.withAlpha (t.dark ? 0.45f : 0.18f));
     g.fillEllipse (knob.translated (0.0f, 1.0f));
     g.setColour (enabled ? slider.findColour (juce::Slider::thumbColourId) : t.disabledText);
     g.fillEllipse (knob);
@@ -1120,7 +1127,7 @@ void LookAndFeel::drawAlertBox (juce::Graphics& g, juce::AlertWindow& alert, con
 
     juce::ignoreUnused (textArea);
     g.setColour (alert.findColour (juce::AlertWindow::textColourId));
-    const auto text = juce::Rectangle<int> (1 + iconSpaceUsed, 30, alert.getWidth() - 2, alert.getHeight() - getAlertWindowButtonHeight() - 20);
+    const auto text = juce::Rectangle<int> (1 + iconSpaceUsed, 30, alert.getWidth() - 2 - iconSpaceUsed, alert.getHeight() - getAlertWindowButtonHeight() - 20);
     textLayout.draw (g, text.toFloat());
 }
 
@@ -1140,7 +1147,7 @@ void LookAndFeel::drawCallOutBoxBackground (juce::CallOutBox& box, juce::Graphic
         t.elevation.top.drawForPath (shadowGraphics, path);
     }
 
-    g.setColour (juce::Colours::black);
+    g.setOpacity (1.0f);
     g.drawImageAt (cachedImage, 0, 0);
 
     g.setColour (t.menu);

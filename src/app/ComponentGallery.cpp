@@ -312,6 +312,10 @@ public:
             autoplay.setBounds (x1 + 16, 248, autoplay.getIdealWidth(), ui::size::control);
             videoSplit.setBounds (autoplay.getRight() + 12, 248, videoSplit.getIdealWidth(), ui::size::control);
             recordSplit.setBounds (videoSplit.getRight() + 12, 248, recordSplit.getIdealWidth(), ui::size::control);
+
+            // 칸을 넘으면 윗줄(아이콘 버튼 줄)의 오른쪽 끝으로
+            if (recordSplit.getRight() > x1 + 432)
+                recordSplit.setBounds (x1 + 432 - recordSplit.getIdealWidth(), 192, recordSplit.getIdealWidth(), ui::size::control);
         }
 
         // 3. 켜고 끄기

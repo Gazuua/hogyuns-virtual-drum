@@ -336,8 +336,11 @@ juce::String Session::exportTakeAsMidi (const juce::File& file) const
     return takes.exportMidi (file, *shownKit, engine.getTempo());
 }
 
-juce::String Session::importTakeFromMidi (const juce::File& file)
+juce::String Session::importTakeFromMidi (const juce::File& file, bool* importedOut)
 {
+    if (importedOut != nullptr)
+        *importedOut = false;
+
     if (shownKit == nullptr)
         return ko ("킷이 없습니다");
 
@@ -347,6 +350,9 @@ juce::String Session::importTakeFromMidi (const juce::File& file)
 
     if (imported)
         sendChangeMessage();
+
+    if (importedOut != nullptr)
+        *importedOut = imported;
 
     return message;
 }

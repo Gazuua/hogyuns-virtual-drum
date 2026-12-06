@@ -18,14 +18,9 @@ juce::Array<ToastHost*>& hosts()
     return list;
 }
 
-constexpr int shadowMargin = 28;
+constexpr int shadowMargin = 48;    // 맨 위 높이의 그림자(흐림 32, 아래로 14)가 들어갈 둘레
 constexpr int gapBetween = 8;
 constexpr float fadeSeconds = 0.4f;
-
-juce::DropShadow toastShadow()
-{
-    return juce::DropShadow (juce::Colours::black.withAlpha (theme().dark ? 0.5f : 0.16f), 24, { 0, 10 });
-}
 
 } // namespace
 
@@ -36,6 +31,8 @@ bool canNotify()
 
 void notify (const juce::String& text, NoticeKind kind, const juce::String& actionText, std::function<void()> action)
 {
+    JUCE_ASSERT_MESSAGE_THREAD
+
     if (! hosts().isEmpty())
     {
         hosts().getLast()->show (text, kind, actionText, std::move (action));
@@ -54,8 +51,8 @@ Toast::Toast (const juce::String& textToShow, NoticeKind kindToUse, const juce::
     setWantsKeyboardFocus (false);
     setMouseClickGrabsKeyboardFocus (false);
 
-    // 동작이 없는 알림은 누르기를 받지 않는다 (아래의 부품이 그대로 받는다).
-    setInterceptsMouseClicks (action != nullptr, action != nullptr);
+    // 알림의 글은 누르기를 받지 않는다 (아래의 부품이 그대로 받는다). 동작 버튼만 받는다.
+    setInterceptsMouseClicks (false, action != nullptr);
 
     if (action != nullptr)
     {
@@ -158,15 +155,24 @@ void ToastHost::setAnchor (juce::Point<int> topCentre, int widthLimit)
 
 void ToastHost::show (const juce::String& text, NoticeKind kind, const juce::String& actionText, std::function<void()> action)
 {
-    // 같은 글이 이미 떠 있으면 시간만 늘린다.
-    for (auto* entry : toasts)
+    // 같은 글이 이미 떠 있으면: 둘 다 동작이 없으면 시간만 늘린다. 동작이 있으면 새것으로 바꾼다
+    // (같은 제목의 다른 실패가 오면 [자세히]가 새 내용을 열게).
+    for (int i = 0; i < toasts.size(); ++i)
     {
-        if (entry->toast->text == text)
+        auto& entry = *toasts[i];
+
+        if (entry.toast->text != text)
+            continue;
+
+        if (action == nullptr && ! entry.toast->hasAction())
         {
-            entry->shownAt = juce::Time::getMillisecondCounter();
-            entry->toast->setAlpha (1.0f);
+            entry.shownAt = juce::Time::getMillisecondCounter();
+            entry.toast->setAlpha (1.0f);
             return;
         }
+
+        toasts.remove (i);
+        break;
     }
 
     while (toasts.size() >= maxShown)
@@ -244,16 +250,24 @@ void ToastHost::layout()
 
 void ToastHost::paint (juce::Graphics& g)
 {
-    // 맨 위 높이의 그림자 (알림마다, 사라지는 동안 함께 옅어진다)
+    // 맨 위 높이의 그림자 (알림마다, 사라지는 동안 함께 옅어진다). 흐림 계산은 무거워 그림으로 만들어 두고 크기가 바뀔 때만 다시 만든다.
     for (auto* entry : toasts)
     {
         const auto& toast = *entry->toast;
-        auto shadow = toastShadow();
-        shadow.colour = shadow.colour.withMultipliedAlpha (toast.getAlpha());
+        const auto area = toast.getBounds();
+        const auto wanted = area.expanded (shadowMargin).withZeroOrigin();
 
-        juce::Path shape;
-        shape.addRoundedRectangle (toast.getBounds().toFloat(), static_cast<float> (toast.getHeight()) * 0.5f);
-        shadow.drawForPath (g, shape);
+        if (entry->shadow.isNull() || entry->shadow.getBounds() != wanted)
+        {
+            entry->shadow = juce::Image (juce::Image::ARGB, wanted.getWidth(), wanted.getHeight(), true);
+            juce::Graphics shadowGraphics (entry->shadow);
+            juce::Path shape;
+            shape.addRoundedRectangle (area.withPosition (shadowMargin, shadowMargin).toFloat(), static_cast<float> (area.getHeight()) * 0.5f);
+            theme().elevation.top.drawForPath (shadowGraphics, shape);
+        }
+
+        g.setOpacity (toast.getAlpha());
+        g.drawImageAt (entry->shadow, area.getX() - shadowMargin, area.getY() - shadowMargin);
     }
 }
 
@@ -266,8 +280,9 @@ void ToastHost::timerCallback()
     {
         auto& entry = *toasts[i];
 
-        // 마우스를 올려 둔 동작 알림은 기다린다.
-        if (entry.toast->hasAction() && entry.toast->isMouseOver (true))
+        // 마우스를 올려 둔 동작 알림은 기다린다 (알림의 글은 누르기를 받지 않으므로 자리로 본다).
+        if (entry.toast->hasAction() && entry.toast->isShowing()
+            && entry.toast->getScreenBounds().contains (juce::Desktop::getMousePosition()))
         {
             entry.shownAt = now;
             entry.toast->setAlpha (1.0f);

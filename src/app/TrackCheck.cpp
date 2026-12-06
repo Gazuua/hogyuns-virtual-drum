@@ -563,12 +563,12 @@ bool checkTrackWaveform (const juce::File& temp, juce::String& report)
         bar.setState (0.0, 6.0, 0.0, 0.0, false);
         auto image = bar.createComponentSnapshot (bar.getLocalBounds(), true, 1.0f);
 
-        const auto drawnIn = [&image] (int x)    // 그 세로줄에서 바탕과 다른 화소의 수
+        const auto drawnIn = [&image] (int x)    // 그 세로줄에서 바탕과 다른 화소의 수 (위아래 테두리 한 줄씩은 빼고)
         {
             auto count = 0;
 
-            for (int y = 0; y < image.getHeight(); ++y)
-                count += image.getPixelAt (x, y) != ui::theme().surfaceSunken ? 1 : 0;
+            for (int y = 1; y < image.getHeight() - 1; ++y)
+                count += image.getPixelAt (x, y) != ui::theme().well ? 1 : 0;
 
             return count;
         };
@@ -577,7 +577,7 @@ bool checkTrackWaveform (const juce::File& temp, juce::String& report)
         report << "bar columns drawn: quiet " << quiet << ", loud " << loud << ", silent " << silent << " of " << image.getHeight() << " px\n";
         expect (bar.hasWaveform() && loud > 40 && quiet < loud / 4 && quiet >= silent && silent >= 1,
                 "the progress bar draws the waveform taller where the track is louder");
-        expect (session.isTrackOfScore() && drawnIn (50) == image.getHeight(), "the bar lines of the song's score are drawn over it");
+        expect (session.isTrackOfScore() && drawnIn (50) == image.getHeight() - 2, "the bar lines of the song's score are drawn over it");
 
         bar.setState (3.0, 6.0, 0.0, 0.0, false);
         image = bar.createComponentSnapshot (bar.getLocalBounds(), true, 1.0f);
