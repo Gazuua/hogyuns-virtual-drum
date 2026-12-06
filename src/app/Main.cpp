@@ -321,7 +321,7 @@ void DrumApplication::initialise (const juce::String&)
     // --size <가로x세로>는 창 크기(기본 1120x760, 가장 작은 창은 1000x680).
     // --state <상태,상태>는 찍기 전에 만들 화면 상태다: tiles(연주 화면 타일 보기), edit(연주 화면의 배치 편집, 악보 화면의 편집), notice(문제 띠 한 줄), drumless(반주 화면의 [드럼 빼기]),
     // hover(악보를 고치는 중에 마우스를 빈 칸에 올린 모습), loop(--track의 곡에 구간 반복), toast(창 없는 알림 하나), lamp(윗줄 상태 등: 받아 적는 중과 하나 더), countin(상태 등: 한 마디 세는 중), making(상태 등: 영상 만드는 중),
-    // settings · shortcuts(메인 화면 대신 설정 창의 소리 장치 칸 · 단축키 칸).
+    // metronome(메트로놈 켬), settings · shortcuts(메인 화면 대신 설정 창의 소리 장치 칸 · 단축키 칸).
     // --page components는 무대 2 부품 모음이다 (세션 없이 그린다).
     // --score <demo|악보 파일>은 그 악보를 고른다. demo는 보기 악보이고 --track의 곡에 이어진다. 악보 파일은 사본을 쓰고,
     // --track을 주지 않으면 그 악보의 곡을 연다. 주지 않으면 악보가 없는 화면이다 (사용자의 악보 폴더는 읽지 않는다).

@@ -305,6 +305,8 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
             done = (headless->getSession().setDrumless (true), true);    // --track으로 준 곡의 드럼 뺀 반주로 바꾼다 (없으면 만들기 시작한다)
         else if (state == "toast")
             done = (ui::notify (ko ("킷을 읽지 못해 지금 킷으로 계속합니다"), ui::NoticeKind::warning, ko ("자세히"), [] {}), true);    // 창 없는 알림 하나
+        else if (state == "metronome")
+            done = (headless->getSession().getEngine().setMetronomeOn (true), true);    // 윗줄 메트로놈 칩이 켜진 모습 (박 점)
         else if (state == "settings" || state == "shortcuts")
             done = (screenshotSettingsTab = state == "settings" ? 0 : 2, true);    // 설정 창의 소리 장치 칸 / 단축키 칸
         else if (state == "lamp" || state == "countin" || state == "making")

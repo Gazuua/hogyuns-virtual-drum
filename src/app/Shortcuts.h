@@ -27,6 +27,11 @@ enum class Action
 /** 이 키가 단축키이면 그 동작. 키 배열이 그 키를 쓰면 비어 있다. */
 std::optional<Action> actionOf (const juce::KeyPress&, const hvd::Mapping*);
 
+/** 화면이 받는 이동 키(방향키, PageUp · PageDown, Home · End, Enter, Delete, Insert)가 지금 키 배열의 드럼 키인지.
+    드럼 키이면 그 키는 연주되므로 화면의 단축키로 쓰지 않는다 (MainComponent가 화면에 넘기지 않는다).
+    숫자판의 키(NumLock을 끈 4 · 6 등)도 같은 키로 온다. Ctrl · Alt를 누른 키는 보지 않는다 (false). */
+bool isDrumKey (const juce::KeyPress&, const hvd::Mapping*);
+
 /** 동작에 쓸 수 있는 키의 이름들 ("F3", "Ctrl+Space"). 키 배열이 쓰는 키는 빠진다. */
 juce::StringArray keysOf (Action, const hvd::Mapping*);
 

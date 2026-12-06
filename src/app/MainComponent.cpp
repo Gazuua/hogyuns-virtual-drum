@@ -1026,7 +1026,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         }
     }
 
-    page.shortcutPressed (key);
+    // 화면이 받는 이동 키(방향키, PageUp 등)가 드럼 키이면 화면에 넘기지 않는다 (치는 순간 곡이 옮겨지지 않게).
+    if (! shortcuts::isDrumKey (key, mapping.get()))
+        page.shortcutPressed (key);
 
     // 연주 키는 입력 스레드가 직접 받는다. 여기서는 키가 다른 곳으로 흘러가
     // 포커스가 옮겨지거나 경고음이 나지 않도록 모두 삼킨다.

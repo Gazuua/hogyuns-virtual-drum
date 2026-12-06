@@ -32,7 +32,7 @@ const std::vector<KeyDef>& keyDefs()
         { Action::playPause, "Ctrl+Space", juce::KeyPress::spaceKey, true, { spaceCode, leftControl, rightControl } },
         { Action::playPause, ko ("미디어 재생 키"), juce::KeyPress::playKey, false, {} },
         { Action::toStart, "F4", juce::KeyPress::F4Key, false, { f4Code } },
-        { Action::toStart, "Home", juce::KeyPress::homeKey, false, { homeCode } },
+        { Action::toStart, "Home", juce::KeyPress::homeKey, false, { homeCode, 0x47 } },    // 숫자판 7(NumLock 끔)도 Home으로 온다
         { Action::soundOff, "Esc", juce::KeyPress::escapeKey, false, { escapeCode } },
     };
 
@@ -91,6 +91,29 @@ bool anyUsed (const hvd::Mapping* mapping, std::initializer_list<hvd::KeyCode> c
 }
 
 } // namespace
+
+bool isDrumKey (const juce::KeyPress& key, const hvd::Mapping* mapping)
+{
+    if (mapping == nullptr || key.getModifiers().isCtrlDown() || key.getModifiers().isAltDown())
+        return false;
+
+    // JUCE의 키 → 물리 키 (확장 키, 숫자판의 같은 자리)
+    struct Pair { int keyCode; hvd::KeyCode extended, numpad; };
+    const Pair pairs[] = {
+        { juce::KeyPress::leftKey, 0x14b, 0x4b },     { juce::KeyPress::rightKey, 0x14d, 0x4d },
+        { juce::KeyPress::upKey, 0x148, 0x48 },       { juce::KeyPress::downKey, 0x150, 0x50 },
+        { juce::KeyPress::pageUpKey, 0x149, 0x49 },   { juce::KeyPress::pageDownKey, 0x151, 0x51 },
+        { juce::KeyPress::homeKey, 0x147, 0x47 },     { juce::KeyPress::endKey, 0x14f, 0x4f },
+        { juce::KeyPress::deleteKey, 0x153, 0x53 },   { juce::KeyPress::insertKey, 0x152, 0x52 },
+        { juce::KeyPress::returnKey, 0x1c, 0x11c },
+    };
+
+    for (const auto& pair : pairs)
+        if (key.getKeyCode() == pair.keyCode)
+            return usedByKeymap (mapping, pair.extended) || usedByKeymap (mapping, pair.numpad);
+
+    return false;
+}
 
 std::optional<Action> actionOf (const juce::KeyPress& key, const hvd::Mapping* mapping)
 {

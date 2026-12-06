@@ -197,6 +197,17 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
         expect (! spaceIsDrum || (! shortcuts::actionOf (ctrlSpace, mapping.get()).has_value() && shortcuts::actionOf (f3, mapping.get()).has_value()),
                 "Ctrl+Space is passed to the drums when Space is a drum key, F3 still plays ("
                     + shortcuts::keysOf (shortcuts::Action::playPause, mapping.get()).joinIntoString (", ") + ")");
+        // 방향키를 드럼에 붙인 키 배열: 화면에 넘기지 않는다 (악보가 옮겨지지 않는다). Ctrl을 누른 키는 그대로 넘긴다.
+        auto arrows = std::make_unique<hvd::Mapping>();
+        arrows->onPress[0x14d].push_back ({});    // 오른쪽 방향키
+        arrows->onPress[0x47].push_back ({});     // 숫자판 7 (NumLock을 끄면 Home)
+        const auto right = juce::KeyPress (juce::KeyPress::rightKey);
+        expect (shortcuts::isDrumKey (right, arrows.get()) && ! shortcuts::isDrumKey (juce::KeyPress (juce::KeyPress::leftKey), arrows.get())
+                    && ! shortcuts::isDrumKey (juce::KeyPress (juce::KeyPress::rightKey, juce::ModifierKeys::ctrlModifier, 0), arrows.get())
+                    && ! shortcuts::actionOf (juce::KeyPress (juce::KeyPress::homeKey), arrows.get()).has_value()
+                    && shortcuts::actionOf (f4, arrows.get()) == shortcuts::Action::toStart,
+                "arrow keys bound to drums do not move the score; Home on the number pad is passed to the drums, F4 still works");
+
         expect (shortcuts::tooltip (ko ("재생"), shortcuts::Action::playPause, mapping.get()) == ko ("재생 (F3)")
                     && shortcuts::withKey (ko ("탭 템포"), {}) == ko ("탭 템포"),
                 "tooltips write a shortcut one way: name (key)");
