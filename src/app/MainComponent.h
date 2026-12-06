@@ -187,6 +187,10 @@ private:
     ui::StatusLamp statusLamp;
     std::optional<statusjobs::Job> lampJob;
     ui::StatusLamp::State lampChosen;    // 고른 그대로의 상태 (자리가 모자라 꼬리를 뺀 것은 statusLamp에)
+    bool lampJobStops = false;           // [■]를 붙였는지
+    ui::StatusLamp::State fittedFrom;    // fitLampState가 마지막으로 맞춘 것 (같으면 다시 하지 않는다)
+    int fittedRoom = -1;
+    bool fittedStop = false;
     std::optional<statusjobs::Jobs> jobsPreview;
     int laidLampWidth = -1;    // 윗줄을 놓을 때 쓴 상태 등의 폭 (꺼져 있으면 0)
     int lampRegionWidth = 0;   // 상태 등이 쓸 수 있는 가운데 자리의 폭

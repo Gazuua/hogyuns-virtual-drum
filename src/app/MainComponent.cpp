@@ -1188,6 +1188,7 @@ void MainComponent::updateStatusLamp()
 
     lampJob = lamp.job;
     lampChosen = lamp.state;
+    lampJobStops = lamp.stop;
     statusLamp.setStop (lamp.stop, lamp.stopTooltip);
     fitLampState();
 
@@ -1204,6 +1205,15 @@ void MainComponent::fitLampState()
     // 자리가 모자라면 숫자 꼬리("· 37타")를 먼저 빼고, 그래도 모자라면 "+n"을 뺀다 (툴팁에는 그대로 있다).
     // 늘 고른 그대로(lampChosen)에서 시작한다 (창을 넓히면 뺀 것이 돌아온다).
     const auto room = juce::jmin (lampRegionWidth, lampMaxWidth);
+
+    // 고른 것도 자리도 그대로면 지난번 결과 그대로다 (1초에 20번 불리므로 다시 그리지 않게).
+    if (lampChosen == fittedFrom && room == fittedRoom && lampJobStops == fittedStop)
+        return;
+
+    fittedFrom = lampChosen;
+    fittedRoom = room;
+    fittedStop = lampJobStops;
+
     auto state = lampChosen;
     statusLamp.setState (state);
 
