@@ -1542,6 +1542,13 @@ bool checkScores (const juce::File& temp, juce::String& report)
             sextuplets = hvd::findNote (straight, 2880 + i * 160, "tom_high") >= 0;
 
         expect (hvd::findNote (straight, 720, "kick") >= 0, "a straight score with sextuplet fills still takes hits in quarters of a beat");
+
+        // 겹박자(6/8)의 악보는 비어 있어도 박을 셋으로 나눠 받는다: 박의 2/3 자리(1.333초)는 틱 640이다.
+        hvd::Score sixEight;
+        sixEight.tempo = hvd::TempoMap (120.0, 1.0);
+        hvd::setTimeSignature (sixEight, 2, true);
+        addHitsToScore (sixEight, { { { 1.0 + 0.5 * 2.0 / 3.0, "hihat_closed", 0.9f, false } } });
+        expect (hvd::findNote (sixEight, 640, "hihat_closed") >= 0, "onto an empty 6/8 score hits land in thirds of a beat");
         expect (sextuplets && hvd::findNote (straight, 3840, "kick") >= 0, "a sextuplet fill written down onto a score lands in sixths of the beat");
     }
 

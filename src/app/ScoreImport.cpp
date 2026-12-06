@@ -20,9 +20,14 @@ constexpr double replaySeconds = 1.0;
 
     곧은 곡에도 셋잇단 필인(3칸의 박)과 여섯잇단 필인(6칸의 박)이 있어 셋잇단 자리의 음표가 생긴다. 16분음표를 거의 치지 않는 곡은
     그것만으로 16분음표 자리(1/4, 3/4)의 음표보다 많아지므로 박의 가운데(8분음표 자리)도 함께 센다: 곧은 곡에는 거기에 음표가 많고,
-    셔플에는 여섯잇단 필인에만 있다. */
+    셔플에는 여섯잇단 필인에만 있다.
+
+    겹박자(6/8, 9/8, 12/8)의 악보는 음표가 없어도 셋으로 나눈다: 박이 점4분음표이고 그 3분의 1이 8분음표다. */
 int divisionOf (const hvd::Score& score)
 {
+    if (score.compound)
+        return 3;
+
     auto triplets = 0, straight = 0;
 
     for (const auto& note : score.notes)
