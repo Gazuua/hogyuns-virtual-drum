@@ -47,7 +47,7 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
     }
 
     const auto oldSize = main.getBounds();
-    const auto wasLabels = static_cast<bool> (session.getSetting ("playScore", true));
+    const auto scoreWasOn = static_cast<bool> (session.getSetting ("playScore", true));
     main.showPage (playIndex);
     play->setShowingSet (true);
 
@@ -271,7 +271,7 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
         expect (tilesShown, "the tiles take the drums' place under the stand");
     }
 
-    session.setSetting ("playScore", wasLabels);
+    session.setSetting ("playScore", scoreWasOn);
     session.unloadTrack();
 
     if (session.getScores().getCurrentName() == "play-check")
