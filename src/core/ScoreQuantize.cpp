@@ -28,7 +28,8 @@ constexpr std::size_t minimumHitsForWeights = 48;    // 곧은 박에 친 것이
 constexpr double narrowestRareCell = 0.2;            // 드문 칸으로 보는 폭의 절반은 이보다 좁히지 않는다 (칸 길이에 대한 비율)
 constexpr double uncertainNearBoundary = 0.08;       // 가려 볼 때는 두 칸의 경계에서 이 안에 친 것이 애매한 음표다
 
-// 셋잇단: 3칸에 놓을 때의 벗어남이 division 칸에 놓을 때의 이 비율 아래여야 한다.
+// 박 하나를 다른 격자로 놓기 (곧은 곡의 셋잇단 박, 셋잇단 느낌 곡의 곧은 박):
+// 다른 격자에 놓을 때의 벗어남이 제 격자에 놓을 때의 이 비율 아래여야 한다.
 constexpr double tripletRatio = 0.6;
 
 // 두 격자의 자리 사이(박의 1/3 자리와 가장 가까운 division 칸)가 clear보다 좁으면 그 비율만큼 기준을 낮추고,
@@ -53,6 +54,7 @@ struct Stroke
     double lastSeconds = 0.0;           // 이 타격과 거기에 이어진 타격 가운데 마지막 것의 때
     std::vector<Follower> followers;    // 이어서 낸 타격 (시각 순)
 
+    double beats = 0.0;                 // 박 격자에서의 자리 (치우침을 빼고 본 것)
     std::int64_t tick = 0;              // 놓인 칸
     int cells = 4;                      // 놓인 박의 칸 수
     bool uncertain = false;
@@ -192,55 +194,68 @@ void absorbGraceNotes (Stroke& stroke)
     stroke.followers.erase (stroke.followers.begin(), stroke.followers.begin() + static_cast<std::ptrdiff_t> (count));
 }
 
-/** 박 하나에 든 타격들을 몇 칸에 놓을지: division, 또는 셋잇단 자리에 훨씬 잘 맞으면 3.
+/** 박 하나에 든 타격들을 몇 칸에 놓을지: division, 또는 다른 격자에 훨씬 잘 맞으면 그 격자의 칸 수.
+    다른 격자는 곧은 곡에서는 셋잇단(3, allowTriplets), 셋잇단 느낌의 곡(division 3)에서는 16분음표(4, allowStraight)다.
 
     두 격자에 놓을 때의 벗어남(절댓값의 합)을 견준다. 어느 쪽으로 놓아도 박 위인 타격은 세지 않는다.
-    3칸으로 가려면 셋잇단의 둘째 자리와 셋째 자리(박의 1/3, 2/3)에 모두 타격이 놓여야 한다. 한 자리에 함께 친 둘
-    (킥과 크래시의 당김음)은 함께 흔들리므로 증거 하나로 본다.
-    빠른 곡에서는 두 격자의 자리가 가까워(190 BPM에서 1/4 자리와 1/3 자리가 26ms) 흔들림만으로도 셋잇단처럼 보인다.
-    그래서 그 사이가 좁을수록 기준을 낮춘다. */
-int cellsOfBeat (std::span<const Spot> spots, int division)
+    다른 격자로 가려면 그 격자의 둘째 자리와 마지막 자리(셋잇단은 박의 1/3과 2/3, 16분음표는 1/4과 3/4)에 모두 타격이 놓여야 한다.
+    한 자리에 함께 친 둘(킥과 크래시의 당김음)은 함께 흔들리므로 증거 하나로 본다.
+    빠른 곡에서는 두 격자의 자리가 가까워(190 BPM에서 1/4 자리와 1/3 자리가 26ms) 흔들림만으로도 다른 격자처럼 보인다.
+    그래서 그 사이가 좁을수록 기준을 낮춘다.
+
+    셋잇단 느낌의 곡에서는 제 격자를 박의 1/6마다로 본다 (셋잇단과 그 사이의 여섯잇단 자리). 그런 곡의 촘촘한 필인은 여섯잇단인데,
+    그 자리(박의 1/6, 5/6)는 셋잇단 자리보다 16분음표 자리(1/4, 3/4)에 가까워서 셋잇단 자리하고만 견주면 곧은 박으로 보인다. */
+int cellsOfBeat (std::span<const Spot> spots, int division, bool allowTriplets, bool allowStraight)
 {
-    constexpr auto third = 1.0 / 3.0;
-    const auto apartMs = std::abs (third - std::round (third * division) / division) * spots.front().beatSeconds * 1000.0;
+    const auto shuffled = division == 3;
+
+    if (shuffled ? ! allowStraight : ! allowTriplets)
+        return division;
+
+    const auto other = shuffled ? 4 : 3;
+    const auto own = shuffled ? 6 : division;
+    const auto mark = 1.0 / other;    // 다른 격자의 둘째 자리
+    const auto apartMs = std::abs (mark - std::round (mark * division) / division) * spots.front().beatSeconds * 1000.0;
 
     if (apartMs < tripletBlindMs)
         return division;
 
-    auto hasSecond = false, hasThird = false;
-    auto offTriplets = 0.0, offCells = 0.0;
+    auto hasSecond = false, hasLast = false;
+    auto offOther = 0.0, offOwn = 0.0;
 
     for (const auto& spot : spots)
     {
-        const auto triplet = std::lround (spot.fraction * 3.0), cell = std::lround (spot.fraction * division);
+        const auto there = std::lround (spot.fraction * other), here = std::lround (spot.fraction * own);
 
-        hasSecond = hasSecond || triplet == 1;
-        hasThird = hasThird || triplet == 2;
+        hasSecond = hasSecond || there == 1;
+        hasLast = hasLast || there == other - 1;
 
-        if ((triplet == 0 || triplet == 3) && (cell == 0 || cell == division))
+        if ((there == 0 || there == other) && (here == 0 || here == own))
             continue;
 
-        offTriplets += std::abs (spot.fraction - static_cast<double> (triplet) / 3.0);
-        offCells += std::abs (spot.fraction - static_cast<double> (cell) / division);
+        offOther += std::abs (spot.fraction - static_cast<double> (there) / other);
+        offOwn += std::abs (spot.fraction - static_cast<double> (here) / own);
     }
 
-    return hasSecond && hasThird && offTriplets < tripletRatio * std::min (1.0, apartMs / tripletClearMs) * offCells ? 3 : division;
+    return hasSecond && hasLast && offOther < tripletRatio * std::min (1.0, apartMs / tripletClearMs) * offOwn ? other : division;
 }
 
 /** 시각 순의 타격들을 박마다 칸에 놓는다 (lean초만큼 당겨서 본다).
     놓인 칸에서 벗어난 정도(초, 늦으면 양수)의 가운뎃값을 돌려준다.
     weights를 주면 곧은 박에서 드문 칸을 가려 본다. phases를 주면 곧은 박에 친 타격의 자리(두 칸을 주기로 0 ~ 2)를 담는다. */
-double place (std::vector<Stroke>& strokes, const TempoMap& tempo, int division, bool allowTriplets, double lean,
+double place (std::vector<Stroke>& strokes, const TempoMap& tempo, int division, const QuantizeOptions& options, double lean,
               const CellWeights* weights = nullptr, std::vector<double>* phases = nullptr)
 {
     std::vector<Spot> spots;
     spots.reserve (strokes.size());
 
-    for (const auto& stroke : strokes)
+    for (auto& stroke : strokes)
     {
         const auto beats = tempo.beatAt (stroke.seconds - lean);
         const auto whole = std::floor (beats);
         spots.push_back ({ static_cast<std::int64_t> (whole), beats - whole, tempo.beatSecondsAt (stroke.seconds - lean) });
+
+        stroke.beats = beats;
     }
 
     std::vector<double> apart;
@@ -253,7 +268,7 @@ double place (std::vector<Stroke>& strokes, const TempoMap& tempo, int division,
         while (end < spots.size() && spots[end].beat == spots[begin].beat)
             ++end;
 
-        const auto cells = allowTriplets ? cellsOfBeat ({ spots.data() + begin, end - begin }, division) : division;
+        const auto cells = cellsOfBeat ({ spots.data() + begin, end - begin }, division, options.allowTriplets, options.allowStraight);
 
         // 곧은 박의 칸은 하나 걸러 하나가 드문 칸이다 (칸 수가 짝수일 때: 16분음표 칸이면 8분음표 자리 사이의 칸).
         const auto straight = cells == division && division % 2 == 0;
@@ -452,11 +467,11 @@ QuantizeResult quantizeHits (const std::vector<PlayedHit>& hits, const TempoMap&
     auto lean = 0.0;
 
     if (options.removeLean && strokes.size() >= minimumHitsForLean)
-        lean = place (strokes, tempo, division, options.allowTriplets, 0.0);
+        lean = place (strokes, tempo, division, options, 0.0);
 
     // 가장 가까운 칸에 놓아 보면서 곧은 박에 친 자리들을 모으고, 드문 칸을 가려 볼 만하면 그 무게로 다시 놓는다.
     std::vector<double> phases;
-    place (strokes, tempo, division, options.allowTriplets, lean, nullptr, &phases);
+    place (strokes, tempo, division, options, lean, nullptr, &phases);
     result.leanMs = lean * 1000.0;
 
     if (options.weighRareCells)
@@ -464,11 +479,26 @@ QuantizeResult quantizeHits (const std::vector<PlayedHit>& hits, const TempoMap&
         const auto weights = weighCells (phases);
 
         if (weights.rareHalfWidth < 0.5 || weights.spread > 0.0)
-            place (strokes, tempo, division, options.allowTriplets, lean, &weights);
+            place (strokes, tempo, division, options, lean, &weights);
 
         result.rareCellShare = weights.rareShare;
         result.rareCellWidth = weights.rareHalfWidth;
         result.spreadCells = weights.spread;
+    }
+
+    // 박마다 놓은 칸 수
+    std::map<std::int64_t, int> cellsOfBeats;
+
+    for (const auto& stroke : strokes)
+        cellsOfBeats[static_cast<std::int64_t> (std::floor (stroke.beats))] = stroke.cells;
+
+    for (const auto& [beat, cells] : cellsOfBeats)
+    {
+        if (cells == division)
+            continue;
+
+        result.numTripletBeats += cells == 3 ? 1 : 0;
+        result.numStraightBeats += cells == 4 ? 1 : 0;
     }
 
     separateCrowded (strokes, tempo);

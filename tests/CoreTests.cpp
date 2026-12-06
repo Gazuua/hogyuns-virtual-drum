@@ -5154,7 +5154,8 @@ void testQuantize()
                 if (i > 0)
                     ordered = ordered && (notes[i - 1].tick < note.tick || (notes[i - 1].tick == note.tick && notes[i - 1].pad < note.pad));
 
-                onGrid = onGrid && (note.tick % (hvd::ticksPerBeat / division) == 0 || note.tick % 320 == 0);
+                // 박마다 칸 수가 다를 수 있다. 어느 칸이든 120틱이나 160틱의 배수다 (16분음표 240, 셋잇단 320).
+                onGrid = onGrid && (note.tick % 120 == 0 || note.tick % 160 == 0);
                 flagged = flagged && ((note.flags & ScoreNote::ghost) != 0) == (note.velocity < 0.5f) && (note.flags & ScoreNote::accent) == 0;
                 numUncertain += (note.flags & ScoreNote::uncertain) != 0 ? 1 : 0;
                 numExtras += static_cast<int> (note.extras.size());
@@ -5335,6 +5336,165 @@ void testQuantize()
         std::vector<hvd::PlayedHit> few (hits.begin(), hits.begin() + 40);
         const auto notWeighed = hvd::quantizeHits (few, fast, weighed);
         CHECK (notWeighed.rareCellWidth == 0.5 && notWeighed.spreadCells == 0.0);
+    }
+}
+
+/** 흔들림이 정규분포에 가까운 연주 (고른 난수 넷의 합)와 그것이 놓여야 할 칸. 난수의 씨앗은 고정이다. */
+struct JitteredPlaying
+{
+    JitteredPlaying (double bpm, double firstBeat, double sigmaSeconds, std::uint32_t seed)
+        : tempo (bpm, firstBeat), sigma (sigmaSeconds), state (seed)
+    {
+    }
+
+    double random()
+    {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<double> (state >> 8) / 16777216.0;
+    }
+
+    /** tick 자리에 pad를 친다. 표준편차 sigma초로 흔든다. */
+    void add (std::int64_t tick, const char* pad, float velocity = 1.0f)
+    {
+        const auto wobble = (random() + random() + random() + random() - 2.0) * sigma / std::sqrt (4.0 / 12.0);
+
+        hits.push_back ({ tempo.secondsAt (static_cast<double> (tick) / hvd::ticksPerBeat) + wobble, pad, velocity, false });
+        expected.push_back (makeNote (tick, pad));
+    }
+
+    /** 8비트 한 마디의 앞 beats박: 8분음표 하이햇, 1·3박의 킥, 2·4박의 스네어. */
+    void addGroove (int bar, int beats = 4)
+    {
+        const auto start = static_cast<std::int64_t> (bar) * 3840;
+
+        for (int beat = 0; beat < beats; ++beat)
+        {
+            add (start + beat * 960, "hihat_closed", 0.9f);
+            add (start + beat * 960 + 480, "hihat_closed", 0.9f);
+            add (start + beat * 960, beat % 2 == 0 ? "kick" : "snare");
+        }
+    }
+
+    /** 놓여야 할 칸 가운데 음표가 놓인 수. */
+    int numInPlace (const hvd::QuantizeResult& result, std::size_t from = 0, std::size_t to = static_cast<std::size_t> (-1)) const
+    {
+        auto count = 0;
+
+        for (auto i = from; i < std::min (to, expected.size()); ++i)
+            count += findNote (result.notes, expected[i].tick, expected[i].pad) != nullptr ? 1 : 0;
+
+        return count;
+    }
+
+    hvd::TempoMap tempo;
+    double sigma;
+    std::uint32_t state;
+    std::vector<hvd::PlayedHit> hits;
+    std::vector<hvd::ScoreNote> expected;    // 틱과 패드만 쓴다
+};
+
+/** 정박 보정: 박마다 다른 칸 수로 놓기 (셋잇단 느낌 곡의 곧은 박). */
+void testQuantizeBeatCells()
+{
+    // 그 박을 조판이 몇 칸으로 그리는지
+    const auto drawnCells = [] (const hvd::QuantizeResult& result, const hvd::TempoMap& tempo, int bar, int beat)
+    {
+        hvd::Score score;
+        score.tempo = tempo;
+        score.notes = result.notes;
+
+        const auto bars = hvd::layoutBars (score, bar, 1);
+        return bars[0].beats[static_cast<std::size_t> (beat)].division;
+    };
+
+    // 1. 셋잇단 느낌의 곡(division 3) 속의 16분음표 필인 (100 BPM, 흔들림 10ms): 셔플 박은 3칸 그대로, 필인의 박만 4칸으로 놓는다.
+    {
+        JitteredPlaying played (100.0, 0.5, 0.010, 8642u);
+        auto numFills = 0;
+
+        for (int bar = 0; bar < 12; ++bar)
+        {
+            const auto start = static_cast<std::int64_t> (bar) * 3840;
+
+            for (int beat = 0; beat < 4; ++beat)
+            {
+                // 넷째 마디마다 3·4박이 스네어와 탐의 16분음표 필인이다.
+                if (bar % 4 == 3 && beat >= 2)
+                {
+                    for (int i = 0; i < 4; ++i)
+                        played.add (start + beat * 960 + i * 240, beat == 2 ? "snare" : i < 2 ? "tom_high" : "tom_floor");
+
+                    ++numFills;
+                    continue;
+                }
+
+                played.add (start + beat * 960, "ride", 0.9f);
+                played.add (start + beat * 960 + 640, "ride", 0.9f);
+                played.add (start + beat * 960, beat % 2 == 0 ? "kick" : "snare");
+
+                if (beat == 1)
+                    played.add (start + beat * 960 + 320, "snare", 0.4f);
+            }
+        }
+
+        hvd::QuantizeOptions shuffle;
+        shuffle.division = 3;
+
+        auto noStraight = shuffle;
+        noStraight.allowStraight = false;
+
+        const auto result = hvd::quantizeHits (played.hits, played.tempo, shuffle);
+        const auto old = hvd::quantizeHits (played.hits, played.tempo, noStraight);
+
+        std::printf ("  sixteenth fills in a shuffle at 100 BPM: %d of %d notes in place, %d of %d fill beats in four cells (without the rule: %d in place)\n",
+                     played.numInPlace (result), static_cast<int> (played.expected.size()), result.numStraightBeats, numFills, played.numInPlace (old));
+        CHECK (result.notes.size() == played.expected.size() && played.numInPlace (result) == static_cast<int> (played.expected.size()));
+        CHECK (result.numStraightBeats == numFills && result.numTripletBeats == 0);
+        CHECK (drawnCells (result, played.tempo, 3, 2) == 4 && drawnCells (result, played.tempo, 3, 1) == 3);
+        CHECK (old.numStraightBeats == 0 && allOnGrid (old.notes, 320) && played.numInPlace (old) < static_cast<int> (played.expected.size()));
+    }
+
+    // 곧은 박으로 보는 기준 (지금의 셋잇단 판단을 뒤집은 것): 16분음표의 둘째·넷째 자리에 모두 쳐야 하고,
+    // 셋잇단 느낌 곡의 촘촘한 필인인 여섯잇단 자리(박의 1/6, 5/6)에 친 것은 곧은 박이 아니다.
+    {
+        hvd::QuantizeOptions shuffle;
+        shuffle.division = 3;
+        shuffle.removeLean = false;
+
+        const hvd::TempoMap tempo (100.0, 0.0);
+        const auto beat = 0.6;
+        const auto playedAt = [&] (std::initializer_list<double> fractions)
+        {
+            std::vector<hvd::PlayedHit> hits;
+
+            for (const auto fraction : fractions)
+                hits.push_back ({ fraction * beat, "snare", 1.0f, false });
+
+            return hvd::quantizeHits (hits, tempo, shuffle);
+        };
+
+        const auto ticksOf = [] (const hvd::QuantizeResult& result)
+        {
+            std::vector<std::int64_t> ticks;
+
+            for (const auto& note : result.notes)
+                ticks.push_back (note.tick);
+
+            return ticks;
+        };
+
+        using Ticks = std::vector<std::int64_t>;
+        CHECK (ticksOf (playedAt ({ 0.0, 0.25, 0.5, 0.75 })) == Ticks ({ 0, 240, 480, 720 }));
+        CHECK (ticksOf (playedAt ({ 0.0, 0.26, 0.74 })) == Ticks ({ 0, 240, 720 }));      // 둘째·넷째 자리
+        CHECK (ticksOf (playedAt ({ 0.0, 0.25, 0.5 })) == Ticks ({ 0, 320, 640 }));       // 넷째 자리가 없다: 3칸 그대로
+        CHECK (ticksOf (playedAt ({ 0.0, 2.0 / 3.0 })) == Ticks ({ 0, 640 }));            // 셔플의 한 박
+        CHECK (ticksOf (playedAt ({ 0.0, 0.29, 0.71 })) == Ticks ({ 0, 320, 640 }));      // 셋잇단 자리 쪽으로 치우친 것
+        CHECK (playedAt ({ 0.0, 0.17, 0.5, 0.83 }).numStraightBeats == 0);                // 여섯잇단 자리
+        CHECK (playedAt ({ 0.0, 0.25, 0.5, 0.75 }).numStraightBeats == 1);
+
+        // 받지 않으면 3칸 그대로다
+        shuffle.allowStraight = false;
+        CHECK (playedAt ({ 0.0, 0.25, 0.5, 0.75 }).numStraightBeats == 0 && allOnGrid (playedAt ({ 0.0, 0.25, 0.5, 0.75 }).notes, 320));
     }
 }
 
@@ -6623,6 +6783,7 @@ int hvd::runCoreTests (std::string& log)
         testTempoFit,
         testScoreModel,
         testQuantize,
+        testQuantizeBeatCells,
         testStaffPlaces,
         testLayoutBars,
         testScoreEdit,
