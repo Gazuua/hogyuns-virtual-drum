@@ -226,6 +226,13 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
         main.showPage (kitIndex);
         main.previewJobs (everyLamp().back().second);
         const auto narrowCountIn = main.getStatusLamp().getState();
+        const auto countInStopRed = main.getStatusLamp().hasStop() && main.getStatusLamp().isStopRecordColoured();
+        statusjobs::Jobs videoOnly;
+        videoOnly.set (Job::makingVideo);
+        main.previewJobs (videoOnly);
+        const auto videoStopPlain = main.getStatusLamp().hasStop() && ! main.getStatusLamp().isStopRecordColoured();
+        main.previewJobs (everyLamp().back().second);
+        expect (countInStopRed && videoStopPlain, "the count-in's stop button is red like writing down's, a video's stays neutral");
         expect (clipped.isEmpty(), "the lamp fits every job with and without its stop button at 1000, 1120 and 1440 (" + juce::String (shown) + " shown"
                                        + (clipped.isEmpty() ? juce::String() : ", clipped: " + clipped.joinIntoString ("; ")) + ")");
         expect (narrowCountIn.beats > 0 || narrowCountIn.tail.contains ("/"),

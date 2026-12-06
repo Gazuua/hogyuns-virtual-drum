@@ -385,7 +385,7 @@ void StatusLamp::setState (const State& newState)
         return;
 
     state = newState;
-    stopButton.recordKind = state.kind == Kind::record;
+    stopButton.recordKind = state.kind == Kind::record || stopRecordColour;
     setVisible (isActive());
     stopButton.repaint();
     repaint();
@@ -396,12 +396,14 @@ void StatusLamp::clear()
     setState ({});
 }
 
-void StatusLamp::setStop (bool shown, const juce::String& tooltip)
+void StatusLamp::setStop (bool shown, const juce::String& tooltip, bool recordColour)
 {
-    if (stopShown == shown && stopButton.getTooltip() == tooltip)
+    if (stopShown == shown && stopButton.getTooltip() == tooltip && stopRecordColour == recordColour)
         return;
 
     stopShown = shown;
+    stopRecordColour = recordColour;
+    stopButton.recordKind = state.kind == Kind::record || stopRecordColour;
     stopButton.setTooltip (tooltip);
     stopButton.setTitle (tooltip);
     stopButton.setVisible (shown);

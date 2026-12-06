@@ -197,9 +197,11 @@ public:
     bool isActive() const noexcept    { return state.text.isNotEmpty(); }
     const State& getState() const noexcept    { return state; }
 
-    /** [■] (24 원). 그 일을 멈출 버튼이 지금 화면에 없을 때만 보인다. */
-    void setStop (bool shown, const juce::String& tooltip = {});
+    /** [■] (24 원). 그 일을 멈출 버튼이 지금 화면에 없을 때만 보인다. recordColour면 녹음 계열의 불씨 색이다
+        (모양이 녹음 색이 아닌 카운트인도 받아 적기라 [■]는 불씨 색). */
+    void setStop (bool shown, const juce::String& tooltip = {}, bool recordColour = false);
     bool hasStop() const noexcept    { return stopShown; }
+    bool isStopRecordColoured() const noexcept    { return stopButton.recordKind; }
     std::function<void()> onStop;
 
     /** 내용을 다 넣은 폭. 자리가 모자라면 꼬리(tail)부터 줄인다. */
@@ -220,7 +222,7 @@ private:
 
     State state;
     StopButton stopButton;
-    bool stopShown = false;
+    bool stopShown = false, stopRecordColour = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StatusLamp)
 };

@@ -197,6 +197,8 @@ Lamp choose (const Jobs& jobs, const std::function<bool (Job)>& canStopHere)
     lamp.state = stateOf (*lamp.job, jobs);
     lamp.state.more = more;
     lamp.stop = *lamp.job != Job::makingBacking && ! (canStopHere != nullptr && canStopHere (*lamp.job));
+    lamp.stopRecord = *lamp.job == Job::scoreRecording || *lamp.job == Job::wavRecording || *lamp.job == Job::takeRecording
+                       || *lamp.job == Job::videoMarking;
     lamp.stopTooltip = lamp.stop ? stopTooltipOf (*lamp.job) : juce::String();
     lamp.tooltip = lines.joinIntoString ("\n");
     return lamp;

@@ -1290,7 +1290,7 @@ void MainComponent::updateStatusLamp()
     lampJob = lamp.job;
     lampChosen = lamp.state;
     lampJobStops = lamp.stop;
-    statusLamp.setStop (lamp.stop, lamp.stopTooltip);
+    statusLamp.setStop (lamp.stop, lamp.stopTooltip, lamp.stopRecord);
     fitLampState();
 
     if (statusLamp.getTooltip() != lamp.tooltip)

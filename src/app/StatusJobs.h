@@ -58,6 +58,7 @@ struct Lamp
     ui::StatusLamp::State state;
     std::optional<Job> job;
     bool stop = false;              // [■]를 붙인다
+    bool stopRecord = false;        // [■]가 녹음 계열(받아 적기 · 카운트인, 녹음, MIDI 기록, 녹화)이라 불씨 색
     juce::String stopTooltip;       // "녹음 정지"
     juce::String tooltip;           // 도는 일 전부, 한 줄에 하나
 };
