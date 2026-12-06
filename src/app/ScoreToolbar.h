@@ -73,6 +73,9 @@ public:
     std::function<void (int beats)> onShiftBarLines;    // -1: 한 박 일찍, +1: 한 박 늦게
     std::function<void()> onUndo;
 
+    /** 이 창을 띄운 화면. 화면이 없어지면(프로그램을 끌 때) 더는 Session을 읽지 않는다. */
+    juce::Component::SafePointer<juce::Component> owner;
+
     /** 머리 글과 버튼을 지금 악보로 맞춘다 (누를 때마다, 그리고 0.25초마다). */
     void refresh();
 
@@ -97,6 +100,7 @@ private:
     juce::TextButton undoButton;
     ValueButton halveButton, doubleButton, earlierButton, laterButton;
     juce::String summary;
+    bool ownerGiven = false;    // owner를 받은 적이 있는지
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TempoFixPanel)
 };

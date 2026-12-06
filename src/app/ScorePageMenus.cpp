@@ -180,6 +180,7 @@ void ScorePage::openTempoFix()
 
     // 메뉴가 아니라 작은 창: 여러 번 눌러도 열려 있다 (바깥을 누르거나 Esc로 닫힌다).
     auto panel = std::make_unique<TempoFixPanel> (session);
+    panel->owner = this;
     const juce::Component::SafePointer<ScorePage> page (this);
     panel->onScaleTempo = [page] (double factor) { if (page != nullptr) page->scaleTempo (factor); };
     panel->onShiftBarLines = [page] (int beats) { if (page != nullptr) page->shiftBarLines (beats); };

@@ -56,6 +56,7 @@ public:
 private:
     Session& session;
     bool recording = false;
+    juce::String shownVoices;    // 오른쪽 칸에 보인 악기 ("전부")
 };
 
 //==============================================================================

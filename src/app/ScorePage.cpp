@@ -224,6 +224,9 @@ ScorePage::ScorePage (Session& sessionToUse)
 
 ScorePage::~ScorePage()
 {
+    if (isTempoFixOpen())
+        tempoFixBox->setVisible (false);
+
     session.setControlShortcuts (false);
     session.removeChangeListener (this);
 }

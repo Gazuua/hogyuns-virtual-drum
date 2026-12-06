@@ -177,6 +177,14 @@ TempoFixPanel::~TempoFixPanel()
 
 void TempoFixPanel::refresh()
 {
+    // 띄운 화면이 없어졌으면 (프로그램을 끄는 중) Session을 건드리지 않는다.
+    if (owner == nullptr && ownerGiven)
+    {
+        stopTimer();
+        return;
+    }
+
+    ownerGiven = ownerGiven || owner != nullptr;
     const auto* score = session.getScores().getCurrent();
     const auto usable = score != nullptr && ! session.isScoreRecording();
     const auto bpm = score != nullptr ? score->tempo.bpmAt (0.0) : 0.0;

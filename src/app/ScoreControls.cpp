@@ -209,7 +209,11 @@ void AutoplayButton::update (bool canPlay, const juce::String& disabledReason)
         setIcon (playing ? ui::Icon::stop : ui::Icon::play);
     }
 
-    setMenuText (ko ("악기"), voicesText (session.getAutoplayVoices()));
+    if (const auto voices = voicesText (session.getAutoplayVoices()); voices != shownVoices)
+    {
+        shownVoices = voices;
+        setMenuText (ko ("악기"), voices);
+    }
 
     // 받아 적는 동안: 켜진 모양의 악기 목록 (자동연주는 함께 돈다)
     getMainButton().setToggleState (recording, juce::dontSendNotification);
