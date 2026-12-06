@@ -164,6 +164,19 @@ private:
     int shownSecond = -1;
     juce::File shownFile;
 
+    // 마지막으로 적은 구간 · 속도 (틱마다 견준다)
+    struct ShownValues
+    {
+        double loopStart = -1.0, loopEnd = -1.0;
+        bool loopOn = false;
+        float speed = -1.0f;
+        bool trainer = false;
+
+        bool operator== (const ShownValues&) const = default;
+    };
+
+    ShownValues shownValues;
+
     PlayButton playButton;
     ui::IconButton rewindButton { ui::Icon::toStart, ko ("처음으로") };
     ui::SplitButton openButton;

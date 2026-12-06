@@ -631,8 +631,13 @@ void TrackStrip::update()
         }
     }
 
-    // 나머지 글은 열 번에 한 번
-    if (tickCount++ % 10 == 0)
+    // 구간 · 속도는 값이 싸므로 틱마다 견주어 바뀌면 바로 다시 적는다 (다른 화면에서 구간을 켜고 와도 바로 맞게).
+    // 나머지 글(박자 기록)은 열 번에 한 번.
+    const ShownValues values { track.getLoopStart(), track.getLoopEnd(), track.isLoopEnabled(), track.getSpeed(), session.getLoopTrainer().isOn() };
+    const auto valuesChanged = values != shownValues;
+    shownValues = values;
+
+    if (tickCount++ % 10 == 0 || valuesChanged)
         updateValues();
 }
 

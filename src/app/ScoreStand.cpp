@@ -62,6 +62,14 @@ ScoreStand::ScoreStand (Session& sessionToUse)
         }
 
         scorecontrols::toggleRecording (session, from);
+
+        // 시작하지 못했으면 이 보면대의 시작 마디를 남기지 않는다 (다음에 악보 화면에서 시작한 것에 붙지 않게).
+        if (! session.isScoreRecording())
+        {
+            startedHere = false;
+            recordFromBar = -1;
+        }
+
         update();
     };
     recordButton.onMenu = [this] { showRecordMenu(); };
@@ -180,7 +188,7 @@ void ScoreStand::update()
 
     const auto chipOn = static_cast<bool> (session.getSetting ("playScore", true));
     scoreChip.setToggleState (chipOn && eligible, juce::dontSendNotification);    // 보일 악보가 없으면 꺼진 모양 (설정은 그대로)
-    scoreChip.setEnabled (eligible);
+    scoreChip.setEnabled (eligible && ! folded);
     scoreChip.setTooltip (eligible ? ko ("지금 줄과 다음 줄을 보입니다") : hasSong ? ko ("이 곡의 악보가 없음") : ko ("곡이 없음"));
 
     // 악보 줄: 지금 반주가 악보의 곡일 때(곡 없는 악보는 늘). 접어 두면(배치 편집) 숨긴다.
@@ -227,6 +235,11 @@ void ScoreStand::update()
     const auto newTarget = targetText (tag);
     const auto active = session.isScoreRecording();
 
+    // 배치 편집 중(접어 둠)에는 악보 일을 시작하지 않는다. 받아 적는 중이면 [마치기]는 남긴다.
+    // 나눔 버튼은 켜질 때 두 칸을 다 켜므로, 아래에서 ScoreControls가 본 버튼을 다시 맞추기 전에 정한다.
+    autoplayButton.setEnabled (! folded);
+    recordButton.setEnabled (! folded || active);
+
     // 버튼: ScoreControls가 글자 · 켜짐 · 설명을 맞춘다.
     auto& autoplayMain = autoplayButton.getMainButton();
     scorecontrols::updatePlayButton (autoplayMain, session);
@@ -248,6 +261,9 @@ void ScoreStand::update()
     auto& recordMain = recordButton.getMainButton();
     scorecontrols::updateRecordButton (recordMain, session);
     recordButton.setTooltips (recordMain.getTooltip(), ko ("받아 적기 설정"));
+
+    // 자동연주를 쓸 수 없으면 대신 칠 악기도 고를 것이 없다.
+    autoplayButton.getMenuTarget()->setEnabled (autoplayMain.isEnabled() || active);
 
     const auto rowsChanged = wanted != rowsShown;
     const auto textChanged = newTitle != title || newBar != barText || newTarget != target || quiet != titleQuiet || tag != replaceTag || active != targetActive;
@@ -359,8 +375,11 @@ void ScoreStand::paint (juce::Graphics& g)
     const auto body = getLocalBounds().toFloat();
     const auto radius = t.radius.panel;
 
-    // 둥근 모서리 바깥은 창 바탕. 판은 stand 면에 line 테두리, 아래 턱은 lip 면.
-    g.fillAll (t.background);
+    // 둥근 모서리 바깥은 뒤의 화면 (창 바탕과 그림자). 판은 stand 면에 line 테두리, 아래 턱은 lip 면.
+    if (paintBehind != nullptr)
+        paintBehind (g);
+    else
+        g.fillAll (t.background);
 
     juce::Path shape;
     shape.addRoundedRectangle (body, radius);

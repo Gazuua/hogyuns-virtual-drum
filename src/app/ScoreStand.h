@@ -54,6 +54,10 @@ public:
 
     std::function<void()> onRowsChanged;
 
+    /** 둥근 모서리 바깥을 칠한다 (보면대 뒤의 바탕과 떠 있음 그림자, 보면대의 좌표로). 없으면 창 바탕색.
+        보면대는 불투명이라 (재생선이 움직일 때 뒤의 화면을 다시 그리지 않게) 뒤에 보일 것을 스스로 칠한다. */
+    std::function<void (juce::Graphics&)> paintBehind;
+
     void paint (juce::Graphics&) override;
     void resized() override;
 
