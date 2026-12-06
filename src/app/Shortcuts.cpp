@@ -262,10 +262,10 @@ std::vector<Row> rows (const hvd::Mapping* mapping)
         list.push_back ({ score, keys, what, off, off ? ko ("드럼 키") : juce::String() });
     };
 
-    scoreRow ("Enter", ko ("자동연주 시작 · 멈춤"), { 0x1c, 0x11c });
+    scoreRow ("Enter", ko ("자동연주 시작 · 멈춤 (연주 화면의 보면대도)"), { 0x1c, 0x11c });
     scoreRow (ko ("← →"), ko ("한 마디 앞 · 뒤 (연주 화면의 악보 줄도)"), { 0x14b, 0x4b, 0x14d, 0x4d });
     scoreRow (ko ("PageUp · PageDown"), ko ("구간 앞 · 뒤 (연주 화면의 악보 줄도)"), { 0x149, 0x49, 0x151, 0x51 });
-    scoreRow ("Esc", ko ("고른 마디 풀기, 다시 누르면 편집 완료"), { escapeCode });
+    scoreRow ("Esc", ko ("고른 마디 풀기, 다시 누르면 편집 완료 (연주 화면은 배치 편집 완료)"), { escapeCode });
     scoreRow (ko ("Ctrl+Z · Ctrl+Y"), ko ("편집: 되돌리기 · 다시"), {});
     scoreRow (ko ("Ctrl+C · Ctrl+V"), ko ("편집: 마디 복사 · 붙이기"), {});
     scoreRow ("Delete", ko ("편집: 고른 마디 비우기"), { 0x153, 0x53 });

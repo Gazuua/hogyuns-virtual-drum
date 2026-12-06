@@ -42,7 +42,7 @@ float spaceFor (int width, int height, int barsPerRow, int fixedRows)
 }
 
 /** 악보 화면: 줄 사이를 폭으로 정한 뒤(12까지) 높이에 정수 줄이 쐐기 띠까지 다 들어가게 줄인다.
-    남는 높이에 한 줄을 더 넣되, 줄 사이가 폭으로 정한 것의 85%보다 작아지면 그 줄은 뺀다. */
+    남는 높이에 한 줄을 더 넣되, 줄 사이가 폭으로 정한 것의 82%보다 작아지면 그 줄은 뺀다 (1120 창에서 네 줄). */
 float fittedSpace (int width, int height, int barsPerRow, int& rows)
 {
     const auto byWidth = spaceFor (width, barsPerRow, pageMaxSpace);
@@ -54,7 +54,7 @@ float fittedSpace (int width, int height, int barsPerRow, int& rows)
     const auto spaceForRows = [height] (int count) { return static_cast<float> (height) / (static_cast<float> (count) * rowSpaces + bottomSpaces); };
     rows = juce::jmax (1, static_cast<int> (std::ceil ((static_cast<float> (height) / byWidth - bottomSpaces) / rowSpaces - 0.05f)));
 
-    while (rows > 1 && spaceForRows (rows) < 0.85f * byWidth)
+    while (rows > 1 && spaceForRows (rows) < 0.82f * byWidth)
         --rows;
 
     return juce::jlimit (4.0f, byWidth, spaceForRows (rows));
