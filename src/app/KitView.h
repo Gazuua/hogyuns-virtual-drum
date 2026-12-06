@@ -79,8 +79,9 @@ public:
     /** 악기와 보이는 이름표, 키 캡을 모두 감싼 네모 (지금의 자리 기준). setFitToItems가 margins 안에 맞추는 것이 이것이다. */
     juce::Rectangle<float> getDrawnBounds();
 
-    /** 이 자리의 이름표가 보이는지와 키 캡이 놓인 곳 (검사용). */
+    /** 이 자리의 이름표가 보이는지, 이름 글이 놓인 곳, 키 캡이 놓인 곳 (검사용). */
     bool isNameShown (int index);
+    juce::Rectangle<float> getNameBounds (int index);
     juce::Rectangle<float> getKeyCapsBounds (int index);
 
     void setEditing (bool shouldEdit);

@@ -47,17 +47,31 @@ public:
     bool isShowingSet() const noexcept            { return showingSet; }
     void setShowingSet (bool shouldShowSet);
     void setEditing (bool shouldEdit);
+    juce::Button& getLabelsChip() noexcept         { return statusTools.labelsChip; }
+    juce::Button& getEditButton() noexcept         { return statusTools.editButton; }
+    juce::Button& getSilenceButton() noexcept      { return statusTools.silenceButton; }
+    juce::Button& getViewButton (int which) noexcept    { return statusTools.viewButtons[static_cast<std::size_t> (which)]; }
+    int getStatusToolsForm() const noexcept       { return statusTools.getForm(); }
+    int getStatusToolsMinimumWidth()              { return statusTools.getMinimumWidth(); }
 
 private:
     /** 상태 줄에 놓는 보기 도구. 왼쪽에 '보기' [타일 | 드럼 세트] [이름 · 키] [배치 편집], 오른쪽 끝에 [소리 끄기].
-        배치 편집 중에는 같은 자리가 편집 막대가 된다: 배치 편집 · 끌기 이동 · 휠 크기 ... [기본 배치로] [완료]. */
+        배치 편집 중에는 같은 자리가 편집 막대가 된다: 배치 편집 · 끌기 이동 · 휠 크기 ... [기본 배치로] [완료].
+
+        받은 폭이 모자라면 차례로 줄인다 (부품을 빼지 않는다): '보기' 글을 빼고, 보기 전환을 아이콘만, 배치 편집 · 소리 끄기도
+        아이콘만, 이름 · 키는 스위치만 (뺀 이름은 툴팁에). 가장 작은 폭은 속성 "minWidth"로 상태 줄에 알린다. */
     class StatusTools final : public juce::Component
     {
     public:
         explicit StatusTools (PlayPage& owner);
 
         void update();
-        int getIdealWidth() const;
+        int getIdealWidth();
+        int getMinimumWidth();
+
+        /** 지금 모양: 0 모두 글 ~ lastForm 가장 작게. */
+        int getForm() const noexcept    { return form; }
+        static constexpr int lastForm = 4;
 
         void paint (juce::Graphics&) override;
         void resized() override;
@@ -65,12 +79,16 @@ private:
     private:
         friend class PlayPage;
 
+        void applyForm (int level);
+        int formWidth (int level);
+
         PlayPage& page;
         std::array<juce::TextButton, 2> viewButtons;    // 타일, 드럼 세트
         ui::SwitchChip labelsChip;
         juce::TextButton editButton, silenceButton, resetButton, doneButton;
         juce::Rectangle<int> captionArea, editTitleArea;
         bool editing = false;
+        int form = 0;
     };
 
     /** 킷이나 키 배열이 바뀌었을 때만 다시 만든다. 반주 열기, 녹음, 영상 알림에 그림을 새로 만들면 흔들리던 심벌이 멈춘다.

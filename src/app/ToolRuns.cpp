@@ -424,7 +424,9 @@ bool DrumApplication::pressButton (juce::Component& parent, const juce::String& 
 {
     for (auto* child : parent.getChildren())
     {
-        if (auto* button = dynamic_cast<juce::Button*> (child); button != nullptr && button->getButtonText() == text && button->onClick != nullptr)
+        // 아이콘만 남은 버튼(좁은 상태 줄)은 이름으로 찾는다.
+        if (auto* button = dynamic_cast<juce::Button*> (child);
+            button != nullptr && (button->getButtonText() == text || (button->getButtonText().isEmpty() && button->getName() == text)) && button->onClick != nullptr)
         {
             button->onClick();
             return true;

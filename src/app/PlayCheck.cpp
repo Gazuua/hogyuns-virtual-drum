@@ -1,14 +1,74 @@
-// 자체 검사 [play page]: 연주 화면(무대 2)의 자리와 반주 줄의 누르기 규칙.
+// 자체 검사 [play page]: 연주 화면(무대 2)의 자리, 키 캡, 상태 줄 도구, Esc, 반주 줄의 누르기 규칙.
 
+#include "KeymapLoader.h"
+#include "KitLayout.h"
 #include "MainComponent.h"
 #include "MouseRouter.h"
 #include "PlayPage.h"
 #include "ScoreDemo.h"
 #include "SelfTestChecks.h"
 #include "TrackControls.h"
+#include "core/Mapping.h"
 
 namespace
 {
+
+/** 키 캡끼리 겹치지 않고, 보이는 이름은 어느 키 캡과도 겹치지 않는지. 키 캡이 있는 자리 수를 numCaps에 더한다. */
+bool labelsClear (KitView& view, int& numCaps)
+{
+    const auto count = static_cast<int> (view.getItems().size());
+    auto clear = true;
+
+    for (int i = 0; i < count; ++i)
+    {
+        const auto caps = view.getKeyCapsBounds (i);
+
+        if (caps.isEmpty())
+            continue;
+
+        ++numCaps;
+
+        for (int j = 0; j < count; ++j)
+        {
+            if (j == i)
+                continue;
+
+            if (j > i)
+                clear = clear && ! caps.intersects (view.getKeyCapsBounds (j));
+
+            if (view.isNameShown (j))
+                clear = clear && ! caps.intersects (view.getNameBounds (j));
+        }
+    }
+
+    return clear;
+}
+
+/** 상태 줄 도구의 보이는 버튼이 저마다 제 폭을 다 받고, 도구 안에 있고, 서로 겹치지 않는지.
+    글을 뺀 버튼은 툴팁에 이름이 있어야 한다. */
+bool toolButtonsFit (juce::Component& tools, std::initializer_list<juce::Button*> buttons)
+{
+    auto fit = true;
+    std::vector<juce::Rectangle<int>> placed;
+
+    for (auto* button : buttons)
+    {
+        if (! button->isVisible())
+            continue;
+
+        const auto* chip = dynamic_cast<const ui::SwitchChip*> (button);
+        const auto ideal = chip != nullptr ? chip->getIdealWidth() : ui::idealButtonWidth (*button);
+        fit = fit && button->getWidth() > 0 && button->getWidth() >= ideal && tools.getLocalBounds().contains (button->getBounds())
+           && (button->getButtonText().isNotEmpty() || button->getTooltip().contains (button->getName()));
+
+        for (const auto& other : placed)
+            fit = fit && ! other.intersects (button->getBounds());
+
+        placed.push_back (button->getBounds());
+    }
+
+    return fit;
+}
 
 juce::MouseEvent mouseAt (juce::Component& component, juce::Point<float> position, juce::Point<float> downAt, int clicks, bool dragged)
 {
@@ -67,6 +127,27 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
 
     const auto overlaps = [] (juce::Rectangle<int> a, juce::Rectangle<int> b) { return a.intersects (b); };
 
+    // 키 캡을 볼 키 배열: 검사의 키 배열(키가 다섯)에 더해 저장소의 키 배열들 (읽기만 한다. 키가 많아 캡이 붐빈다).
+    std::vector<std::vector<KitView::Item>> probeItems;
+
+    if (const auto* drumKit = session.getKit())
+    {
+        auto files = session.getDataRoot().getChildFile ("keymaps").findChildFiles (juce::File::findFiles, false, "*.json");
+        files.sort();
+
+        for (const auto& file : files)
+        {
+            const auto loaded = loadKeymap (file);
+
+            if (! loaded.ok)
+                continue;
+
+            std::vector<std::string> warnings;
+            const auto mapping = hvd::resolveMapping (loaded.spec, *drumKit, warnings);
+            probeItems.push_back (kitlayout::buildItems (*drumKit, mapping.get(), session.getKitDocument()).items);
+        }
+    }
+
     for (const auto size : { juce::Point<int> (1440, 900), juce::Point<int> (1120, 760), juce::Point<int> (1000, 680) })
     {
         main.setSize (size.x, size.y);
@@ -99,6 +180,25 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
             inside = inside && kit.getLocalBounds().toFloat().contains (area.bounds.getCentre());
 
         expect (inside && ! kit.getHitAreas().empty(), label + "every pad's mouse spot is on the picture");
+
+        // 키 캡끼리 겹치지 않고 (겹치는 작은 악기의 캡은 비킨다), 보이는 이름은 어느 키 캡에도 덮이지 않는다.
+        {
+            auto numCaps = 0;
+            auto clear = labelsClear (kit, numCaps);
+
+            for (const auto& items : probeItems)
+            {
+                KitView probe;
+                probe.setItems (items);
+                probe.setShowingLabels (true);
+                probe.setFitToItems (true, { 2, 8, 6, 8 });
+                probe.setBounds (kitBounds);
+                clear = labelsClear (probe, numCaps) && clear;
+            }
+
+            report << label << "key caps checked: " << numCaps << " (keymaps " << juce::String (1 + probeItems.size()) << ")\n";
+            expect (clear && numCaps > 0, label + "key caps do not overlap each other and no shown name lies under a key cap");
+        }
 
         // 상태 줄의 보기 도구는 그림 밖 (상태 줄)에 있고 포커스를 갖지 않는다.
         auto* tools = play->getStatusTools();
@@ -267,8 +367,167 @@ bool checkPlayPage (MainComponent& main, const juce::File& temp, juce::String& r
         play->setShowingSet (false);
         play->tick();
         const auto tilesShown = play->getPadGrid().isVisible() && ! kit.isVisible() && ! play->getPadGrid().getBounds().intersects (stand.getBounds());
+        const auto toolsHidden = ! play->getLabelsChip().isVisible() && ! play->getEditButton().isVisible() && play->getSilenceButton().isVisible()
+                              && play->getViewButton (0).isVisible() && play->getViewButton (0).getToggleState();
         play->setShowingSet (true);
         expect (tilesShown, "the tiles take the drums' place under the stand");
+        expect (toolsHidden, "with the tiles the names-and-keys switch and layout editing are hidden, the rest stay");
+    }
+
+    // 상태 줄 도구: 폭이 모자라면 '보기' 글 → 보기 전환 아이콘만 → 배치 편집 · 소리 끄기 아이콘만 → 이름 · 키 스위치만으로 줄인다.
+    // 어느 폭에서든 부품을 빼지 않고, 보이는 버튼은 제 폭을 다 받고 겹치지 않는다. 가장 작은 폭은 상태 줄에 알린다.
+    {
+        main.setSize (1000, 680);
+        auto* tools = play->getStatusTools();
+        const auto minimum = play->getStatusToolsMinimumWidth();
+        const auto buttons = { &play->getViewButton (0), &play->getViewButton (1), &play->getLabelsChip(), &play->getEditButton(), &play->getSilenceButton() };
+        auto fit = static_cast<int> (tools->getProperties().getWithDefault ("minWidth", -1)) == minimum;
+        auto lastForm = -1;
+        auto ordered = true;
+        juce::String forms;
+
+        for (const auto width : { 720, 520, 470, 400, 330, 280, minimum })
+        {
+            tools->setSize (width, ui::size::compact);
+            const auto form = play->getStatusToolsForm();
+            ordered = ordered && form >= lastForm;
+            lastForm = form;
+            forms << width << "px " << form << ", ";
+            fit = toolButtonsFit (*tools, buttons) && fit;
+
+            for (auto* button : buttons)
+                fit = fit && button->isVisible();
+        }
+
+        report << "status tools forms: " << forms.dropLastCharacters (2) << " (smallest " << minimum << "px)\n";
+        tools->setSize (720, ui::size::compact);
+        expect (fit && ordered && play->getStatusToolsForm() == 0 && lastForm == 4,
+                "the status tools shrink step by step and never drop a part, every shown button gets its whole width");
+        main.resized();
+    }
+
+    // 키 배열을 고쳐 저장하면 백업이 남는다. 뒤의 백업 검사가 20초 규칙에 걸리지 않게, 여기서 남긴 것은 지운다.
+    const auto keymapBackups = [&session]
+    {
+        juce::Array<juce::File> files;
+
+        for (const auto& entry : session.getBackups().list (session.getKeymapFile()))
+            files.add (entry.file);
+
+        return files;
+    };
+
+    const auto dropNewBackups = [&keymapBackups] (const juce::Array<juce::File>& before)
+    {
+        for (const auto& file : keymapBackups())
+            if (! before.contains (file))
+                file.deleteFile();
+    };
+
+    // 상태 줄: 글(킷 · 키 배열)은 제 폭대로 다 보이고, 도구는 글과 지연 · CPU 글 사이에 겹치지 않게 놓인다.
+    // 긴 키 배열 이름과 받아 적는 중이라는 글이 붙어도, 1000px 창에서 보기 도구가 하나도 빠지지 않는다.
+    {
+        const auto backupsBefore = keymapBackups();
+        auto& keymap = session.getKeymapDocument();
+        const auto oldName = keymap.getName();
+        keymap.setName (juce::String::fromUTF8 ("노페달_왼손키보드_오른손마우스 (상태 줄 검사)"));
+        session.saveKeymap();
+        session.dispatchPendingMessages();
+        main.setSize (1000, 680);
+        const auto started = session.startScoreRecording (0.0).isEmpty();
+        main.refreshStatus();
+        play->tick();
+
+        juce::Label* text = nullptr;
+        juce::Label* latency = nullptr;
+
+        for (auto* child : main.getChildren())
+        {
+            if (auto* labelChild = dynamic_cast<juce::Label*> (child))
+            {
+                if (labelChild->getText().contains (keymap.getName()))
+                    text = labelChild;
+                else if (labelChild->getText().contains ("CPU"))
+                    latency = labelChild;
+            }
+        }
+
+        auto* tools = play->getStatusTools();
+        const auto textWidth = text != nullptr ? ui::textWidth (text->getFont(), text->getText()) : 0;
+        const auto whole = text != nullptr && text->getWidth() >= textWidth;
+        const auto apart = text != nullptr && latency != nullptr && ! tools->getBounds().intersects (text->getBounds())
+                        && tools->getRight() <= latency->getRight() - ui::textWidth (latency->getFont(), latency->getText());
+        const auto fit = toolButtonsFit (*tools, { &play->getViewButton (0), &play->getViewButton (1), &play->getLabelsChip(), &play->getEditButton(),
+                                                   &play->getSilenceButton() })
+                      && play->getLabelsChip().isVisible() && play->getEditButton().isVisible();
+
+        if (text != nullptr)
+            report << "status text " << text->getBounds().toString() << " (" << textWidth << "px wanted), tools " << tools->getBounds().toString()
+                   << ", form " << play->getStatusToolsForm() << "\n";
+
+        session.stopScoreRecording();
+        keymap.setName (oldName);
+        session.saveKeymap();
+        dropNewBackups (backupsBefore);
+        session.dispatchPendingMessages();
+        main.refreshStatus();
+        expect (started && whole && apart && fit,
+                "1000px: the kit and keymap text shows whole while writing down, and the status tools sit between the texts with every part");
+    }
+
+    // Esc: 배치 편집 중이면 편집을 마친다. 키 배열이 Esc를 쓰면 그 키에 맡긴다 (소리를 끄지 않는다). 그 밖에는 모든 소리를 끈다.
+    {
+        const auto escape = hvd::keyFromName ("Escape");
+        expect (escape.has_value(), "the Escape key is known by name");
+
+        play->setShowingSet (true);
+        play->setEditing (true);
+        const auto editing = kit.isEditing();
+        const auto handled = play->escapePressed();
+        expect (editing && handled && ! kit.isEditing(), "Esc ends layout editing");
+
+        // 소리 끄기는 엔진이 받아 처리하면 runnerResets가 는다 (패드를 치지 않으므로 뒤의 장치 검사의 타격 수에 섞이지 않는다).
+        auto& engine = session.getEngine();
+        const auto resetsAfter = [&engine] (std::uint32_t before, int waitMs)
+        {
+            for (int waited = 0; waited < waitMs && engine.getRunnerResetCount() == before; waited += 10)
+                juce::Thread::sleep (10);
+
+            return engine.getRunnerResetCount() != before;
+        };
+
+        if (session.getAudio().getStatus().open)
+        {
+            const auto before = engine.getRunnerResetCount();
+            const auto stops = play->escapePressed();
+            expect (stops && resetsAfter (before, 500), "otherwise Esc stops every sound");
+        }
+        else
+        {
+            report << "skipped Esc stopping the sound (the output device is not open)\n";
+        }
+
+        // 키 배열에 Esc를 넣으면 그 키는 드럼이다: 화면은 Esc를 받지 않고 소리도 끄지 않는다.
+        const auto backupsBefore = keymapBackups();
+        auto& keymap = session.getKeymapDocument();
+        juce::DynamicObject::Ptr binding = new juce::DynamicObject();
+        binding->setProperty ("key", "Escape");
+        binding->setProperty ("pad", "kick");
+        binding->setProperty ("velocity", 1.0);
+        const auto at = keymap.addBinding (juce::var (binding.get()));
+        session.saveKeymap();
+        const auto mapped = escape.has_value() && session.getMapping() != nullptr && ! session.getMapping()->onPress[*escape].empty();
+
+        const auto before = engine.getRunnerResetCount();
+        const auto passed = ! play->escapePressed();
+        const auto keptSound = ! resetsAfter (before, session.getAudio().getStatus().open ? 100 : 0);
+        expect (mapped && passed && keptSound, "with Esc in the keymap, Esc is left to the keymap and the sound is not stopped");
+
+        keymap.removeBinding (at);
+        session.saveKeymap();
+        dropNewBackups (backupsBefore);
+        session.dispatchPendingMessages();
+        expect (escape.has_value() && session.getMapping() != nullptr && session.getMapping()->onPress[*escape].empty(), "the keymap is put back");
     }
 
     session.setSetting ("playScore", scoreWasOn);

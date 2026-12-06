@@ -27,6 +27,15 @@ juce::String strokeTag (const hvd::Stroke& stroke)
 constexpr int standGap = 16;      // 보면대 아래 끝과 드럼 그림 사이
 constexpr int stripGap = 8;       // 드럼 그림과 반주 줄 사이
 
+// 상태 줄 보기 도구의 사이
+constexpr int toolGap = 6;        // 보기 전환 · 이름 · 키 · 배치 편집 사이
+constexpr int silenceGap = ui::space::large;    // 왼쪽 묶음과 [소리 끄기] 사이 (최소)
+
+juce::String editTip()       { return ko ("악기를 끌어 옮기고 휠로 크기를 바꿉니다"); }
+juce::String silenceTip()    { return ko ("울리는 소리를 모두 멈춤 (Esc)"); }
+
+int captionWidth()           { return ui::textWidth (ui::font (ui::type::caption), ko ("보기")) + 8; }
+
 } // namespace
 
 //==============================================================================
@@ -53,12 +62,17 @@ PlayPage::StatusTools::StatusTools (PlayPage& owner)
     ui::setupButton (*this, editButton, ko ("배치 편집"), [this] { page.setEditing (true); });
     ui::setButtonKind (editButton, ui::ButtonKind::quiet);
     ui::setButtonIcon (editButton, ui::Icon::move);
-    editButton.setTooltip (ko ("악기를 끌어 옮기고 휠로 크기를 바꿉니다"));
 
     ui::setupButton (*this, silenceButton, ko ("소리 끄기"), [this] { page.session.allSoundOff(); });
     ui::setButtonKind (silenceButton, ui::ButtonKind::quiet);
     ui::setButtonIcon (silenceButton, ui::Icon::mute);
-    silenceButton.setTooltip (ko ("울리는 소리를 모두 멈춤 (Esc)"));
+
+    // 아이콘만 남아도 이름으로 찾을 수 있게 (화면 찍기 도구의 --state, 화면 읽기 프로그램)
+    for (auto* button : std::initializer_list<juce::Button*> { &viewButtons[0], &viewButtons[1], &labelsChip, &editButton, &silenceButton })
+    {
+        button->setName (button->getButtonText());
+        button->setTitle (button->getButtonText());
+    }
 
     // 배치 편집 막대. 기본 배치로는 사용자가 맞춘 배치를 지우므로 위험 버튼으로 두고 확인을 받는다.
     ui::setupButton (*this, resetButton, ko ("기본 배치로"), [this] { page.confirmResetLayout(); });
@@ -70,6 +84,7 @@ PlayPage::StatusTools::StatusTools (PlayPage& owner)
     for (auto* button : std::initializer_list<juce::Component*> { &viewButtons[0], &viewButtons[1], &labelsChip, &editButton, &silenceButton, &resetButton, &doneButton })
         ui::setCompact (*button, true);
 
+    applyForm (0);
     setSize (getIdealWidth(), ui::size::compact);
     update();
 }
@@ -90,26 +105,79 @@ void PlayPage::StatusTools::update()
     resetButton.setVisible (editing);
     doneButton.setVisible (editing);
 
+    // 가장 작은 폭이 바뀌면 (보기 전환, 배치 편집) 상태 줄이 글과 이 도구를 다시 놓는다.
+    const auto minimum = getMinimumWidth();
+
+    if (static_cast<int> (getProperties().getWithDefault ("minWidth", -1)) != minimum)
+    {
+        getProperties().set ("minWidth", minimum);
+
+        if (auto* parent = getParentComponent())
+            parent->resized();
+    }
+
     resized();
     repaint();
 }
 
-int PlayPage::StatusTools::getIdealWidth() const
+void PlayPage::StatusTools::applyForm (int level)
 {
-    const auto captionWidth = ui::textWidth (ui::font (ui::type::caption), ko ("보기")) + 8;
-    return captionWidth + ui::idealButtonWidth (viewButtons[0]) + ui::idealButtonWidth (viewButtons[1])
-         + 6 + labelsChip.getIdealWidth() + 6 + ui::idealButtonWidth (editButton) + 24 + ui::idealButtonWidth (silenceButton);
+    form = juce::jlimit (0, lastForm, level);
+
+    // 글을 뺀 부품은 이름을 툴팁에 적는다.
+    const auto set = [] (juce::Button& button, bool withText, const juce::String& tip)
+    {
+        const auto text = withText ? button.getName() : juce::String();
+
+        if (button.getButtonText() != text)
+            button.setButtonText (text);
+
+        button.setTooltip (tip);
+    };
+
+    set (viewButtons[0], form < 2, form < 2 ? juce::String() : viewButtons[0].getName());
+    set (viewButtons[1], form < 2, form < 2 ? juce::String() : viewButtons[1].getName());
+    set (editButton, form < 3, form < 3 ? editTip() : editButton.getName() + ui::separator() + editTip());
+    set (silenceButton, form < 3, form < 3 ? silenceTip() : silenceButton.getName() + ui::separator() + silenceTip());
+    set (labelsChip, form < 4, form < 4 ? juce::String() : labelsChip.getName());
+}
+
+int PlayPage::StatusTools::formWidth (int level)
+{
+    applyForm (level);
+
+    if (editing)
+        return ui::idealButtonWidth (resetButton) + toolGap + ui::idealButtonWidth (doneButton) + 8;
+
+    return (form < 1 ? captionWidth() : 0) + ui::idealButtonWidth (viewButtons[0]) + ui::idealButtonWidth (viewButtons[1])
+         + (labelsChip.isVisible() ? toolGap + labelsChip.getIdealWidth() : 0)
+         + (editButton.isVisible() ? toolGap + ui::idealButtonWidth (editButton) : 0)
+         + silenceGap + ui::idealButtonWidth (silenceButton);
+}
+
+int PlayPage::StatusTools::getIdealWidth()
+{
+    const auto shown = form;
+    const auto width = formWidth (0);
+    applyForm (shown);
+    return width;
+}
+
+int PlayPage::StatusTools::getMinimumWidth()
+{
+    const auto shown = form;
+    const auto width = formWidth (lastForm);
+    applyForm (shown);
+    return width;
 }
 
 void PlayPage::StatusTools::resized()
 {
     auto area = getLocalBounds();
-    const auto height = getHeight();
-    const auto place = [&area, height] (juce::Component& component, int width, bool fromRight = false)
+    const auto place = [&area] (juce::Component& component, int width, bool fromRight = false)
     {
         width = juce::jmin (width, area.getWidth());
         component.setBounds (fromRight ? area.removeFromRight (width) : area.removeFromLeft (width));
-        juce::ignoreUnused (height);
     };
 
     captionArea = editTitleArea = {};
@@ -118,38 +186,41 @@ void PlayPage::StatusTools::resized()
     {
         // 편집 막대: 왼쪽에 이름과 할 수 있는 것, 오른쪽 끝에 [기본 배치로] [완료]
         place (doneButton, ui::idealButtonWidth (doneButton) + 8, true);
-        area.removeFromRight (6);
+        area.removeFromRight (toolGap);
         place (resetButton, ui::idealButtonWidth (resetButton), true);
         area.removeFromRight (ui::space::large);
         editTitleArea = area;
         return;
     }
 
+    // 받은 폭에 들어가는 가장 자세한 모양을 고른다 ('보기' 글 → 보기 전환 아이콘만 → 배치 편집 · 소리 끄기 아이콘만 → 이름 · 키 스위치만).
+    auto level = 0;
+
+    while (level < lastForm && formWidth (level) > getWidth())
+        ++level;
+
+    applyForm (level);
+
     // 오른쪽 끝: [소리 끄기]
     place (silenceButton, ui::idealButtonWidth (silenceButton), true);
-    area.removeFromRight (ui::space::large);
+    area.removeFromRight (silenceGap);
 
-    // 왼쪽: '보기' [타일 | 드럼 세트] [이름 · 키] [배치 편집]. 자리가 모자라면 '보기'를 빼고, 보기 전환은 아이콘만 둔다.
-    const auto captionWidth = ui::textWidth (ui::font (ui::type::caption), ko ("보기")) + 8;
-    auto segmentWidths = std::array<int, 2> { ui::idealButtonWidth (viewButtons[0]), ui::idealButtonWidth (viewButtons[1]) };
-    const auto rest = (labelsChip.isVisible() ? 6 + labelsChip.getIdealWidth() : 0) + (editButton.isVisible() ? 6 + ui::idealButtonWidth (editButton) : 0);
-    const auto showCaption = captionWidth + segmentWidths[0] + segmentWidths[1] + rest <= area.getWidth();
+    // 왼쪽: '보기' [타일 | 드럼 세트] [이름 · 키] [배치 편집]
+    if (form < 1)
+        captionArea = area.removeFromLeft (captionWidth());
 
-    if (showCaption)
-        captionArea = area.removeFromLeft (captionWidth);
-
-    for (std::size_t i = 0; i < viewButtons.size(); ++i)
-        place (viewButtons[i], segmentWidths[i]);
+    for (auto& button : viewButtons)
+        place (button, ui::idealButtonWidth (button));
 
     if (labelsChip.isVisible())
     {
-        area.removeFromLeft (6);
+        area.removeFromLeft (toolGap);
         place (labelsChip, labelsChip.getIdealWidth());
     }
 
     if (editButton.isVisible())
     {
-        area.removeFromLeft (6);
+        area.removeFromLeft (toolGap);
         place (editButton, ui::idealButtonWidth (editButton));
     }
 }
@@ -207,6 +278,15 @@ PlayPage::PlayPage (Session& sessionToUse)
 
     // 위 보면대: 악보 줄이 나타나거나 사라지면 드럼 그림의 자리가 바뀐다.
     stand.onRowsChanged = [this] { resized(); };
+
+    // 보면대는 불투명이라 둥근 모서리 바깥에 비칠 것(창 바탕과 떠 있음 그림자)을 대신 칠해 준다.
+    stand.paintBehind = [this] (juce::Graphics& g)
+    {
+        g.fillAll (ui::theme().background);
+
+        if (standShadow.isValid())
+            g.drawImageAt (standShadow, standShadowArea.getX() - stand.getX(), standShadowArea.getY() - stand.getY());
+    };
     addAndMakeVisible (stand);
     addAndMakeVisible (trackStrip);
 

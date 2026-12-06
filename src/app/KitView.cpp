@@ -530,6 +530,15 @@ bool KitView::isNameShown (int index)
     return juce::isPositiveAndBelow (index, static_cast<int> (labels.size())) && labels[static_cast<std::size_t> (index)].showName;
 }
 
+juce::Rectangle<float> KitView::getNameBounds (int index)
+{
+    if (labelsDirty || labels.size() != items.size())
+        layoutLabels();
+
+    return juce::isPositiveAndBelow (index, static_cast<int> (labels.size())) ? labels[static_cast<std::size_t> (index)].nameBounds
+                                                                               : juce::Rectangle<float>();
+}
+
 juce::Rectangle<float> KitView::getKeyCapsBounds (int index)
 {
     if (labelsDirty || labels.size() != items.size())
