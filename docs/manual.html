@@ -14,7 +14,7 @@
     --num: "Segoe UI", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+  html { scroll-padding-top: 24px; }
   body { margin: 0; background: var(--void); color: var(--text); font: 15px/1.7 var(--font); word-break: keep-all; }
   a { color: var(--flame); text-decoration: none; }
   a:hover { text-decoration: underline; }
@@ -80,6 +80,7 @@
   .notation .sym { min-width: 64px; color: var(--quiet); font-family: var(--num); }
 
   footer { margin-top: 40px; color: var(--faint); font-size: 13px; }
+  section:last-of-type { min-height: calc(100vh - 60px); }
 
   @media (max-width: 900px) {
     .layout { grid-template-columns: 1fr; }
@@ -108,7 +109,7 @@
 <div class="layout">
 
 <nav aria-label="목차">
-  <div class="brand"><img src="../assets/icon.svg" alt="">Hogyun's Virtual Drum<br>사용 설명서</div>
+  <div class="brand"><img src="../assets/icon.svg" width="34" height="34" alt="">Hogyun's Virtual Drum<br>사용 설명서</div>
   <ol>
     <li><a href="#start">바로 치기</a></li>
     <li><a href="#screen">화면 한눈에</a></li>
@@ -149,7 +150,7 @@
 <section id="screen">
   <h2>화면 한눈에</h2>
   <figure>
-    <img src="screenshots/play-score.png" alt="연주 화면: 위에 보면대, 가운데 드럼 그림, 아래 반주 줄과 상태 줄" loading="lazy">
+    <img src="screenshots/play-score.png" width="2240" height="1520" alt="연주 화면: 위에 보면대, 가운데 드럼 그림, 아래 반주 줄과 상태 줄">
     <figcaption>연주 화면. 누를 것은 드럼 그림 밖, 위아래 띠에만 있습니다.</figcaption>
   </figure>
   <table>
@@ -216,7 +217,7 @@
 
   <h3>반주 · 녹음 화면</h3>
   <figure>
-    <img src="screenshots/track.png" alt="반주 · 녹음 화면" loading="lazy">
+    <img src="screenshots/track.png" width="2240" height="1520" alt="반주 · 녹음 화면">
   </figure>
   <table>
     <tr><td><span class="b">드럼 빼기</span></td><td>원곡의 드럼을 빼고 틉니다. 처음 한 번은 만드는 데 몇 초~몇십 초(상태 등에 진행). 다음부터는 바로.</td></tr>
@@ -268,7 +269,7 @@
 
   <h3>악보 화면</h3>
   <figure>
-    <img src="screenshots/score.png" alt="악보 화면" loading="lazy">
+    <img src="screenshots/score.png" width="2240" height="1520" alt="악보 화면">
   </figure>
   <table>
     <tr><td>윗줄</td><td>악보 목록 · <span class="b">복제</span> · <span class="b">백업</span> · ⋯ · 정보(템포, 박자표, 마디, 음표) · <span class="b warn">⚠ 애매한 음표 3 ‹ ›</span> · <span class="b">영상 만들기 | 가로 ▾</span></td></tr>
@@ -281,7 +282,7 @@
 
   <h3>편집</h3>
   <figure>
-    <img src="screenshots/score-edit.png" alt="악보 편집 중: 편집 막대와 마우스를 올린 자리의 악기 이름" loading="lazy">
+    <img src="screenshots/score-edit.png" width="2240" height="1520" alt="악보 편집 중: 편집 막대와 마우스를 올린 자리의 악기 이름">
   </figure>
   <p><span class="b">편집</span>을 누르면 도구 줄이 편집 막대로 바뀝니다. 끝내기는 <span class="b main">✓ 완료</span> 또는 <kbd>Esc</kbd>.</p>
   <table>
@@ -319,7 +320,7 @@
     <li>⋯ → 보기: 한 줄 마디 수(2~8), 음표 색(악기 색 / 한 색).</li>
   </ul>
   <figure>
-    <img src="screenshots/score-video.png" alt="악보 영상의 한 장면" loading="lazy">
+    <img src="screenshots/score-video.png" width="1920" height="1080" alt="악보 영상의 한 장면">
     <figcaption>악보 영상. 위로 악보와 재생선이 지나가고 드럼이 칩니다.</figcaption>
   </figure>
 
@@ -374,7 +375,7 @@
 <section id="kit">
   <h2>킷</h2>
   <figure>
-    <img src="screenshots/kit.png" alt="킷 화면" loading="lazy">
+    <img src="screenshots/kit.png" width="2240" height="1520" alt="킷 화면">
   </figure>
   <table>
     <tr><td>윗줄</td><td>킷 목록 · <span class="b">복제</span> · <span class="b">백업</span> · ⋯(ZIP 가져오기, SFZ 가져오기, 내보내기, 이름 바꾸기, 폴더 열기) · <span class="b">↶</span> <span class="b">↷</span></td></tr>
@@ -392,7 +393,7 @@
 <section id="keys">
   <h2>키 배열</h2>
   <figure>
-    <img src="screenshots/keys.png" alt="키 배열 화면" loading="lazy">
+    <img src="screenshots/keys.png" width="2240" height="1520" alt="키 배열 화면">
   </figure>
   <h3>키에 동작 붙이기</h3>
   <ol class="steps">
@@ -420,7 +421,7 @@
 <section id="mixer">
   <h2>믹서</h2>
   <figure>
-    <img src="screenshots/mixer.png" alt="믹서 화면" loading="lazy">
+    <img src="screenshots/mixer.png" width="2240" height="1520" alt="믹서 화면">
   </figure>
   <table>
     <tr><td>패드 줄</td><td>음량, 팬, 리버브로 보내는 양, 뮤트, 솔로(이 패드만 듣기). 이름을 누르면 들어 보기.</td></tr>
