@@ -114,6 +114,7 @@ juce::String Session::playScore (double fromTick, double countInTicks)
         return ko ("고른 악보가 없습니다");
 
     endScoreAutoplay();
+    steppedTick = -1.0;    // 다른 자리에서 시작한다. 방향키로 온 것이면 moveScoreTo가 다시 적는다
 
     if (scores.getCurrent()->hasSong() && ! isTrackOfScore())
     {
@@ -629,6 +630,36 @@ void Session::commitRecording (bool everything)
     }
 }
 
+double Session::getStepTick (const hvd::Score& score) const
+{
+    const auto tick = getScoreTick();    // 첫 마디 앞이면 음수
+
+    if (steppedTick < 0.0 || steppedRequest != track.getRequestSerial() || steppedScore != scores.getSerial())
+        return tick;
+
+    // 옮긴 직후의 곡 위치는 아직 옮긴 자리보다 앞이다: 들리는 소리를 따라 늦게 알리고, 자동연주는 조금 앞에서 시작한다.
+    // 그 위치로 세면 키를 누르고 있는 동안(0.03초마다) 같은 마디로만 다시 간다. 그동안은 옮긴 자리에서 센다.
+    const auto elapsed = juce::Time::getMillisecondCounter() - steppedMs;
+    const auto behind = score.secondsOfTick (steppedTick) - score.secondsOfTick (tick);
+    const auto arriving = behind > 0.0 && behind < scoreLeadInSeconds + 0.1 && elapsed < 2000;
+
+    return elapsed < 400 || arriving ? steppedTick : tick;
+}
+
+void Session::moveScoreTo (const hvd::Score& score, double tick)
+{
+    // 자동연주 중이면 거기서부터 이어 치고, 아니면 곡의 자리만 옮긴다 (틀어 둔 곡은 계속 간다).
+    if (scoreArmed)
+        playScore (tick);
+    else
+        track.seek (score.secondsOfTick (tick));
+
+    steppedTick = tick;
+    steppedMs = juce::Time::getMillisecondCounter();
+    steppedRequest = track.getRequestSerial();
+    steppedScore = scores.getSerial();
+}
+
 int Session::stepScoreBar (int direction)
 {
     const auto* score = scores.getCurrent();
@@ -637,18 +668,13 @@ int Session::stepScoreBar (int direction)
         return -1;
 
     const auto perBar = static_cast<double> (score->ticksPerBar());
-    const auto tick = getScoreTick();
+    const auto tick = getStepTick (*score);
     const auto bar = std::floor (tick / perBar);
     const auto wellInside = tick - bar * perBar > 0.5 * hvd::ticksPerBeat;
     const auto target = juce::jlimit (0.0, static_cast<double> (score->barCount() - 1),
                                       direction > 0 ? bar + 1.0 : (wellInside ? bar : bar - 1.0));
 
-    // 자동연주 중이면 거기서부터 이어 치고, 아니면 곡의 자리만 옮긴다 (틀어 둔 곡은 계속 간다).
-    if (scoreArmed)
-        playScore (target * perBar);
-    else
-        track.seek (score->secondsOfTick (target * perBar));
-
+    moveScoreTo (*score, target * perBar);
     return static_cast<int> (target);
 }
 
@@ -660,14 +686,10 @@ int Session::stepScoreSection (int direction)
         return -1;
 
     const auto perBar = static_cast<double> (score->ticksPerBar());
-    const auto bar = static_cast<int> (std::floor (std::max (0.0, getScoreTick()) / perBar));
+    const auto bar = static_cast<int> (std::floor (std::max (0.0, getStepTick (*score)) / perBar));
     const auto target = hvd::sectionBarFrom (*score, bar, direction);
 
-    if (scoreArmed)
-        playScore (target * perBar);
-    else
-        track.seek (score->secondsOfTick (target * perBar));
-
+    moveScoreTo (*score, target * perBar);
     return target;
 }
 

@@ -58,6 +58,114 @@ bool checkScoreLive (ScoreCheckContext& context)
         session.poll();
     };
 
+    // 방향키를 꾹 누르고 있기: 키가 0.03초마다 되풀이되어도 누를 때마다 한 마디씩 간다.
+    // 곡의 위치는 들리는 소리를 따라 조금 늦고 자동연주는 마디의 0.25초 앞에서 시작하므로, 옮긴 직후에는 아직 앞 마디로 읽힌다.
+    {
+        hvd::Score held;
+        held.name = "held";
+        held.songFile = song.getFullPathName().toStdString();
+        held.songSize = song.getSize();
+        held.tempo = hvd::TempoMap (300.0, 0.0);    // 한 마디가 0.8초
+
+        for (int beat = 0; beat < 7 * 4; ++beat)
+            held.notes.push_back ({ beat * 960, "kick", 1.0f, 0, {} });
+
+        session.addScore (held, "held");
+        run (100);
+
+        const auto hold = [&session, &run] (int direction, int times)
+        {
+            juce::StringArray bars;
+
+            for (int i = 0; i < times; ++i)
+            {
+                bars.add (juce::String (session.stepScoreBar (direction)));
+                run (30);
+            }
+
+            return bars.joinIntoString (" ");
+        };
+
+        const auto forwardAndBack = [&hold]
+        {
+            const auto forward = hold (1, 4);
+            const auto back = hold (-1, 4);
+            return forward + " | " + back;
+        };
+
+        const auto& track = session.getTrack();
+        session.getTrack().seek (0.0);
+        run (100);
+        const auto stopped = forwardAndBack();
+
+        session.getTrack().setPlaying (true);
+        run (200);
+        const auto playing = forwardAndBack();
+        session.getTrack().setPlaying (false);
+        session.getTrack().seek (0.0);
+        run (100);
+
+        session.playScore (0.0);
+        run (100);
+        const auto autoplay = forwardAndBack();
+        const auto stillPlaying = session.isScoreAutoplaying() && track.isPlaying();
+
+        // 옮긴 뒤 곡이 흘러가면 다시 지금 자리에서 센다.
+        session.stepScoreBar (1);
+        run (1500);
+        const auto later = session.stepScoreBar (1);
+
+        // 옮긴 직후에 다른 자리로 갔으면 거기서 센다.
+        session.stopScore();
+        session.getTrack().seek (held.secondsOfTick (4.0 * 3840.0));
+        run (30);
+        session.stepScoreBar (-1);
+        session.getTrack().seek (held.secondsOfTick (1.5 * 3840.0));
+        run (150);
+        const auto elsewhere = session.stepScoreBar (1);
+
+        // 느리게 튼 자동연주(앞에서 시작하는 시간이 두 배)와 곡 없이 치는 악보, PageDown도 같다.
+        session.getTrack().setSpeed (0.5f);
+        session.playScore (0.0);
+        run (100);
+        session.stepScoreBar (1);
+        run (450);    // 키를 누르고 되풀이가 시작될 때까지
+        const auto slow = hold (1, 3);
+        session.stopScore();
+        session.getTrack().setSpeed (1.0f);
+
+        session.playScore (0.0);
+        run (100);
+        juce::StringArray sections;
+
+        for (int i = 0; i < 2; ++i)
+        {
+            sections.add (juce::String (session.stepScoreSection (i == 0 ? 1 : -1)));
+            run (30);
+        }
+
+        session.stopScore();
+        auto free = held;
+        free.songFile.clear();
+        free.songSize = 0;
+        session.addScore (free, "held free");
+        session.playScore (0.0);
+        run (100);
+        const auto alone = forwardAndBack();
+        session.stopScore();
+        report << "slow " << slow << ", sections " << sections.joinIntoString (" ") << ", without a song " << alone << "\n";
+        expect (slow == "2 3 4" && sections.joinIntoString (" ") == "4 0" && alone == "1 2 3 4 | 3 2 1 0", "also when slowed down, section by section, and without a song");
+
+        report << "arrow keys held: stopped " << stopped << ", playing " << playing << ", autoplay " << autoplay << "; later " << later << ", elsewhere " << elsewhere << "\n";
+        const juce::String wanted ("1 2 3 4 | 3 2 1 0");
+        expect (stopped == wanted && playing == wanted && autoplay == wanted && stillPlaying, "holding an arrow key keeps moving a bar at a time, both ways");
+        expect (later == 3 && elsewhere == 2, "after a while, or after moving elsewhere, the bars are counted from there");
+
+        session.getTrack().seek (0.0);
+        run (100);
+        played.clear();
+    }
+
     // 곡의 1초가 첫 박, 템포 120: 박마다 킥, 그 사이에 스네어. 셋째 박의 스네어에는 40ms 뒤의 타격이 하나 붙는다.
     hvd::Score follow;
     follow.name = "follow";

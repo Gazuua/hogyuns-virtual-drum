@@ -565,6 +565,8 @@ private:
     void useScoreOfSong();       // 연 곡에 이어진 악보가 있으면 고른다
     void applyScoreTempo();      // 지금 반주가 악보의 곡이면(곡이 없는 악보도) 프로그램 템포를 악보의 템포로
     void endScoreAutoplay();     // 자동연주를 그만둔다 (반주는 건드리지 않는다)
+    double getStepTick (const hvd::Score& score) const;           // 방향키가 셀 자리: 지금 자리, 방금 옮겼으면 옮긴 자리
+    void moveScoreTo (const hvd::Score& score, double tick);      // 방향키로 옮긴다
     void applyFreeLoop();        // 곡 없는 악보의 되풀이 구간을 자동연주기에 알린다
     void noteRecordedHit (const hvd::HitEvent& event);    // 받아 적는 중에 사람이 친 것
     void commitRecording (bool everything);               // 받아 적은 것을 악보에 얹는다 (everything이 아니면 방금 친 것은 다음에)
@@ -702,6 +704,11 @@ private:
     ScorePlayer scorePlayer;
     bool scoreArmed = false;            // 자동연주 중이다 (playScore부터 곡이 멈추거나 끝까지 칠 때까지)
     bool scoreFree = false;             // 그 자동연주가 곡 없이 드럼만 치는 것인지
+
+    // 방향키로 마지막에 옮긴 자리. 곡의 위치가 거기에 닿을 때까지 다음 마디를 여기서 센다 (getStepTick)
+    double steppedTick = -1.0;
+    juce::uint32 steppedMs = 0;
+    std::uint32_t steppedRequest = 0, steppedScore = 0;
     bool countingIn = false;            // 카운트인 중이다 (playScore에 countInTicks를 준 뒤 fromTick에 닿을 때까지)
     double countInEndSeconds = 0.0;     // 카운트인이 끝나는 악보의 시각 (fromTick의 자리)
     bool scoreRestorePending = true;    // 지난번에 고른 악보(설정의 "score")를 첫 poll에 다시 고른다
