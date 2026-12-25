@@ -118,6 +118,7 @@ void testDrummerCymbals();
 void testBodySculpt();
 void testStagePeople();
 void testStageShow();
+void testStageEffects();
 
 // ScoreTests.cpp
 void testStaffPlaces();

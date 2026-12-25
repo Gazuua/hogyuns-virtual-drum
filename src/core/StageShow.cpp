@@ -1,7 +1,6 @@
 #include "StageShow.h"
 
 #include <algorithm>
-#include <cstdint>
 
 namespace hvd
 {
@@ -17,22 +16,6 @@ double smooth (double x) noexcept       { x = clamp01 (x); return x * x * (3.0 -
 double wave (double turns) noexcept     { return std::sin (2.0 * pi * turns); }
 
 Vec3 times (Vec3 a, Vec3 b) noexcept    { return { a.x * b.x, a.y * b.y, a.z * b.z }; }
-
-/** 관객을 흩뜨리는 난수. 언제 만들어도 같은 모습이 된다. */
-class Scatter
-{
-public:
-    double next() noexcept
-    {
-        state = static_cast<std::uint32_t> (static_cast<std::uint64_t> (state) * 1664525u + 1013904223u);
-        return state / 4294967296.0;
-    }
-
-    double around (double amount) noexcept  { return (next() - 0.5) * 2.0 * amount; }
-
-private:
-    std::uint32_t state = 7;
-};
 
 /** 몇 마디씩 돌아가며 쓰는 색 두 가지. */
 struct Hues { Vec3 main, second; };
@@ -129,7 +112,7 @@ StageShow::StageShow (TempoMap grid, std::vector<Cue> cues) : beats (std::move (
     }
 
     // 관객: 뒤로 갈수록 촘촘해 보인다. 셋 가운데 둘쯤이 응원봉을 들었다.
-    Scatter random;
+    SteadyRandom random (7);
 
     for (int row = 0; row < 12; ++row)
         for (int seat = 0; seat < 30; ++seat)
@@ -148,6 +131,19 @@ StageShow::StageShow (TempoMap grid, std::vector<Cue> cues) : beats (std::move (
             fan.stick = fan.arms != 0 && random.next() < 0.88 ? static_cast<int> (random.next() * 100.0) : -1;
             fans.push_back (fan);
         }
+
+    // 터지는 것과 흔들림은 조명과 같은 타격을 따른다.
+    const auto hitsOf = [] (const std::vector<double>& times, const std::vector<double>& powers)
+    {
+        std::vector<StageEffects::Hit> hits;
+
+        for (std::size_t i = 0; i < times.size(); ++i)
+            hits.push_back ({ times[i], powers[i] });
+
+        return hits;
+    };
+
+    effects = StageEffects (beats, hitsOf (kicks, kickPower), hitsOf (flashes, flashPower), [this] (double t) { return energyAt (t); });
 }
 
 double StageShow::energyAt (double seconds) const noexcept
@@ -257,17 +253,76 @@ StageShow::Look StageShow::lookAt (double seconds) const
     look.rims[0] = (mix (palette.main, white, 0.18) * (60.0 + 50.0 * e + 80.0 * onBeat * (alternate ? 1.0 : 0.25)) + white * (180.0 * flash)) * open;
     look.rims[1] = (mix (palette.second, white, 0.18) * (60.0 + 50.0 * e + 80.0 * onBeat * (alternate ? 0.25 : 1.0)) + white * (180.0 * flash)) * open;
     look.fill = (mix ({ 1.0, 0.86, 0.72 }, glow, 0.35) * (11.0 + 3.0 * e + 3.0 * onBeat) + white * (26.0 * flash)) * open;
+
+    // 4. 불기둥이 솟는 동안에는 무대와 객석이 불빛에 물든다.
+    if (const auto fire = effects.fireAt (seconds); fire > 0.0)
+    {
+        const Vec3 blaze { 1.0, 0.40, 0.10 };
+        look.lights[1] = look.lights[1] + Vec3 { 0.5, 0.35, 0.2 } * fire;
+        look.lights[4] = look.lights[4] + Vec3 { 1.9, 1.7, 1.2 } * fire;
+        look.lights[5] = look.lights[5] + Vec3 { 0.8, 0.7, 0.5 } * fire;
+        look.ambient = look.ambient + blaze * (0.45 * fire);
+        look.haze = look.haze + blaze * (1.3 * fire);
+        look.sky = look.sky + blaze * (2.0 * fire);
+
+        for (auto& rim : look.rims)
+            rim = rim + blaze * (190.0 * fire);
+    }
+
     return look;
 }
 
 //==============================================================================
+StageShow::Pattern StageShow::patternAt (const Fan& fan, double beat) const noexcept
+{
+    const auto of = [&] (double section) -> Pattern
+    {
+        const auto x = fan.place.x, back = -5.75 - fan.place.z;     // 가운데에서 옆으로, 맨 앞줄에서 뒤로 (미터)
+        const auto crestOf = [] (double turns) { return std::pow (0.5 + 0.5 * std::cos (2.0 * pi * turns), 4.0); };
+        const auto kind = ((static_cast<int> (section) % 4) + 4) % 4;
+
+        if (kind == 0)
+            return {};
+
+        if (kind == 1)      // 파도: 네 박에 한 번씩 왼쪽에서 오른쪽으로
+        {
+            const auto crest = crestOf (beat / 4.0 - x / 14.0 - back / 40.0);
+            return { crest, crest };
+        }
+
+        if (kind == 2)      // 줄무늬: 박마다 두 색이 자리를 바꾼다
+        {
+            const auto stripe = static_cast<int> (std::floor (x / 2.6)) % 2 == 0 ? 0.0 : 1.0;
+            const auto count = std::floor (beat), turn = smooth ((beat - count) / 0.18);
+            const auto now = std::abs (std::fmod (count, 2.0)) < 0.5 ? stripe : 1.0 - stripe;
+            return { now * turn + (1.0 - now) * (1.0 - turn), 0.0 };
+        }
+
+        // 물결: 앞줄 가운데에서 퍼진다
+        const auto crest = crestOf (beat / 4.0 - std::hypot (x, back * 1.4) / 9.0);
+        return { crest, crest * 0.8 };
+    };
+
+    // 색과 함께 네 마디마다 바뀐다.
+    const auto section = beat / (4.0 * std::max (1, beats.beatsPerBar)), index = std::floor (section);
+    const auto mixing = smooth ((section - index) * 4.0 * beats.beatsPerBar / 0.5);
+    const auto now = of (index);
+
+    if (mixing >= 1.0)
+        return now;
+
+    const auto before = of (index - 1.0);
+    return { before.second + (now.second - before.second) * mixing, before.crest + (now.crest - before.crest) * mixing };
+}
+
 StageShow::FanPose StageShow::fanAt (const Fan& fan, double beat, double e) const noexcept
 {
     const auto b = beat - fan.phase;
     const auto hop = std::abs (std::sin (pi * b));                          // 박마다 뛴다
     const auto height = (0.015 + 0.13 * smooth ((e - 0.35) / 0.45)) * fan.spirit;
     const auto lean = 0.075 * wave (b / 4.0) * fan.spirit;                  // 두 박마다 좌우로
-    const auto place = fan.place + Vec3 { 0.05 * wave (b / 4.0) * fan.spirit, height * hop, 0 };
+    const auto crest = patternAt (fan, beat).crest;                         // 파도가 지나가면 일어선다
+    const auto place = fan.place + Vec3 { 0.05 * wave (b / 4.0) * fan.spirit, height * hop + 0.13 * crest, 0 };
 
     const auto up = normalised (Vec3 { lean, 1.0, 0.05 });
     const auto body = makeFrame (place, up, { std::cos (fan.turn), 0, std::sin (fan.turn) });
@@ -282,13 +337,13 @@ StageShow::FanPose StageShow::fanAt (const Fan& fan, double beat, double e) cons
         const auto swinging = 0.42 * wave (b / 4.0 + 0.02 * sign);
         const auto thrusting = 0.55 * std::pow (0.5 + 0.5 * std::cos (2.0 * pi * b), 1.5) - 0.12;
         const auto excited = smooth ((e - 0.40) / 0.30);
-        const auto sideways = swinging * (1.0 - 0.75 * excited) + 0.10 * sign;
-        const auto forward = 0.10 + thrusting * excited;
+        const auto sideways = swinging * (1.0 - 0.75 * excited) * (1.0 - 0.6 * crest) + 0.10 * sign;
+        const auto forward = 0.10 + thrusting * excited * (1.0 - 0.6 * crest);
 
         const auto arm = normalised (body.y + body.x * sideways + Vec3 { 0, 0, 1 } * forward);
         const auto shoulder = body.at (sign * 0.185 * fan.size, 0, 0);
         const auto f = makeFrame (shoulder, arm, body.x);
-        const auto size = fan.size * (0.92 + 0.10 * hop);
+        const auto size = fan.size * (0.90 + 0.10 * hop + 0.12 * crest);
         pose.arms[static_cast<std::size_t> (side)] = matrixOf (f.x * size, f.y * size, f.z * size, f.o);
     }
 
@@ -297,12 +352,21 @@ StageShow::FanPose StageShow::fanAt (const Fan& fan, double beat, double e) cons
 
 Vec3 StageShow::stickColour (const Fan& fan, double seconds) const noexcept
 {
-    const auto palette = paletteAt (beatAt (seconds));
+    const auto beat = beatAt (seconds);
+    const auto palette = paletteAt (beat);
+    const auto pattern = patternAt (fan, beat);
 
-    // 열에 일곱은 무대의 색을 따르고 나머지는 저마다의 색이다.
-    const auto own = fan.stick % 10;
-    const auto colour = own < 5 ? palette.main : own < 7 ? palette.second : hues[static_cast<std::size_t> (fan.stick / 10) % hues.size()].main;
-    return mix (colour, { 1, 1, 1 }, 0.04) * (2.3 + 0.02 * (fan.stick % 37));
+    // 객석이 한꺼번에 바뀐다. 크래시에는 모두 하얗게 켜졌다가 제 색으로 돌아온다.
+    std::size_t which = 0;
+    const auto sinceCrash = sinceLast (flashes, seconds, &which);
+    const auto flash = sinceCrash < 2.0 ? flashPower[which] * std::exp (-sinceCrash / 0.22) : 0.0;
+    const auto inBeat = beat - std::floor (beat);
+    const auto glow = 0.82 + 0.28 * std::exp (-inBeat * 3.0) + 0.75 * pattern.crest + 0.004 * (fan.stick % 37);
+
+    // 가장 밝은 색을 1로 맞춰 어느 색이든 같은 세기로 빛난다.
+    auto colour = mix (palette.main, palette.second, pattern.second);
+    colour = colour * (1.0 / std::max ({ colour.x, colour.y, colour.z }));
+    return mix (colour, { 1.0, 0.97, 0.92 }, 0.65 * flash) * (glow * (1.0 + 1.6 * flash));
 }
 
 } // namespace hvd

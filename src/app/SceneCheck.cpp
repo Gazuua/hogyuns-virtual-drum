@@ -87,12 +87,23 @@ bool checkSceneFrames (juce::String& report)
     expect (drums > 20.0 && drums < 150.0, "the drums are lit, neither black nor white");
     expect (redBelow > width * height / 250 && redBelow > redAbove, "the red shells stand in the lower part");
 
-    // 크래시에 무대가 번쩍이고 곧 잦아든다.
-    const auto flash = brightnessOf (frames.front(), 0, height / 3), after = brightnessOf (frames.back(), 0, height / 3);
-    report << "stage " << juce::String (flash, 1) << " at the crash, " << juce::String (after, 1) << " after\n";
-    expect (flash > after * 1.10 && after > 8.0, "the stage flashes with the crash cymbal");
+    // 크래시에 무대가 번쩍이고 불기둥이 솟는다. 크래시가 없는 그림과 견준다.
+    const auto crashing = request;
+    std::erase_if (request.cues, [] (const auto& cue) { return cue.kind == hvd::StageShow::Cue::Kind::crash; });
+    std::vector<std::vector<std::uint8_t>> calm;
 
-    // 스틱과 손, 사람들이 움직인다.
+    if (! draw (calm))
+        return ok;
+
+    request = crashing;
+    const auto flash = brightnessOf (frames.front(), 0, height / 3), dark = brightnessOf (calm.front(), 0, height / 3);
+    const auto fire = brightnessOf (frames.back(), 0, height / 3), after = brightnessOf (calm.back(), 0, height / 3);
+    report << "stage " << juce::String (flash, 1) << " at the crash and " << juce::String (fire, 1) << " with the flames, "
+           << juce::String (dark, 1) << " and " << juce::String (after, 1) << " without a crash\n";
+    expect (flash > dark * 1.10 && dark > 8.0, "the stage flashes with the crash cymbal");
+    expect (fire > after * 1.10, "flames rise after the crash");
+
+    // 스틱과 사람들이 움직인다.
     auto changed = 0;
 
     for (std::size_t i = 0; i < frames.front().size(); i += 4)

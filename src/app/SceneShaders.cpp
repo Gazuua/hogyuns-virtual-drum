@@ -869,12 +869,13 @@ std::string crowd()
     return std::string (version) + noise + lights + stage + R"glsl(
 in vec3 position, meshNormal, meshTangent, local, restPosition;
 flat in vec2 tag;
-flat in vec4 tint;                            // 옷의 색. w가 있으면 스스로 빛난다
+flat in vec4 tint;                            // 옷의 색. w가 1이면 스스로 빛나고, 0과 1 사이면 꽃가루다
 layout (location = 0) out vec4 colour;
 
 uniform sampler2D baked;                      // 미리 그린 나머지 빛. 관객이 선 곳은 하늘만 그려져 있다
 uniform vec3 eye;
 uniform vec3 hazeGain, skyGain, wash;
+uniform vec3 paperLight, paperBack[3];        // 꽃가루에 고르게 닿는 빛과, 은박에 되비치는 조명 셋
 
 void main()
 {
@@ -882,11 +883,29 @@ void main()
     float away = length (ray);
     ray /= away;
 
+    if (tint.w > 0.2 && tint.w < 0.5)
+    {
+        const vec3 lampAt[3] = vec3[3] (vec3 (-3.8, 4.4, -8.2), vec3 (3.8, 4.4, -8.2), vec3 (-1.5, 4.1, 1.5));
+        vec3 n = normalize (meshNormal);
+        n = dot (n, ray) > 0.0 ? -n : n;
+
+        vec3 bounced = reflect (ray, n), sum = tint.rgb * paperLight * (0.45 + 0.55 * abs (n.y));
+
+        for (int i = 0; i < 3; i++)
+        {
+            vec3 l = normalize (lampAt[i] - position);
+            sum += tint.rgb * paperBack[i] * (0.30 * abs (dot (n, l)) + 5.0 * pow (max (dot (bounced, l), 0.0), 22.0));
+        }
+
+        colour = vec4 (sum * exp (-away * 0.018), 0.0);
+        return;
+    }
+
     if (tint.w > 0.5)
     {
         // 응원봉과 전구: 가운데가 희고 가장자리가 제 색이다.
         float facing = abs (dot (normalize (meshNormal), ray));
-        float white = max (tint.r, max (tint.g, tint.b)) * 0.30 * facing * facing;
+        float white = max (tint.r, max (tint.g, tint.b)) * 0.20 * facing * facing;
         colour = vec4 (tint.rgb + white, 1.0);
         return;
     }
@@ -917,7 +936,51 @@ uniform vec3 eye, right, up, forward;         // 화면의 축. right와 up에�
 uniform vec3 beamFrom[numBeams], beamDirection[numBeams];
 uniform vec4 beamColour[numBeams];            // w는 퍼지는 각도의 탄젠트
 uniform float drift;                          // 연무가 흐른 정도
+
+// 무대 앞 끝에서 솟는 것: 불기둥(x가 0)이나 연기(1), 솟은 지 몇 초(음수면 없음), 세기, 서 있는 z
+uniform vec4 jet;
+uniform vec2 jetPlace[6];                     // x와, 저마다 다르게 하는 값
+uniform vec3 smokeLight;
 layout (location = 0) out vec4 colour;
+
+vec3 flame (vec2 p, float age, float seed)
+{
+    float tall = 3.5 * jet.z * (1.0 - exp (-age * 11.0)), up = p.y / tall;
+
+    if (p.y < 0.0 || up > 1.25)
+        return vec3 (0);
+
+    // 위로 빠르게 흐르는 소용돌이에 휘고 뜯긴다.
+    float rise = age * 6.5;
+    float bend = cloud (vec2 (p.x * 1.1 + seed, p.y * 1.0 - rise * 0.8)) - 0.5, rough = cloud (vec2 (p.x * 3.4 - seed, p.y * 1.9 - rise * 1.6));
+    float x = p.x + bend * 0.95 * smoothstep (0.0, 0.7, up) * (0.4 + up);
+    float width = 0.13 + 0.62 * pow (clamp (up, 0.0, 1.0), 0.70) * (1.0 - 0.50 * up);
+    float body = 1.0 - abs (x) / width + (rough - 0.50) * (0.9 + 2.1 * up) - 0.80 * up * up;
+
+    // 꺼질 때는 밑에서부터 끊겨 올라간다.
+    float cut = (age - 0.62) * 4.2;
+    body -= 2.2 * ramp (cut + 0.9, cut - 0.5, p.y) * step (0.0, age - 0.50);
+
+    float hot = clamp (body, 0.0, 1.0);
+    vec3 c = mix (vec3 (0.95, 0.10, 0.008), vec3 (1.0, 0.36, 0.045), ramp (0.05, 0.40, hot));
+    c = mix (c, vec3 (1.0, 0.70, 0.26), ramp (0.35, 0.85, hot));
+    return c * (hot * (1.3 + 6.5 * hot)) * ramp (1.8, 0.9, age);
+}
+
+vec3 smoke (vec2 p, float age, float seed)
+{
+    float tall = 4.6 * jet.z * (1.0 - exp (-age * 5.5)), up = p.y / tall;
+
+    if (p.y < 0.0 || up > 1.4)
+        return vec3 (0);
+
+    float rise = 5.0 * (1.0 - exp (-age * 2.2)) + age * 0.5;
+    float puff = cloud (vec2 (p.x * 1.5 + seed, p.y * 1.0 - rise)), fine = cloud (vec2 (p.x * 3.9 - seed, p.y * 2.7 - rise * 1.5));
+    float width = 0.09 + 0.24 * up + 0.22 * age * (0.3 + up);
+    float x = (p.x + (puff - 0.5) * 0.55 * up) / width;
+    float thick = exp (-x * x * 1.5) * (0.25 + 1.35 * puff * fine * 2.0) * ramp (1.35, 0.65, up + (puff - 0.5) * 0.5);
+    return smokeLight * thick * exp (-max (age - 0.35, 0.0) * 1.35) * ramp (0.0, 0.08, age);
+}
 
 void main()
 {
@@ -945,6 +1008,21 @@ void main()
         float source = exp (-along * 3.0) * 1.5;
         sum += beamColour[i].rgb * (exp (-miss * miss * 1.7) * smoke / (0.55 + along * 0.55) / max (sqrt (k), 0.25) * 0.30 + source * exp (-miss * miss * 0.6) * 0.5)
              * ramp (13.0, 7.0, along);
+    }
+
+    if (jet.y >= 0.0 && ray.z < -0.05)
+    {
+        vec3 p = eye + ray * ((jet.w - eye.z) / ray.z);
+
+        for (int i = 0; i < 6; i++)
+        {
+            // 가운데에서 바깥으로 조금씩 늦게 솟는다.
+            float age = jet.y - abs (jetPlace[i].x) * 0.016;
+            vec2 from = vec2 (p.x - jetPlace[i].x, p.y);
+
+            if (age > 0.0 && abs (from.x) < 1.6)
+                sum += jet.x < 0.5 ? flame (from, age, jetPlace[i].y) : smoke (from, age, jetPlace[i].y);
+        }
     }
 
     // 쌓인 그림의 알파가 객석 쪽이 보이는 몫이라, 드럼과 밴드 앞에는 얹히지 않는다 (섞기: 알파 x 새 빛 + 있던 것).
@@ -1029,7 +1107,39 @@ in vec2 uv;
 uniform sampler2D source;
 uniform sampler2D glow[5];
 uniform float scale, exposure;
+uniform vec2 room;            // 쌓은 그림이 화면보다 넓은 배율
+uniform vec4 nudge;           // 카메라의 흔들림: 옮긴 양(화면 높이의 몫), 돌린 각도, 당긴 배율
 layout (location = 0) out vec4 colour;
+
+// 아주 밝은 점이 둘레로 번지지 않게 눌러서 섞는다.
+vec3 pressed (vec3 v)         { return v / (1.0 + max (v.r, max (v.g, v.b))); }
+vec3 released (vec3 v)        { return v / max (1.0 - max (v.r, max (v.g, v.b)), 1e-3); }
+
+// 화소 사이의 자리를 또렷하게 읽는다 (Catmull-Rom, 둘레 열여섯 화소).
+vec3 sharp (vec2 at)
+{
+    vec2 whole = floor (at - 0.5), f = at - 0.5 - whole;
+    vec2 w[4] = vec2[4] (f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (-2.5 + 1.5 * f), f * (0.5 + f * (2.0 - 1.5 * f)), f * f * (-0.5 + 0.5 * f));
+    ivec2 last = textureSize (source, 0) - 1;
+    vec3 total = vec3 (0), low = vec3 (1), high = vec3 (0);
+
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+        {
+            vec3 c = pressed (texelFetch (source, clamp (ivec2 (whole) + ivec2 (x - 1, y - 1), ivec2 (0), last), 0).rgb * scale);
+            total += c * w[x].x * w[y].y;
+
+            // 가장 가까운 네 화소보다 밝거나 어두워지지 않게 한다 (밝은 조명 둘레에 점이 튄다).
+            if (x == 1 || x == 2)
+                if (y == 1 || y == 2)
+                {
+                    low = min (low, c);
+                    high = max (high, c);
+                }
+        }
+
+    return released (clamp (total, low, high));
+}
 
 // 필름처럼 밝은 곳을 누른다 (ACES 어림).
 vec3 filmic (vec3 v)
@@ -1042,17 +1152,21 @@ vec3 filmic (vec3 v)
 void main()
 {
     // 읽어 가는 쪽은 맨 윗줄부터 받는다.
-    ivec2 size = textureSize (source, 0);
-    ivec2 at = ivec2 (int (gl_FragCoord.x), size.y - 1 - int (gl_FragCoord.y));
     vec2 where = vec2 (uv.x, 1.0 - uv.y);
 
-    vec3 c = texelFetch (source, at, 0).rgb * scale;
-    vec3 b = textureLod (glow[0], where, 0.0).rgb * 0.22 + textureLod (glow[1], where, 0.0).rgb * 0.22 + textureLod (glow[2], where, 0.0).rgb * 0.20
-           + textureLod (glow[3], where, 0.0).rgb * 0.20 + textureLod (glow[4], where, 0.0).rgb * 0.16;
+    // 이 화소가 넓게 그린 그림의 어디인지
+    vec2 shape = vec2 (textureSize (source, 0)) / room;
+    vec2 q = (where - 0.5) * vec2 (shape.x / shape.y, 1.0) / nudge.w;
+    q = vec2 (q.x * cos (nudge.z) - q.y * sin (nudge.z), q.x * sin (nudge.z) + q.y * cos (nudge.z)) + nudge.xy;
+    vec2 from = q * vec2 (shape.y / shape.x, 1.0) / room + 0.5;
+
+    vec3 c = sharp (from * vec2 (textureSize (source, 0)));
+    vec3 b = textureLod (glow[0], from, 0.0).rgb * 0.22 + textureLod (glow[1], from, 0.0).rgb * 0.22 + textureLod (glow[2], from, 0.0).rgb * 0.20
+           + textureLod (glow[3], from, 0.0).rgb * 0.20 + textureLod (glow[4], from, 0.0).rgb * 0.16;
     c = mix (c, b, 0.085);
 
     // 가장자리를 조금 어둡게
-    vec2 q = (where - 0.5) * vec2 (1.0, 0.8);
+    q = (where - 0.5) * vec2 (1.0, 0.8);
     float t = clamp ((dot (q, q) - 0.10) / 0.32, 0.0, 1.0);
     c *= mix (1.0, 0.45, t * t * (3.0 - 2.0 * t));
 

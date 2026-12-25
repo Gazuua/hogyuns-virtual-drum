@@ -391,8 +391,8 @@ struct SceneRenderer::Impl
     {
         const auto back = normalised (camera.eye - camera.target), x = normalised (cross ({ 0, 1, 0 }, back)), y = cross (back, x);
         const auto amount = jitter ? 1.0 : 0.0;
-        const auto shiftX = amount * (spread (k + 1, 2) - 0.5) * 2.0 / settings.width * 1.15;
-        const auto shiftY = amount * (spread (k + 1, 3) - 0.5) * 2.0 / settings.height * 1.15;
+        const auto shiftX = amount * (spread (k + 1, 2) - 0.5) * 2.0 / wide * 1.15;
+        const auto shiftY = amount * (spread (k + 1, 3) - 0.5) * 2.0 / high * 1.15;
         const auto r = amount * camera.aperture * std::sqrt (spread (k + 1, 5)), angle = 6.2832 * spread (k + 1, 7);
         const auto dx = r * std::cos (angle), dy = r * std::sin (angle);
 
@@ -514,6 +514,13 @@ struct SceneRenderer::Impl
         settings = newSettings;
         camera = cameraFor (settings.width, settings.height);
 
+        // 카메라가 흔들려도 가장자리가 비지 않게 조금 넓게 그린다.
+        const auto widened = [] (int size) { return static_cast<int> (std::ceil (size * (1.0 + hvd::StageEffects::nudgeRoom) / 2.0)) * 2; };
+        wide = widened (settings.width);
+        high = widened (settings.height);
+        camera.tanX *= static_cast<double> (wide) / settings.width;
+        camera.tanY *= static_cast<double> (high) / settings.height;
+
         if (auto failure = context.open(); ! failure.empty())
             return failure;
 
@@ -571,12 +578,13 @@ struct SceneRenderer::Impl
         crowdGroups[numFigures].mesh = upload (cast.crowd->arm, crowdGroups[numFigures].buffer);
         crowdGroups[numFigures + 1].mesh = upload (cast.crowd->stick, crowdGroups[numFigures + 1].buffer);
         crowdGroups[numFigures + 2].mesh = upload (cast.crowd->lamp, crowdGroups[numFigures + 2].buffer);
+        crowdGroups.back().mesh = upload (hvd::Confetti::makeSheet(), crowdGroups.back().buffer);
 
         for (auto* program : { &fixedParts, &restingCymbals, &movingParts, &people })
             setUp (*program);
 
         // 그릴 자리
-        const auto w = settings.width, h = settings.height;
+        const auto w = wide, h = high;
         gl::ClearColor (0, 0, 0, 0);
         gl::DepthFunc (gl::LEQUAL);
 
@@ -585,7 +593,7 @@ struct SceneRenderer::Impl
         layerTarget = newTarget ({ layer }, depthImage);
         sum = newImage (w, h, gl::RGBA16F, true);
         sumTarget = newTarget ({ sum });
-        result = newImage (w, h, gl::RGBA8);
+        result = newImage (settings.width, settings.height, gl::RGBA8);
         resultTarget = newTarget ({ result });
 
         for (auto& image : baked)
@@ -618,7 +626,7 @@ struct SceneRenderer::Impl
             gl::GenBuffers (1, &pack);
             buffers.push_back (pack);
             gl::BindBuffer (gl::PIXEL_PACK_BUFFER, pack);
-            gl::BufferData (gl::PIXEL_PACK_BUFFER, static_cast<std::ptrdiff_t> (w) * h * 4, nullptr, gl::STREAM_READ);
+            gl::BufferData (gl::PIXEL_PACK_BUFFER, static_cast<std::ptrdiff_t> (settings.width) * settings.height * 4, nullptr, gl::STREAM_READ);
         }
 
         gl::BindBuffer (gl::PIXEL_PACK_BUFFER, 0);
@@ -748,7 +756,7 @@ struct SceneRenderer::Impl
 
         std::array<char, 160> text {};
         std::snprintf (text.data(), text.size(), "%d x %d, %d fixed triangles, shaders %.1f s, fixed parts %.1f s\n",
-                       w, h, (fixedMesh.numVertices + 2 * stickMesh.numVertices) / 3, compiled, secondsSince (bakeBegan));
+                       settings.width, settings.height, (fixedMesh.numVertices + 2 * stickMesh.numVertices) / 3, compiled, secondsSince (bakeBegan));
         report += text.data();
         return {};
     }
@@ -829,6 +837,28 @@ struct SceneRenderer::Impl
                 }
     }
 
+    /** 꽃가루의 은박에 되비치는 조명 셋의 색. */
+    static std::vector<float> paperBacks (const hvd::StageShow::Look& look)
+    {
+        std::vector<float> colours;
+
+        for (const auto colour : { look.rims[0] * 0.012, look.rims[1] * 0.012, look.lights[0] * 2.2 })
+            append (colours, colour);
+
+        return colours;
+    }
+
+    void placeConfetti (const hvd::Confetti& confetti, double seconds)
+    {
+        auto& group = crowdGroups.back();
+        group.instances.clear();
+        confetti.piecesAt (seconds, pieces);
+
+        // 넷째 값이 0과 1 사이면 셰이더가 종이로 칠한다.
+        for (const auto& piece : pieces)
+            group.instances.push_back ({ piece.place, { static_cast<float> (piece.colour.x), static_cast<float> (piece.colour.y), static_cast<float> (piece.colour.z), 0.35f } });
+    }
+
     void drawCrowd (const View& view, const hvd::StageShow::Look& look)
     {
         crowd.use();
@@ -836,6 +866,8 @@ struct SceneRenderer::Impl
         crowd.set ("eye", view.eye);
         crowd.set ("hazeGain", look.haze);
         crowd.set ("skyGain", look.sky);
+        crowd.set ("paperLight", look.ambient * 0.55 + look.fill * 0.030);
+        crowd.set3 ("paperBack", paperBacks (look));
         crowd.set ("wash", look.fill * 0.050 + (look.rims[0] + look.rims[1]) * 0.0035);
         crowd.bind ("baked", 0, gl::TEXTURE_2D, baked[0]);
 
@@ -851,9 +883,9 @@ struct SceneRenderer::Impl
         }
     }
 
-    void begin (const hvd::DrummerMotion& motion, const hvd::StageShow& show, double seconds)
+    void begin (const hvd::DrummerMotion& motion, const hvd::StageShow& show, const hvd::Confetti& confetti, double seconds)
     {
-        const auto w = settings.width, h = settings.height, passes = settings.framePasses;
+        const auto w = wide, h = high, passes = settings.framePasses;
         const auto shutter = 0.5 / settings.framesPerSecond;    // 프레임의 절반 동안 열려 있다
         clearTarget (sumTarget, w, h, gl::COLOR_BUFFER_BIT);
 
@@ -983,6 +1015,7 @@ struct SceneRenderer::Impl
                 draw (movingParts, stickMesh, stick);
 
             placeCrowd (show, look, now);
+            placeConfetti (confetti, now);
             drawCrowd (view, look);
 
             addOne.use();
@@ -990,7 +1023,7 @@ struct SceneRenderer::Impl
             accumulate (addOne, sumTarget);
         }
 
-        drawBeams (look, seconds);
+        drawBeams (look, show.getEffects().jetsAt (seconds), seconds);
 
         // 번지는 빛
         gl::Disable (gl::DEPTH_TEST);
@@ -1011,26 +1044,30 @@ struct SceneRenderer::Impl
         }
 
         gl::BindFramebuffer (gl::FRAMEBUFFER, resultTarget);
-        gl::Viewport (0, 0, w, h);
+        gl::Viewport (0, 0, settings.width, settings.height);
         develop.use();
         bindAll (develop, "glow", std::array { glows[0].image, glows[1].image, glows[2].image, glows[3].image, glows[4].image });
         develop.bind ("source", 5, gl::TEXTURE_2D, sum);
         develop.set ("scale", 1.0f / static_cast<float> (passes));
         develop.set ("exposure", 0.86f);
+
+        const auto nudge = show.getEffects().nudgeAt (seconds);
+        develop.set ("room", static_cast<float> (wide) / static_cast<float> (settings.width), static_cast<float> (high) / static_cast<float> (settings.height));
+        develop.set4 ("nudge", { static_cast<float> (nudge.x), static_cast<float> (nudge.y), static_cast<float> (nudge.roll), static_cast<float> (1.0 + nudge.zoom) });
         drawScreen();
 
         // 화소는 뒤에서 옮겨 두게 하고 기다리지 않는다.
         gl::BindBuffer (gl::PIXEL_PACK_BUFFER, packs[static_cast<std::size_t> (nextPack)]);
         gl::PixelStorei (gl::PACK_ALIGNMENT, 4);
-        gl::ReadPixels (0, 0, w, h, gl::BGRA, gl::UNSIGNED_BYTE, nullptr);
+        gl::ReadPixels (0, 0, settings.width, settings.height, gl::BGRA, gl::UNSIGNED_BYTE, nullptr);
         gl::BindBuffer (gl::PIXEL_PACK_BUFFER, 0);
         gl::Flush();
         nextPack = (nextPack + 1) % static_cast<int> (packs.size());
         ++waiting;
     }
 
-    /** 쌓은 그림에서 객석 쪽이 보이는 곳에만 빛줄기를 얹는다. */
-    void drawBeams (const hvd::StageShow::Look& look, double seconds)
+    /** 쌓은 그림에서 객석 쪽이 보이는 곳에만 빛줄기와, 솟고 있는 불기둥이나 연기를 얹는다. */
+    void drawBeams (const hvd::StageShow::Look& look, const hvd::StageEffects::Jets& jets, double seconds)
     {
         const auto back = normalised (camera.eye - camera.target), x = normalised (cross ({ 0, 1, 0 }, back)), y = cross (back, x);
         std::vector<float> from, directions, colours;
@@ -1044,7 +1081,7 @@ struct SceneRenderer::Impl
 
         gl::Disable (gl::DEPTH_TEST);
         gl::BindFramebuffer (gl::FRAMEBUFFER, sumTarget);
-        gl::Viewport (0, 0, settings.width, settings.height);
+        gl::Viewport (0, 0, wide, high);
         gl::Enable (gl::BLEND);
         gl::BlendFunc (gl::DST_ALPHA, gl::ONE);
         beams.use();
@@ -1056,6 +1093,16 @@ struct SceneRenderer::Impl
         beams.set3 ("beamDirection", directions);
         beams.set4 ("beamColour", colours);
         beams.set ("drift", static_cast<float> (seconds * 0.35));
+
+        std::vector<float> places;
+
+        for (const auto place : hvd::StageEffects::jetPlaces)
+            places.insert (places.end(), { static_cast<float> (place), static_cast<float> (place * 3.7) });
+
+        beams.set2 ("jetPlace", places);
+        beams.set4 ("jet", { jets.kind == hvd::StageEffects::Blast::Kind::flame ? 0.0f : 1.0f, static_cast<float> (jets.age), static_cast<float> (jets.power),
+                             static_cast<float> (hvd::StageEffects::jetDepth) });
+        beams.set ("smokeLight", (look.rims[0] + look.rims[1]) * 0.0022 + look.sky * 0.06 + Vec3 { 0.25, 0.25, 0.27 });
         drawScreen();
         gl::Disable (gl::BLEND);
     }
@@ -1087,6 +1134,7 @@ struct SceneRenderer::Impl
     const hvd::DrumScene& scene;
     const StageCast& cast;
     Settings settings;
+    int wide = 0, high = 0;     // 그리는 크기. 카메라가 흔들릴 몫만큼 화면보다 넓다
     Camera camera;
     std::string report;
 
@@ -1106,7 +1154,8 @@ struct SceneRenderer::Impl
         std::vector<Instance> instances;
     };
 
-    std::array<CrowdGroup, numFigures + 3> crowdGroups;     // 몸, 팔, 응원봉, 전구
+    std::array<CrowdGroup, numFigures + 4> crowdGroups;     // 몸, 팔, 응원봉, 전구, 꽃가루
+    std::vector<hvd::Confetti::Piece> pieces;
     unsigned screen = 0;
 
     unsigned depthImage = 0, layer = 0, layerTarget = 0, sum = 0, sumTarget = 0, result = 0, resultTarget = 0;
@@ -1151,6 +1200,10 @@ std::string SceneRenderer::open (const Settings& settings, const std::function<b
     return impl->open (settings, shouldStop, progress);
 }
 
-void SceneRenderer::begin (const hvd::DrummerMotion& motion, const hvd::StageShow& show, double seconds)    { impl->begin (motion, show, seconds); }
+void SceneRenderer::begin (const hvd::DrummerMotion& motion, const hvd::StageShow& show, const hvd::Confetti& confetti, double seconds)
+{
+    impl->begin (motion, show, confetti, seconds);
+}
+
 std::string SceneRenderer::finish (std::uint8_t* pixels)                        { return impl->finish (pixels); }
 std::string SceneRenderer::describe() const                                     { return impl->report; }

@@ -52,6 +52,7 @@ add_library(hvd_core STATIC
     src/core/PracticeStats.cpp
     src/core/ScoreLayout.cpp
     src/core/ScoreQuantize.cpp
+    src/core/StageEffects.cpp
     src/core/StagePeople.cpp
     src/core/StageShow.cpp
     src/core/TempoFit.cpp

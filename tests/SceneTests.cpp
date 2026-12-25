@@ -551,4 +551,134 @@ void testStageShow()
     CHECK (std::isfinite (empty.lookAt (1.0).sky.x) && empty.energyAt (1.0) > 0.0);
 }
 
+void testStageEffects()
+{
+    using Cue = hvd::StageShow::Cue;
+    using Kind = hvd::StageEffects::Blast::Kind;
+    std::vector<Cue> cues { { Cue::Kind::crash, -3.0, 1.0 } };
+
+    // 120 BPM, 두 마디마다 크래시, 박마다 킥. 60초부터 끝까지는 두 배로 친다.
+    for (int i = 0; i < 280; ++i)
+        cues.push_back ({ Cue::Kind::kick, 0.5 * i, 1.0 });
+
+    for (int i = 0; i < 320; ++i)
+        cues.push_back ({ Cue::Kind::snare, 60.0 + 0.25 * i, 1.0 });
+
+    for (int i = 0; i < 35; ++i)
+        cues.push_back ({ Cue::Kind::crash, 4.0 * i, 1.0 });
+
+    const hvd::StageShow show (hvd::TempoMap (120.0, 0.0), cues);
+    const auto& effects = show.getEffects();
+    const auto& blasts = effects.getBlasts();
+    CHECK (blasts.size() >= 6 && blasts.size() <= 18);
+
+    // 크래시에 맞춰, 네 마디(8초) 넘게 떨어져서 터진다. 시작하기 전의 크래시에는 터지지 않는다.
+    for (std::size_t i = 0; i < blasts.size(); ++i)
+    {
+        CHECK (blasts[i].seconds >= 0.0 && std::abs (std::remainder (blasts[i].seconds, 4.0)) < 1e-9);
+        CHECK (i == 0 || blasts[i].seconds - blasts[i - 1].seconds > 7.7);
+    }
+
+    CHECK (std::any_of (blasts.begin(), blasts.end(), [] (const auto& b) { return b.kind == Kind::smoke; }));
+
+    // 꽃가루는 가운데와 막바지에 한 번씩, 불기둥과 함께.
+    const auto& confetti = effects.getConfettiTimes();
+    CHECK (confetti.size() == 2 && confetti[0] > 45.0 && confetti[0] < 105.0 && confetti[1] > 110.0);
+
+    for (const auto time : confetti)
+        CHECK (std::any_of (blasts.begin(), blasts.end(), [time] (const auto& b) { return b.seconds == time && b.kind == Kind::flame; }) && effects.fireAt (time + 0.3) > 0.6);
+
+    CHECK (effects.fireAt (confetti[0] - 0.01) == 0.0 && effects.fireAt (confetti[0] + 2.0) == 0.0 && effects.jetsAt (-1.0).age < 0.0);
+
+    // 카메라: 크래시와 킥이 촘촘해도 화면이 넓게 그린 그림을 벗어나지 않고, 한 프레임에 튀지 않는다.
+    std::vector<Cue> frantic;
+
+    for (int i = 0; i < 200; ++i)
+    {
+        frantic.push_back ({ Cue::Kind::kick, 0.08 * i, 1.0 });
+        frantic.push_back ({ Cue::Kind::crash, 0.08 * i, 1.0 });
+    }
+
+    const hvd::StageShow wild (hvd::TempoMap (190.0, 0.0), frantic);
+
+    for (const auto* one : { &show, &wild })
+        for (const auto shape : { 1080.0 / 1756.0, 1920.0 / 990.0 })
+        {
+            auto farthest = 0.0, fastest = 0.0;
+            hvd::StageEffects::Nudge before;
+
+            for (int i = 0; i < 60 * 30; ++i)
+            {
+                const auto n = one->getEffects().nudgeAt (i / 60.0);
+                CHECK (n.zoom >= 0.0);
+
+                for (const auto a : { -0.5, 0.5 })
+                    for (const auto b : { -0.5, 0.5 })
+                    {
+                        const auto x = a * shape / (1.0 + n.zoom), y = b / (1.0 + n.zoom);
+                        const auto turnedX = x * std::cos (n.roll) - y * std::sin (n.roll) + n.x, turnedY = x * std::sin (n.roll) + y * std::cos (n.roll) + n.y;
+                        farthest = std::max ({ farthest, std::abs (turnedX) / shape, std::abs (turnedY) });
+                    }
+
+                if (i > 0)
+                    fastest = std::max (fastest, std::hypot (n.x - before.x, n.y - before.y));
+
+                before = n;
+            }
+
+            CHECK (farthest < 0.5 * (1.0 + hvd::StageEffects::nudgeRoom));
+            CHECK (fastest > 0.0005 && fastest < 0.009);
+        }
+
+    // 꽃가루: 쏘기 전에는 없고, 드럼 헤드를 지나가지 않고, 다 떨어지면 무대 바닥에 눕는다.
+    const auto& scene = sharedScene();
+    const hvd::Confetti paper (scene, { 1.0 });
+    std::vector<hvd::Confetti::Piece> pieces;
+    paper.piecesAt (0.9, pieces);
+    CHECK (pieces.empty());
+    CHECK (hvd::Confetti::makeSheet().numVertices() == 18);
+
+    auto throughDrums = 0, lying = 0;
+    auto sound = true;
+
+    for (auto t = 1.6; t < 14.0; t += 0.05)
+    {
+        paper.piecesAt (t, pieces);
+
+        for (const auto& piece : pieces)
+        {
+            const auto at = hvd::transform (piece.place, {});
+            sound = sound && std::isfinite (at.x + at.y + at.z) && at.y > 0.0 && std::abs (at.x) < 6.0;
+
+            for (const auto drum : { ScenePiece::snare, ScenePiece::tomFloor, ScenePiece::tomLow, ScenePiece::tomHigh, ScenePiece::ride })
+                throughDrums += std::abs (heightOver (scene.getSpot (drum), at)) < 0.02 ? 1 : 0;
+        }
+    }
+
+    for (const auto& piece : pieces)
+        lying += hvd::transform (piece.place, {}).y < 0.01 && piece.place[5] > 0.99f ? 1 : 0;
+
+    CHECK (sound && throughDrums == 0);
+    CHECK (pieces.size() > 500 && lying == static_cast<int> (pieces.size()));
+
+    // 응원봉은 객석이 함께 바뀐다: 첫 네 마디는 모두 한 색이고, 다음 네 마디에는 파도가 지나간다.
+    const auto spreadAt = [&show] (double seconds)
+    {
+        auto least = 1e9, most = 0.0;
+
+        for (const auto& fan : show.getFans())
+            if (fan.stick >= 0)
+            {
+                const auto c = show.stickColour (fan, seconds);
+                const auto hue = c.x / (c.x + c.y + c.z);
+                least = std::min (least, hue);
+                most = std::max (most, hue);
+            }
+
+        return most - least;
+    };
+
+    CHECK (spreadAt (6.4) < 1e-6 && spreadAt (11.4) > 0.1);
+}
+
 } // namespace coretests

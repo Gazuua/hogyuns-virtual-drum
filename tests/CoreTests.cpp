@@ -125,6 +125,7 @@ int hvd::runCoreTests (std::string& log)
         testBodySculpt,
         testStagePeople,
         testStageShow,
+        testStageEffects,
     };
 
     for (auto& entry : allTests)

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 namespace hvd
 {
@@ -124,5 +125,26 @@ inline Matrix perspective (double tanX, double tanY, double nearZ, double farZ, 
     return { f (1.0 / tanX), 0.0f, 0.0f, 0.0f,  0.0f, f (1.0 / tanY), 0.0f, 0.0f,
              f (shiftX), f (shiftY), f ((farZ + nearZ) / (nearZ - farZ)), -1.0f,  0.0f, 0.0f, f (2.0 * farZ * nearZ / (nearZ - farZ)), 0.0f };
 }
+
+//==============================================================================
+/** 사람이나 꽃가루를 흩뜨리는 난수. 언제 만들어도 같은 모습이 된다. */
+class SteadyRandom
+{
+public:
+    explicit SteadyRandom (std::uint32_t seed) noexcept : state (seed) {}
+
+    /** 0 이상 1 미만. */
+    double next() noexcept
+    {
+        state = static_cast<std::uint32_t> (static_cast<std::uint64_t> (state) * 1664525u + 1013904223u);
+        return state / 4294967296.0;
+    }
+
+    /** -amount ~ amount. */
+    double around (double amount) noexcept  { return (next() - 0.5) * 2.0 * amount; }
+
+private:
+    std::uint32_t state;
+};
 
 } // namespace hvd

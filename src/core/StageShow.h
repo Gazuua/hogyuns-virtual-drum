@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "SceneMath.h"
+#include "StageEffects.h"
 #include "TempoMap.h"
 
 namespace hvd
@@ -12,6 +13,7 @@ namespace hvd
 /** 공연의 연출: 곡의 박과 친 기록에서 조명의 밝기와 색, 빛줄기, 관객의 움직임을 셈한다.
 
     박마다 관객이 뛰고 빛줄기가 돌며, 색은 몇 마디마다 바뀐다. 킥에는 뒤쪽 조명이 두근거리고 크래시에는 무대 전체가 번쩍인다.
+    응원봉은 몇 마디마다 함께 바뀐다: 한 색, 객석을 지나가는 파도, 번갈아 바뀌는 줄무늬, 가운데서 퍼지는 물결.
     무대 전체의 번쩍임은 1초에 세 번을 넘지 않는다. 어느 시각이든 바로 구할 수 있다. */
 class StageShow
 {
@@ -51,6 +53,9 @@ public:
 
     double beatAt (double seconds) const noexcept       { return beats.beatAt (seconds); }
 
+    /** 불기둥, 연기, 꽃가루의 때와 카메라의 흔들림. */
+    const StageEffects& getEffects() const noexcept     { return effects; }
+
     /** 곡의 세기: 앞뒤 몇 초 동안 친 양. 0 ~ 1 */
     double energyAt (double seconds) const noexcept;
 
@@ -65,7 +70,7 @@ public:
         int figure = 0;             // 몸 모양의 번호 (0 ~ 2)
         int row = 0;                // 앞에서 몇째 줄인지
         int arms = 0;               // 든 팔: 0 없음, 1 왼팔, 2 오른팔, 3 둘 다
-        int stick = -1;             // 응원봉의 색 번호. 없으면 -1
+        int stick = -1;             // 응원봉의 밝기가 조금씩 다르게 하는 번호. 없으면 -1
     };
 
     const std::vector<Fan>& getFans() const noexcept    { return fans; }
@@ -85,6 +90,10 @@ private:
     struct Palette { Vec3 main, second; };
     Palette paletteAt (double beat) const noexcept;
 
+    /** 응원봉의 무늬: 둘째 색이 섞이는 몫과, 파도가 지나가며 일어서는 정도 (0 ~ 1). */
+    struct Pattern { double second = 0.0, crest = 0.0; };
+    Pattern patternAt (const Fan& fan, double beat) const noexcept;
+
     TempoMap beats;
     std::vector<double> kicks, snares, flashes;
     std::vector<double> kickPower, flashPower;
@@ -92,6 +101,7 @@ private:
     double energyStart = 0.0;
     double firstHit = 0.0, lastHit = 0.0;
     std::vector<Fan> fans;
+    StageEffects effects;
 };
 
 } // namespace hvd
