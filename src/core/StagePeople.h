@@ -4,7 +4,6 @@
 #include <vector>
 
 #include "BodySculpt.h"
-#include "DrummerMotion.h"
 
 namespace hvd
 {
@@ -47,29 +46,6 @@ private:
     Vec3 place;             // 무대에서 선 자리
     double facing = 0.0;    // 몸을 돌린 각도 (양수면 왼쪽)
     std::array<Frame, numBones> rest;
-};
-
-//==============================================================================
-/** 드러머의 팔과 다리. 카메라가 드러머의 눈이라 몸통과 머리는 그리지 않는다. */
-class DrummerBody
-{
-public:
-    DrummerBody();
-
-    struct Pose
-    {
-        std::array<BonePose, 2> arms, legs;     // 왼쪽, 오른쪽. 팔: 위팔, 아래팔, 손. 다리: 허벅지, 정강이, 발
-    };
-
-    Pose poseAt (const DrummerMotion& motion, const DrumScene& scene, const DrummerMotion::Pose& drums, double seconds) const;
-
-    std::array<SkinnedMesh, 2> arms, legs;
-
-private:
-    /** 왼발이 트윈 페달에 가 있는 정도 (0이면 하이햇 페달). */
-    static double leftFootOnKick (const DrummerMotion& motion, double seconds) noexcept;
-
-    std::array<std::array<Frame, 3>, 2> armRest, legRest;
 };
 
 //==============================================================================

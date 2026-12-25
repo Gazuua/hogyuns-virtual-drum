@@ -51,7 +51,7 @@ struct Camera
     double aperture = 0.0045, focus = 1.4;      // 초점이 맞는 거리와 렌즈의 크기 (뒤쪽 객석이 흐려진다)
 };
 
-/** 드럼 세트와 밴드의 머리까지 들어오게. 세로 그림은 위에 무대가, 아래에 드러머의 다리가 더 보인다. */
+/** 드럼 세트와 밴드의 머리까지 들어오게. 세로 그림은 드럼 세트를 아래에 꽉 차게 두고 위에 무대가 더 보인다. */
 Camera cameraFor (int width, int height)
 {
     const auto aspect = static_cast<double> (width) / height;
@@ -60,8 +60,9 @@ Camera cameraFor (int width, int height)
 
     if (aspect < 1.0)
     {
-        camera.target = { 0.12, 1.12, -0.28 };
-        kitX = 0.94;
+        camera.eye = { 0.04, 1.54, 1.12 };
+        camera.target = { 0.175, 1.22, -0.28 };
+        kitX = 0.885;
         kitY = 0.75;
     }
 
@@ -432,32 +433,18 @@ struct SceneRenderer::Impl
     }
 
     /** drawAll은 통째로 움직이는 것을, drawBent는 뼈대를 따라 휘는 것을 그린다. */
-    template <typename DrawAll, typename DrawBent>
-    void drawShadows (const ShadowMaps& maps, int firstLayer, const Lights& lights, DrawAll&& drawAll, DrawBent&& drawBent)
+    template <typename DrawAll>
+    void drawShadows (const ShadowMaps& maps, int firstLayer, const Lights& lights, DrawAll&& drawAll)
     {
         gl::Enable (gl::DEPTH_TEST);
+        depth.use();
 
         for (int i = 0; i < numLights; ++i)
         {
             clearTarget (maps.targets[static_cast<std::size_t> (firstLayer + i)], maps.size, maps.size, gl::DEPTH_BUFFER_BIT);
-
-            for (auto* program : { &depth, &peopleDepth })
-            {
-                program->use();
-                program->set ("view", lights.each[static_cast<std::size_t> (i)]);
-
-                if (program == &depth)
-                    drawAll (*program);
-                else
-                    drawBent (*program);
-            }
+            depth.set ("view", lights.each[static_cast<std::size_t> (i)]);
+            drawAll (depth);
         }
-    }
-
-    template <typename DrawAll>
-    void drawShadows (const ShadowMaps& maps, int firstLayer, const Lights& lights, DrawAll&& drawAll)
-    {
-        drawShadows (maps, firstLayer, lights, std::forward<DrawAll> (drawAll), [] (Program&) {});
     }
 
     void setLights (Program& program, const Lights& lights, const Vec3& eye, int pass) const
@@ -567,12 +554,6 @@ struct SceneRenderer::Impl
         {
             partMeshes.push_back (upload (part.mesh));
             partShadows.push_back (part.shadowMesh.data.empty() ? partMeshes.back() : upload (part.shadowMesh));
-        }
-
-        for (const auto side : { 0u, 1u })
-        {
-            armMeshes[side] = upload (cast.drummer->arms[side]);
-            legMeshes[side] = upload (cast.drummer->legs[side]);
         }
 
         for (const auto& performer : cast.performers)
@@ -923,22 +904,12 @@ struct SceneRenderer::Impl
         {
             const auto now = seconds + ((k * 7 % passes + 0.5) / passes - 0.5) * shutter;
             const auto pose = motion.poseAt (now);
-            const auto limbs = cast.drummer->poseAt (motion, scene, pose, now);
             const auto& lights = passLights[static_cast<std::size_t> (k)];
             const auto& view = passViews[static_cast<std::size_t> (k)];
             std::vector<hvd::BonePose> band;
 
             for (const auto& performer : cast.performers)
                 band.push_back (performer->poseAt (show.beatAt (now), show.energyAt (now)));
-
-            const auto drawLimbs = [&] (Program& program)
-            {
-                for (const auto side : { 0u, 1u })
-                {
-                    draw (program, armMeshes[side], limbs.arms[side]);
-                    draw (program, legMeshes[side], limbs.legs[side]);
-                }
-            };
 
             const auto drawBand = [&] (Program& program)
             {
@@ -953,7 +924,7 @@ struct SceneRenderer::Impl
 
                 for (const auto& stick : pose.sticks)
                     draw (program, stickMesh, stick);
-            }, drawLimbs);
+            });
 
             clearTarget (layerTarget, w, h, gl::DEPTH_BUFFER_BIT | gl::COLOR_BUFFER_BIT);
 
@@ -978,7 +949,6 @@ struct SceneRenderer::Impl
 
             peopleDepth.use();
             peopleDepth.set ("view", view.matrix);
-            drawLimbs (peopleDepth);
             drawBand (peopleDepth);
             gl::ColorMask (1, 1, 1, 1);
 
@@ -993,8 +963,6 @@ struct SceneRenderer::Impl
                 program->bind ("restGlow", 10, gl::TEXTURE_2D, restGlow[0]);
             }
 
-            people.set ("onStage", 0);
-            drawLimbs (people);
             people.set ("onStage", 1);
             drawBand (people);
 
@@ -1129,7 +1097,6 @@ struct SceneRenderer::Impl
     Program depth, fixedParts, restingCymbals, movingParts, relight, addSeven, addOne, shrink, develop, people, peopleDepth, crowd, beams;
     Mesh fixedMesh, stickMesh;
     std::vector<Mesh> partMeshes, partShadows;
-    std::array<Mesh, 2> armMeshes, legMeshes;
     std::vector<Mesh> performerMeshes;
 
     struct CrowdGroup
@@ -1164,7 +1131,6 @@ struct SceneRenderer::Impl
 StageCast::StageCast()
 {
     using Role = hvd::BandMember::Role;
-    auto body = std::async (std::launch::async, [] { return std::make_unique<hvd::DrummerBody>(); });
     auto audience = std::async (std::launch::async, [] { return std::make_unique<hvd::CrowdMeshes>(); });
     std::vector<std::future<std::unique_ptr<hvd::BandMember>>> band;
 
@@ -1174,7 +1140,6 @@ StageCast::StageCast()
     for (auto& performer : band)
         performers.push_back (performer.get());
 
-    drummer = body.get();
     crowd = audience.get();
 }
 

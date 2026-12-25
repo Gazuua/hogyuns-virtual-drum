@@ -277,7 +277,6 @@ void testDrummerGroove()
 
     const auto& scene = sharedScene();
     const DrummerMotion motion (scene, hits, 1, {}, {}, hvd::TempoMap (120.0, 1.0));
-    const hvd::DrummerBody body;
 
     // 치기 전에 손과 팁이 가장 높이 오르는 높이
     const auto swingBefore = [&motion] (DrummerMotion::Side side, double hit, double from)
@@ -294,69 +293,50 @@ void testDrummerGroove()
         return std::pair { hand, tip };
     };
 
-    // 스네어 백비트는 팔을 크게 들어 내려친다. 하이햇은 박에 놓인 것이 사이의 것보다 크다.
+    // 스네어 백비트는 크게 들어 내려친다. 하이햇은 박에 놓인 것이 사이의 것보다 크다.
     const auto backbeat = swingBefore (DrummerMotion::left, 3.5, 3.0);
     const auto onBeat = swingBefore (DrummerMotion::right, 4.0, 3.75), between = swingBefore (DrummerMotion::right, 4.25, 4.0);
     CHECK (backbeat.first > 0.28 && backbeat.second > 0.50);
     CHECK (onBeat.first > 0.12 && onBeat.second > 0.35 && onBeat.second > between.second + 0.08);
 
-    // 팔은 허벅지에 묻히지 않고, 손목은 꺾일 만큼만 꺾이고, 손이 뒤집히거나 튀지 않는다.
-    auto nearest = 1e9, bent = 0.0, turned = 0.0, fastest = 0.0;
-    std::array<Vec3, 2> palmBefore, tipBefore;
+    // 스틱은 튀거나 제 축으로 뒤집히지 않는다.
+    auto turned = 0.0, fastest = 0.0;
+    std::array<Vec3, 2> rightBefore, tipBefore;
     constexpr auto step = 1.0 / 480.0;
 
     for (int i = 0; i < 480 * 11; ++i)
     {
-        const auto seconds = -0.5 + i * step;
-        const auto drums = motion.poseAt (seconds);
-        const auto pose = body.poseAt (motion, scene, drums, seconds);
+        const auto drums = motion.poseAt (-0.5 + i * step);
 
         for (std::size_t side = 0; side < 2; ++side)
         {
-            const auto elbow = hvd::transform (pose.arms[side][1], { 0, 0, -0.30 }), wrist = hvd::transform (pose.arms[side][1], { 0, 0, -0.575 });
-            const auto hip = hvd::transform (pose.legs[side][0], {}), knee = hvd::transform (pose.legs[side][0], { 0, -0.43, 0 });
-
-            if (i % 8 == 0)
-                for (int a = 0; a <= 12; ++a)
-                    for (int b = 0; b <= 24; ++b)
-                    {
-                        const auto onArm = a / 12.0, onLeg = b / 24.0;
-                        nearest = std::min (nearest, hvd::length (mix (elbow, wrist, onArm) - mix (hip, knee, onLeg)) - (0.043 - 0.016 * onArm) - (0.112 - 0.042 * onLeg));
-                    }
-
-            const auto origin = hvd::transform (pose.arms[side][2], {});
-            const auto fingers = origin - hvd::transform (pose.arms[side][2], { 0, 0, 1 }), palm = hvd::transform (pose.arms[side][2], { 0, 1, 0 }) - origin;
-            const auto tip = hvd::transform (drums.sticks[side], {});
-            bent = std::max (bent, std::acos (std::clamp (dot (hvd::normalised (wrist - elbow), hvd::normalised (fingers)), -1.0, 1.0)));
+            const auto tip = hvd::transform (drums.sticks[side], {}), right = hvd::transform (drums.sticks[side], { 1, 0, 0 }) - tip;
 
             if (i > 0)
             {
-                turned = std::max (turned, hvd::length (palm - palmBefore[side]));
+                turned = std::max (turned, hvd::length (right - rightBefore[side]));
                 fastest = std::max (fastest, hvd::length (tip - tipBefore[side]) / step);
             }
 
-            palmBefore[side] = palm;
+            rightBefore[side] = right;
             tipBefore[side] = tip;
         }
     }
 
-    CHECK (nearest > 0.01);
-    CHECK (bent < 1.65);
     CHECK (turned < 0.15);
     CHECK (fastest > 6.0 && fastest < 20.0);
 
-    // 치는 동안 몸이 박을 타고, 킥을 밟기 전에 뒤꿈치가 들렸다가 밟는 순간 내려온다.
+    // 다 치고 난 뒤에도 박마다 까딱인다.
     auto low = 1e9, high = -1e9;
 
-    for (auto t = 5.0; t < 7.0; t += 0.02)
+    for (auto t = 11.0; t < 12.0; t += 0.02)
     {
-        const auto y = motion.poseAt (t).shoulders[0].y;
+        const auto y = hvd::transform (motion.poseAt (t).sticks[0], {}).y;
         low = std::min (low, y);
         high = std::max (high, y);
     }
 
-    CHECK (high - low > 0.03 && high - low < 0.15);
-    CHECK (motion.poseAt (4.88).heels[1] > 0.7 && motion.poseAt (5.0).heels[1] < 0.05);
+    CHECK (high - low > 0.03 && high - low < 0.25);
 }
 
 void testDrummerCymbals()
@@ -492,38 +472,6 @@ void testStagePeople()
         CHECK (lowest > -0.03 && lowest < 0.05);
         CHECK (highest > 1.5 && highest < 2.2 && farthest < 1.3);
         CHECK (jump < 0.12);
-    }
-
-    // 드러머: 손은 스틱을 쥔 자리에, 신발은 발판 위에 있다. 왼발은 트윈 페달을 밟을 때만 옮겨 간다.
-    const auto& scene = sharedScene();
-    const DrummerMotion motion (scene, { { 1.0, "snare", 1.0, -1 }, { 1.0, "crash2", 1.0, -1 }, { 6.0, "kick", 1.0, 1 }, { 6.2, "kick", 1.0, 2 } }, 1);
-    const hvd::DrummerBody body;
-    CHECK (body.arms[0].numVertices() == body.arms[1].numVertices() && body.legs[0].numVertices() > 0);
-
-    for (const auto seconds : { 0.0, 1.0, 3.0, 6.2 })
-    {
-        const auto drums = motion.poseAt (seconds);
-        const auto pose = body.poseAt (motion, scene, drums, seconds);
-
-        for (std::size_t side = 0; side < 2; ++side)
-        {
-            const auto grip = hvd::transform (drums.sticks[side], { 0, 0.30, 0 });
-            CHECK (hvd::length (hvd::transform (pose.arms[side][2], {}) - grip) < 1e-5);
-
-            // 아래팔의 끝과 손목이 맞닿는다.
-            const auto wristOfArm = hvd::transform (pose.arms[side][1], { 0, 0, -0.575 });
-            const auto wristOfHand = hvd::transform (pose.arms[side][2], { side == 0 ? 0.018 : -0.018, 0.040, 0.088 });
-            CHECK (hvd::length (wristOfArm - wristOfHand) < 1e-4);
-        }
-
-        const auto leftBall = hvd::transform (pose.legs[0][2], { 0, -0.84 - 0.095, -0.115 });
-        const auto rightBall = hvd::transform (pose.legs[1][2], { 0, -0.84 - 0.095, -0.115 });
-        const auto& hat = scene.getPart (ScenePart::hihatBoard).pivot;
-        const auto& kick = scene.getPart (ScenePart::leftBoard).pivot;
-        const auto onKick = seconds == 6.2;
-        CHECK (std::abs (leftBall.x - (onKick ? kick.x : hat.x)) < 0.08);
-        CHECK (std::abs (rightBall.x - scene.getPart (ScenePart::rightBoard).pivot.x) < 0.02);
-        CHECK (rightBall.y > 0.02 && rightBall.y < 0.13);
     }
 
     const hvd::CrowdMeshes crowd;
