@@ -10,6 +10,16 @@ Windows 10 이상 64비트. 받아서 실행하면 관리자 권한 없이 설�
 
 화면마다 무엇을 누르면 무엇이 되는지 적은 한 장짜리 설명서입니다. 설치하면 시작 메뉴에도 생깁니다. 저장소에서는 `docs/manual.html`을 받아 브라우저로 엽니다.
 
+## 🥁 시연 영상
+
+이 앱으로 치고, 이 앱으로 만든 영상입니다. 소리가 나옵니다.
+
+https://github.com/user-attachments/assets/ecfb9b81-3429-4f50-917c-e3476290e5e5
+
+![3D 영상의 한 장면](docs/screenshots/video-3d.jpg)
+
+## 화면
+
 ![연주 화면](docs/screenshots/play.png)
 
 ## 할 수 있는 것
@@ -47,10 +57,6 @@ Windows 10 이상 64비트. 받아서 실행하면 관리자 권한 없이 설�
 | 연주 화면의 악보 줄 | 악보 영상 |
 |---|---|
 | ![연주 화면의 악보 줄](docs/screenshots/play-score.png) | ![악보 영상](docs/screenshots/score-video.png) |
-
-3D 드러머 시점으로 만든 영상의 한 장면:
-
-![3D 영상](docs/screenshots/video-3d.jpg)
 
 ## 기술 스택
 
