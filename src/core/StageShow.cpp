@@ -252,7 +252,7 @@ StageShow::Look StageShow::lookAt (double seconds) const
 
     look.rims[0] = (mix (palette.main, white, 0.18) * (60.0 + 50.0 * e + 80.0 * onBeat * (alternate ? 1.0 : 0.25)) + white * (180.0 * flash)) * open;
     look.rims[1] = (mix (palette.second, white, 0.18) * (60.0 + 50.0 * e + 80.0 * onBeat * (alternate ? 0.25 : 1.0)) + white * (180.0 * flash)) * open;
-    look.fill = (mix ({ 1.0, 0.86, 0.72 }, glow, 0.35) * (11.0 + 3.0 * e + 3.0 * onBeat) + white * (26.0 * flash)) * open;
+    look.fill = (mix ({ 1.0, 0.86, 0.72 }, glow, 0.35) * (1.6 + 0.6 * e + 0.6 * onBeat) + white * (7.0 * flash)) * open;
 
     // 4. 불기둥이 솟는 동안에는 무대와 객석이 불빛에 물든다.
     if (const auto fire = effects.fireAt (seconds); fire > 0.0)

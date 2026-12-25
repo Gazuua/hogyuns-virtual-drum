@@ -916,9 +916,9 @@ struct SceneRenderer::Impl
         crowd.set ("eye", view.eye);
         crowd.set ("hazeGain", look.haze);
         crowd.set ("skyGain", look.sky);
-        crowd.set ("paperLight", look.ambient * 0.55 + look.fill * 0.030);
+        crowd.set ("paperLight", look.ambient * 0.55 + look.fill * 0.20);
         crowd.set3 ("paperBack", paperBacks (look));
-        crowd.set ("wash", look.fill * 0.050 + (look.rims[0] + look.rims[1]) * 0.0035);
+        crowd.set ("wash", look.fill * 0.060 + (look.rims[0] + look.rims[1]) * 0.0010);
         crowd.bind ("baked", 0, gl::TEXTURE_2D, baked[0]);
 
         for (const auto& group : crowdGroups)
@@ -967,6 +967,7 @@ struct SceneRenderer::Impl
             append (showColours, colour);
 
         people.set3 ("showColour", showColours);
+        people.set ("backGlow", look.sky);
 
         for (const auto& performer : cast.performers)
             append (standing, performer->getPlace());

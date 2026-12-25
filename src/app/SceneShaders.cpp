@@ -601,10 +601,13 @@ uniform float share;              // 한 겹에서 이번 것의 몫
 #endif
 
 // 밴드만 비추는 조명: 앞쪽 트러스의 둘(테두리)과 드럼 뒤 높은 곳의 하나(등). 그림자는 없다.
+// 드럼 자리에서 보는 밴드는 역광이다: 등은 어둡고, 객석 쪽 빛이 윤곽을 타고 넘어온다.
 const int numShowLights = 3;
 uniform bool onStage;
 uniform vec3 showPosition[numShowLights];
 uniform vec3 showColour[numShowLights];
+uniform vec3 backGlow;            // 밴드 너머 객석 쪽 하늘의 빛
+const float backShare = 0.09;     // 드럼 쪽 조명이 등에 닿는 몫
 
 float stretched (vec3 v, vec2 a)  { return length (vec3 (a.x * v.x, a.y * v.y, v.z)); }
 
@@ -852,6 +855,16 @@ void main()
         }
 
         if (onStage)
+        {
+            sum *= backShare;
+
+            for (int i = 0; i < numLights; i++)
+                fromLight[i] *= backShare;
+
+            // 비스듬히 보이는 가장자리는 뒤의 밝은 하늘을 되비친다. 화소 두엇의 폭으로 고르게 (더 가늘면 점선처럼 끊긴다).
+            float edge = 0.62 * smoothstep (0.45, 0.85, 1.0 - clamp (dot (facing, v), 0.0, 1.0));
+            fromLight[0] += backGlow * edge * (0.25 + 0.5 * k.diffuse) * mix (0.3, 1.0, k.open) * smoothstep (-0.5, 0.3, n.y * 0.6 - n.z * 0.4 + 0.25);
+
             for (int i = 0; i < numShowLights; i++)
             {
                 vec3 l = showPosition[i] - position;
@@ -861,6 +874,7 @@ void main()
                 if (dot (n, l) > 0.0 && dot (facing, l) > -0.15)
                     fromLight[0] += showColour[i] / d2 * directResponse (k, l, v, n, t, b, localView) * dot (n, l) * mix (0.35, 1.0, k.open);
             }
+        }
 #endif
 
         vec3 mirrored = facing, mirroredShare = vec3 (0);
@@ -1107,7 +1121,10 @@ void main()
     vec3 toStage = normalize (vec3 (0.0, 2.6, -2.0) - position);
     float d = max (1.0, -position.z - 3.0);
     vec3 light = wash * max (dot (n, toStage) * 0.8 + 0.2, 0.0) * open / (d * 0.55 + 0.45);
-    vec3 sum = albedo * light + skyGain * 0.030 * pow (1.0 - abs (dot (n, ray)), 3.0) * max (n.y + 0.4, 0.0);
+    vec3 sum = albedo * light + skyGain * 0.045 * pow (1.0 - abs (dot (n, ray)), 3.0) * max (n.y + 0.4, 0.0);
+
+    // 뒤로 갈수록 빛 안개에 잠긴다: 앞줄은 검은 실루엣이고, 밴드의 어두운 등이 그 앞에 떠 보인다.
+    sum += skyGain * 0.046 * smoothstep (5.5, 12.0, away);
 
     // 그 앞의 연무는 미리 그린 하늘에서 하늘을 뺀 것이다.
     vec3 fog = max (texelFetch (baked, ivec2 (gl_FragCoord.xy), 0).rgb - skyColour (ray) * exp (-40.0 * 0.018), vec3 (0));

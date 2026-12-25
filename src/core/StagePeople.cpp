@@ -116,7 +116,7 @@ void BandMember::sculpt()
 {
     const auto singer = role == Role::singer, guitarist = role == Role::guitarist;
     const auto hair = singer ? honeyHair : guitarist ? brownHair : wineHair;
-    const auto top = singer ? crimson : guitarist ? ivory : navy;
+    const auto top = singer ? crimson : guitarist ? ink : navy;    // 기타의 흰 셔츠는 역광에서 맨살처럼 보였다
 
     const auto skin = [] (int bone, double blend = 0.02) { return Look { bone, Material::skin, 0, blend }; };
     const auto cloth = [] (int bone, int dye, double blend = 0.03) { return Look { bone, Material::cloth, dye, blend }; };
@@ -185,7 +185,7 @@ void BandMember::sculpt()
         for (std::size_t i = 0; i + 1 < strap.size(); ++i)
         {
             const auto middle = (strap[i] + strap[i + 1]) * 0.5;
-            body.limb (strap[i], strap[i + 1], 0.030, 0.030, cloth (chest, guitarist ? ink : gold, 0.0), normalised (Vec3 { middle.x * 0.4, 0.15, middle.z }), 0.35);
+            body.limb (strap[i], strap[i + 1], 0.030, 0.030, cloth (chest, guitarist ? ivory : gold, 0.0), normalised (Vec3 { middle.x * 0.4, 0.15, middle.z }), 0.35);
         }
     }
 
@@ -202,17 +202,20 @@ void BandMember::sculpt()
         body.limb ({ x * 0.7, 1.690, -0.035 }, { x * 1.25, 1.612, -0.098 }, 0.030, 0.012, lock (head));
 
     for (const auto side : { -1.0, 1.0 })
-        body.limb ({ side * 0.076, 1.64, -0.03 }, { side * 0.088, singer ? 1.40 : 1.51, -0.045 }, 0.028, 0.010, lock (head));
+        body.limb ({ side * 0.076, 1.64, -0.03 }, { side * (singer ? 0.080 : 0.088), singer ? 1.47 : 1.51, -0.045 }, 0.028, 0.010, lock (head));
 
     if (singer)
     {
         // 등까지 오는 긴 머리
         for (int i = 0; i < 9; ++i)
         {
+            // 목에서 한 번 좁아졌다가 등 가운데로 가늘어진다: 목과 어깨의 선이 뒤에서도 보인다.
             const auto x = (i - 4) / 4.0;
-            const auto end = 1.09 + 0.05 * ((i * 5) % 3) + 0.05 * x * x;
-            body.limb ({ x * 0.066, 1.61, 0.075 - 0.030 * x * x }, { x * 0.118, 1.36, 0.105 - 0.030 * x * x }, 0.040, 0.034, lock (hairTail));
-            body.limb ({ x * 0.118, 1.36, 0.105 - 0.030 * x * x }, { x * 0.135, end, 0.128 - 0.028 * x * x }, 0.034, 0.010, lock (hairTail));
+            const auto end = 1.13 + 0.045 * ((i * 5) % 3) + 0.07 * x * x;
+            const auto curl = 0.018 * ((i * 7) % 3 - 1);
+            body.limb ({ x * 0.066, 1.61, 0.075 - 0.030 * x * x }, { x * 0.050, 1.45, 0.082 - 0.020 * x * x }, 0.036, 0.024, lock (hairTail));
+            body.limb ({ x * 0.050, 1.45, 0.082 - 0.020 * x * x }, { x * 0.072, 1.30, 0.128 - 0.016 * x * x }, 0.024, 0.026, lock (hairTail));
+            body.limb ({ x * 0.072, 1.30, 0.128 - 0.016 * x * x }, { x * 0.062 + curl, end, 0.135 - 0.010 * x * x }, 0.026, 0.006, lock (hairTail));
         }
     }
     else if (guitarist)
@@ -322,7 +325,7 @@ BonePose BandMember::poseAt (double beat, double energy) const
     {
         const auto sign = leg == 0 ? -1.0 : 1.0;
         const auto step = std::max (0.0, wave (2.0, leg == 0 ? 0.0 : 0.5)) * smooth ((energy - 0.35) / 0.4) * (singer ? 0.075 : 0.045);
-        const auto stance = singer ? 0.115 : 0.175;
+        const auto stance = singer ? 0.165 : 0.175;
         const auto ankle = standing + side * (sign * stance) + front * (leg == 0 ? 0.05 : -0.05) + Vec3 { 0, ankleAt.y + step, 0 };
         const auto hip = posed[pelvis].at (sign * hipAt.x, hipAt.y - pelvisAt.y, 0);
         const auto knee = bendJoint (hip, ankle, thighLength, shinLength, front + side * (sign * 0.35));
@@ -351,7 +354,7 @@ BonePose BandMember::poseAt (double beat, double energy) const
     {
         // 오른손은 마이크를 입에, 왼손은 잔잔하면 내려 두고 신이 나면 들어 흔든다.
         const auto mouth = posed[head].at (0.045, 1.500 - neckAt.y, -0.165);
-        reachTo (rightUpperArm, 1.0, mouth + c.x * 0.045 - c.y * 0.05, c.x * 0.8 - c.y, normalised (c.x * -0.55 + c.y * 0.62 - c.z * 0.35));
+        reachTo (rightUpperArm, 1.0, mouth + c.x * 0.045 - c.y * 0.05, c.x * 1.0 - c.y * 0.35 + c.z * 0.25, normalised (c.x * -0.55 + c.y * 0.62 - c.z * 0.35));
 
         const auto raise = smooth ((energy + 0.25 * wave (16.0, 0.6) - 0.45) / 0.25);
         const auto low = c.at (-0.33, 0.93 - chestAt.y + 0.05 * wave (4.0), -0.10);
