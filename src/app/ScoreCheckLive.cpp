@@ -207,17 +207,18 @@ bool checkScoreLive (ScoreCheckContext& context)
         played.clear();
         session.setAutoplayVoices (hvd::voiceBit (hvd::ScoreVoice::kick));
         expect (session.playScore (0.0).isEmpty(), "autoplay starts with only the kick chosen");
-        run (1500);    // 곡의 0.75초에서 2.2초쯤까지: 킥 1.0, 1.5, 2.0초
+        run (1360);    // 곡의 0.75초에서 2.2초 조금 못 미치는 데까지: 킥 1.0, 1.5, 2.0초. 다음 스네어(2.25초)까지 넉넉히 남긴다
         const auto numKicks = static_cast<int> (played.size());
         const auto kicksOnly = std::all_of (played.begin(), played.end(), [kick] (const Played& hit) { return hit.pad == kick; });
+        const auto switchedAt = session.getTrack().getPosition();
 
         session.setAutoplayVoices (hvd::allVoices);
-        run (900);     // 3.1초쯤까지: 스네어 2.25, 2.75초가 들어온다
+        run (900);     // 3.1초쯤까지: 스네어 2.25(0.04초 뒤따르는 타격이 하나 붙어 있다), 2.75초가 들어온다
         session.stopScore();
         run (100);
 
         auto others = 0;
-        auto closest = 1.0;    // 같은 패드를 잇달아 친 간격 가운데 가장 짧은 것: 악기를 바꿀 때 같은 음표를 두 번 치지 않는다
+        auto closest = 1.0;    // 같은 패드를 잇달아 친 간격 가운데 가장 짧은 것(뒤따르는 타격의 0.04초): 악기를 바꿀 때 같은 음표를 두 번 치지 않는다
 
         for (std::size_t i = 0; i < played.size(); ++i)
         {
@@ -228,9 +229,14 @@ bool checkScoreLive (ScoreCheckContext& context)
                     closest = std::min (closest, std::abs (played[i].song - played[j].song));
         }
 
-        report << "autoplay of chosen instruments: " << numKicks << " kicks alone, then " << others << " other hits, closest repeat "
+        report << "autoplay of chosen instruments: " << numKicks << " kicks alone until " << juce::String (switchedAt, 3) << " s, then " << others << " other hits, closest repeat "
                << juce::String (closest * 1000.0, 1) << " ms\n";
-        expect (kicksOnly && numKicks >= 3 && others >= 2 && closest > 0.2,
+
+        for (const auto& hit : played)
+            report << (hit.pad == kick ? " kick " : " other ") << juce::String (hit.song, 3);
+
+        report << "\n";
+        expect (kicksOnly && numKicks >= 3 && others >= 3 && closest > 0.035,
                 "with the kick chosen the drums play only the kick; choosing all brings the rest in at once, nothing played twice");
     }
 
