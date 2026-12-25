@@ -58,6 +58,7 @@ using Sync = struct __GLsync*;
     X (void, DeleteTextures, (int count, const unsigned* textures)) \
     X (void, DeleteVertexArrays, (int count, const unsigned* arrays)) \
     X (void, DepthFunc, (unsigned function)) \
+    X (void, DepthMask, (unsigned char write)) \
     X (void, Disable, (unsigned capability)) \
     X (void, DrawArrays, (unsigned mode, int first, int count)) \
     X (void, DrawBuffers, (int count, const unsigned* buffers)) \

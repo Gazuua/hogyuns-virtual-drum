@@ -595,6 +595,11 @@ uniform mat4 restView;
 uniform vec4 pivot;               // 심벌을 매단 자리. w가 1이면 restGlow를 쓴다
 uniform vec3 ambientGain;         // 둘레 빛에 곱할 값 (프레임마다)
 
+#ifdef OVERLAY
+uniform sampler2D behind;         // 방금 쌓은 한 겹
+uniform float share;              // 한 겹에서 이번 것의 몫
+#endif
+
 // 밴드만 비추는 조명: 앞쪽 트러스의 둘(테두리)과 드럼 뒤 높은 곳의 하나(등). 그림자는 없다.
 const int numShowLights = 3;
 uniform bool onStage;
@@ -771,6 +776,13 @@ void main()
     shadowJitter = vec2 (random(), random()) * 2.0 - 1.0;
 
     vec3 ray = position - eye, sum = vec3 (0);
+
+#ifdef OVERLAY
+    // 앞면만 한 번 얹는다.
+    if (dot (meshNormal, ray) >= 0.0)
+        discard;
+#endif
+
     float distance_ = length (ray);
     ray /= distance_;
 
@@ -884,6 +896,11 @@ void main()
         sum += fromLight[i];
 
     colour = vec4 (min (sum * clear + fog * ambientGain, vec3 (60.0)), 0.0);    // 알파는 객석 쪽이 보이는 몫이다
+
+  #ifdef OVERLAY
+    vec4 was = texelFetch (behind, ivec2 (gl_FragCoord.xy), 0);
+    colour = (min (colour, vec4 (24.0)) - vec4 (min (was.rgb, vec3 (24.0)), was.a)) * share;
+  #endif
  #endif
 #endif
 }
@@ -956,7 +973,8 @@ std::string depthOnly()
 std::string surface (Lighting lighting, int numCylinders, int numDiscs)
 {
     const auto* define = lighting == Lighting::fixedParts ? "#define FIXED_PARTS\n"
-                       : lighting == Lighting::restingCymbals ? "#define RESTING_CYMBALS\n" : "#define MOVING_PARTS\n";
+                       : lighting == Lighting::restingCymbals ? "#define RESTING_CYMBALS\n"
+                       : lighting == Lighting::overlay ? "#define MOVING_PARTS\n#define OVERLAY\n" : "#define MOVING_PARTS\n";
     auto text = std::string (version) + define + noise + lights + surfaceInputs + stage + tracing + blazing + materials + surfaceMain;
     text = replaced (std::move (text), "NUM_CYLINDERS", std::to_string (numCylinders));
     return replaced (std::move (text), "NUM_DISCS", std::to_string (numDiscs));

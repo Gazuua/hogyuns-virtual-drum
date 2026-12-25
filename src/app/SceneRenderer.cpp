@@ -195,7 +195,7 @@ struct SceneRenderer::Impl
         if (gl::DeleteTextures == nullptr || ! opened)
             return;    // 맥락이 없으면 지울 것도 없다
 
-        for (const auto* program : { &depth, &fixedParts, &restingCymbals, &movingParts, &relight, &addEight, &addOne, &shrink, &develop, &people, &peopleDepth, &crowd, &beams, &mirror })
+        for (const auto* program : { &depth, &fixedParts, &restingCymbals, &movingParts, &overlay, &relight, &addEight, &addOne, &shrink, &develop, &people, &peopleDepth, &crowd, &beams, &mirror })
             gl::DeleteProgram (program->id);
 
         gl::DeleteTextures (static_cast<int> (textures.size()), textures.data());
@@ -585,6 +585,7 @@ struct SceneRenderer::Impl
                                      fixedParts.build ("fixed", mesh, sceneshaders::surface (Lighting::fixedParts, cylinders, discs)),
                                      restingCymbals.build ("cymbals", mesh, sceneshaders::surface (Lighting::restingCymbals, cylinders, discs)),
                                      movingParts.build ("moving", mesh, sceneshaders::surface (Lighting::movingParts, cylinders, discs)),
+                                     overlay.build ("overlay", mesh, sceneshaders::surface (Lighting::overlay, cylinders, discs)),
                                      relight.build ("relight", mesh, sceneshaders::relight()),
                                      people.build ("people", bent, sceneshaders::surface (Lighting::movingParts, cylinders, discs)),
                                      peopleDepth.build ("people depth", bent, sceneshaders::depthOnly()),
@@ -628,7 +629,7 @@ struct SceneRenderer::Impl
         crowdGroups[numFigures + 2].mesh = upload (cast.crowd->lamp, crowdGroups[numFigures + 2].buffer);
         crowdGroups.back().mesh = upload (hvd::Confetti::makeSheet(), crowdGroups.back().buffer);
 
-        for (auto* program : { &fixedParts, &restingCymbals, &movingParts, &people, &mirror })
+        for (auto* program : { &fixedParts, &restingCymbals, &movingParts, &overlay, &people, &mirror })
             setUp (*program);
 
         // 그릴 자리
@@ -641,6 +642,7 @@ struct SceneRenderer::Impl
         layerTarget = newTarget ({ layer }, depthImage);
         sum = newImage (w, h, gl::RGBA16F, true);
         sumTarget = newTarget ({ sum });
+        overlayTarget = newTarget ({ sum }, depthImage);
         result = newImage (settings.width, settings.height, gl::RGBA8);
         resultTarget = newTarget ({ result });
 
@@ -950,7 +952,7 @@ struct SceneRenderer::Impl
             append (colours, { light.colour.x * light.strength * gain.x, light.colour.y * light.strength * gain.y, light.colour.z * light.strength * gain.z });
         }
 
-        for (auto* program : { &movingParts, &people })
+        for (auto* program : { &movingParts, &overlay, &people })
         {
             program->use();
             program->set3 ("lightColour", colours);
@@ -1020,9 +1022,6 @@ struct SceneRenderer::Impl
             for (std::size_t i = 0; i < partMeshes.size(); ++i)
                 draw (depth, partMeshes[i], pose.parts[i]);
 
-            for (const auto& stick : pose.sticks)
-                draw (depth, stickMesh, stick);
-
             peopleDepth.use();
             peopleDepth.set ("view", view.matrix);
             drawBand (peopleDepth);
@@ -1036,7 +1035,7 @@ struct SceneRenderer::Impl
             relight.bind ("movingShadow", 9, gl::TEXTURE_2D_ARRAY, movingShadow.texture);
             draw (relight, fixedMesh, hvd::identityMatrix);
 
-            for (auto* program : { &movingParts, &people })
+            for (auto* program : { &movingParts, &overlay, &people })
             {
                 program->use();
                 program->set ("view", view.matrix);
@@ -1061,11 +1060,6 @@ struct SceneRenderer::Impl
                 draw (movingParts, partMeshes[i], pose.parts[i]);
             }
 
-            movingParts.set4 ("pivot", { 0, 0, 0, 0 });
-
-            for (const auto& stick : pose.sticks)
-                draw (movingParts, stickMesh, stick);
-
             placeCrowd (show, look, now);
             placeConfetti (confetti, now);
             drawCrowd (view, look);
@@ -1073,6 +1067,7 @@ struct SceneRenderer::Impl
             addOne.use();
             addOne.bind ("source", 0, gl::TEXTURE_2D, layer);
             accumulate (addOne, sumTarget);
+            drawSticks (motion, seconds, shutter, k);
         }
 
         drawGlows (look, show.getEffects().jetsAt (seconds), seconds, stickGlowOf (show, seconds));
@@ -1116,6 +1111,27 @@ struct SceneRenderer::Impl
         gl::Flush();
         nextPack = (nextPack + 1) % static_cast<int> (packs.size());
         ++waiting;
+    }
+
+    /** 스틱을 방금 쌓은 k번째 겹 위에 얹는다. 한 겹이 맡은 시간을 더 잘게 나눠, 빨리 휘두를 때도 계단 없이 번진다. */
+    void drawSticks (const hvd::DrummerMotion& motion, double seconds, double shutter, int k)
+    {
+        const auto passes = settings.framePasses, finer = std::max (1, settings.stickPasses);
+        gl::BindFramebuffer (gl::FRAMEBUFFER, overlayTarget);
+        gl::Enable (gl::DEPTH_TEST);
+        gl::DepthMask (0);
+        gl::Enable (gl::BLEND);
+        gl::BlendFunc (gl::ONE, gl::ONE);
+        overlay.use();
+        overlay.bind ("behind", 11, gl::TEXTURE_2D, layer);
+        overlay.set ("share", 1.0f / static_cast<float> (finer));
+
+        for (int i = 0; i < finer; ++i)
+            for (const auto& stick : motion.sticksAt (seconds + ((k + i * passes + 0.5) / (passes * finer) - 0.5) * shutter))
+                draw (overlay, stickMesh, stick);
+
+        gl::Disable (gl::BLEND);
+        gl::DepthMask (1);
     }
 
     /** 객석의 응원봉이 멀리서 한 띠로 보이는 빛. */
@@ -1222,7 +1238,7 @@ struct SceneRenderer::Impl
     bool opened = false, complete = true;
     std::vector<unsigned> textures, framebuffers, buffers, arrays;
 
-    Program depth, fixedParts, restingCymbals, movingParts, relight, addEight, addOne, shrink, develop, people, peopleDepth, crowd, beams, mirror;
+    Program depth, fixedParts, restingCymbals, movingParts, overlay, relight, addEight, addOne, shrink, develop, people, peopleDepth, crowd, beams, mirror;
     Mesh fixedMesh, stickMesh;
     std::vector<Mesh> partMeshes, partShadows;
     std::vector<Mesh> performerMeshes;
@@ -1238,7 +1254,7 @@ struct SceneRenderer::Impl
     std::vector<hvd::Confetti::Piece> pieces;
     unsigned screen = 0;
 
-    unsigned depthImage = 0, layer = 0, layerTarget = 0, sum = 0, sumTarget = 0, result = 0, resultTarget = 0;
+    unsigned depthImage = 0, layer = 0, layerTarget = 0, sum = 0, sumTarget = 0, overlayTarget = 0, result = 0, resultTarget = 0;
     std::array<unsigned, numBaked> baked {};
     std::array<unsigned, 2> restGlow {}, restGlowTargets {};
     ShadowMaps movingShadow, fixedShadowSets;

@@ -324,7 +324,7 @@ void testDrummerGroove()
     }
 
     CHECK (turned < 0.15);
-    CHECK (fastest > 6.0 && fastest < 20.0);
+    CHECK (fastest > 12.0 && fastest < 27.0);
 
     // 다 치고 난 뒤에도 박마다 까딱인다.
     auto low = 1e9, high = -1e9;

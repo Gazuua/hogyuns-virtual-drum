@@ -94,51 +94,42 @@ struct SwingSize { double angle, raise; };
 
 SwingSize swingSize (double power, double gap) noexcept
 {
-    return { (30.0 + 62.0 * power) * std::pow (std::clamp (gap / 0.32, 0.12, 1.0), 0.7) * degrees,
-             (0.05 + 0.31 * power) * std::clamp (gap / 0.42, 0.05, 1.0) };
+    return { (28.0 + 76.0 * power) * std::pow (std::clamp (gap / 0.28, 0.12, 1.0), 0.7) * degrees,
+             (0.05 + 0.35 * power) * std::clamp (gap / 0.38, 0.05, 1.0) };
 }
 
-/** 두 타격 사이에서 드는 모양. 틈이 짧으면 한 번에 올랐다 내려오고, 길면 튕긴 뒤 낮게 떠 있다가 크게 치켜들어 내려친다. */
+/** 두 타격 사이에서 드는 모양: 튕겨 올라 딱 멈추고, 치켜들어 딱 멈췄다가, 단숨에 내리꽂는다. 시간은 초이고 틈이 짧으면 함께 줄인다. */
 struct SwingShape
 {
-    bool whips;             // 스틱: 닿는 순간까지 빨라진다. 손: 닿기 직전에 멈춰 스틱을 던진다
-    double middle, fall;    // 짧은 틈: 꼭대기가 오는 곳 (틈의 몫)과 내려치는 데 걸리는 가장 긴 시간
-    double windUp, top;     // 긴 틈: 치켜들기 시작하는 때와 꼭대기 (타격 몇 초 전)
-    double rebound, reboundTop, hover;    // 친 뒤 튕겨 오른 정도와 걸리는 시간, 떠서 기다리는 높이
+    double bounce, guard;       // 친 뒤 튕겨 오르는 시간과, 거기서 멈춰 기다리는 높이 (꼭대기의 몫)
+    double windUp, hang;        // 치켜드는 시간과 꼭대기에서 멈춰 있는 시간
+    double fall;                // 내려치는 시간
+    bool whips;                 // 스틱: 닿는 순간까지 빨라진다. 손: 닿기 직전에 멈춰 스틱을 던진다
+
+    constexpr double length() const noexcept    { return bounce + windUp + hang + fall; }
 };
 
-constexpr SwingShape stickSwing { true, 0.55, 0.120, 0.44, 0.120, 0.50, 0.09, 0.20 };
-constexpr SwingShape handSwing { false, 0.44, 0.170, 0.54, 0.165, 0.42, 0.16, 0.14 };
+constexpr SwingShape stickSwing { 0.060, 0.36, 0.125, 0.075, 0.080, true };
+constexpr SwingShape handSwing { 0.080, 0.30, 0.135, 0.030, 0.115, false };
 
 /** 두 타격 사이에서 든 정도. 닿은 자리가 0, 꼭대기가 1. */
 double liftBetween (const SwingShape& shape, double since, double until, bool fromRest, bool toRest) noexcept
 {
-    const auto gap = since + until;
-    const auto rise = [&shape] (double x) { return shape.whips ? 1.0 - (1.0 - clamp01 (x)) * (1.0 - clamp01 (x)) : smooth (x); };
-    const auto drop = [&shape] (double x) { return shape.whips ? 1.0 - std::pow (clamp01 (x), 2.3) : 1.0 - smooth (x); };
-
-    // 짧은 틈
-    const auto middle = std::max (gap * shape.middle, gap - shape.fall);
-    const auto brief = since < middle ? rise (since / middle) : drop ((since - middle) / (gap - middle));
-
-    // 긴 틈
-    auto settled = 0.0;
-
-    if (! fromRest)
-    {
-        const auto peak = std::min (shape.reboundTop, 0.2 * gap), calm = std::min (0.48, 0.5 * gap);
-        settled = since < peak ? shape.rebound * rise (since / peak)
-                               : shape.rebound + (shape.hover - shape.rebound) * smooth ((since - peak) / (calm - peak));
-    }
+    const auto pace = std::min (1.0, (since + until) / shape.length());
+    const auto left = 1.0 - clamp01 (since / (shape.bounce * pace));
+    const auto ready = fromRest ? 0.0 : shape.guard * (1.0 - left * left * left);
 
     if (toRest)
-        return settled * (1.0 - smooth (since / gap));
+        return ready * (1.0 - smooth ((since - 0.14) / 0.24));
 
-    const auto top = std::min (shape.top, 0.3 * gap), start = std::min (shape.windUp, 0.62 * gap);
-    const auto raised = settled + (1.0 - settled) * smooth ((start - until) / (start - top));
-    const auto patient = raised * (until < top ? drop ((top - until) / top) : 1.0);
+    const auto fall = shape.fall * pace;
+    const auto raised = ready + (1.0 - ready) * smooth (1.0 - (until - fall - shape.hang * pace) / (shape.windUp * pace));
 
-    return fromRest ? patient : brief + (patient - brief) * smooth ((gap - 0.36) / 0.40);
+    if (until >= fall)
+        return raised;
+
+    const auto dropped = 1.0 - until / fall;
+    return raised * (shape.whips ? 1.0 - std::pow (dropped, 2.6) : 1.0 - smooth (dropped));
 }
 
 //==============================================================================
@@ -490,9 +481,10 @@ void DrummerMotion::shapeStrokes (std::vector<Contact>& contacts) const
 
 double DrummerMotion::bounceAt (double seconds) const noexcept
 {
-    // 빠른 곡은 두 박에 한 번 흔든다.
+    // 박에 툭 떨어졌다가 바로 올라와 멈춘다. 빠른 곡은 두 박에 한 번.
     const auto rate = beats.getAnchors().front().bpm > 165.0 ? 0.5 : 1.0;
-    return 0.5 - 0.5 * std::cos (2.0 * pi * rate * beats.beatAt (seconds));
+    const auto turn = rate * beats.beatAt (seconds), inBeat = turn - std::floor (turn);
+    return smooth (inBeat / 0.22) * smooth ((1.0 - inBeat) / 0.13);
 }
 
 double DrummerMotion::driveAt (double seconds) const noexcept
@@ -517,9 +509,9 @@ Matrix DrummerMotion::stickAt (Side side, double seconds) const
     const auto gap = b.seconds - a.seconds;
     const auto since = std::max (0.0, seconds - a.seconds), until = std::max (0.0, b.seconds - seconds);
 
-    // 1. 손이 a에서 b로 옮겨 간다. 닿기 직전과 직후에는 거의 멈춰 있다.
-    const auto leave = std::min (0.05, gap * 0.14), arrive = std::min (0.065, gap * 0.22);
-    const auto window = std::min (gap - leave - arrive, 0.60);
+    // 1. 손이 a에서 b로 단번에 옮겨 간다. 내려치기 전에 이미 칠 자리 위에 가 있다.
+    const auto leave = std::min (b.resting ? 0.12 : 0.03, gap * 0.12), arrive = std::min (0.085, gap * 0.30);
+    const auto window = std::min (gap - leave - arrive, b.resting ? 0.32 : 0.24);
     const auto start = b.resting ? a.seconds + leave : b.seconds - arrive - window;
     const auto moved = smooth ((seconds - start) / std::max (1e-3, window));
 
@@ -533,16 +525,16 @@ Matrix DrummerMotion::stickAt (Side side, double seconds) const
     if (! (a.resting && b.resting))
     {
         const auto after = swingSize (a.resting ? b.power : a.power, gap), before = swingSize (b.resting ? a.power : b.power, gap);
-        const auto turned = smooth (since / (0.55 * gap));
+        const auto turned = smooth (since / (0.40 * gap));
         angle = (after.angle + (before.angle - after.angle) * turned) * liftBetween (stickSwing, since, until, a.resting, b.resting);
         raise = (after.raise + (before.raise - after.raise) * turned) * liftBetween (handSwing, since, until, a.resting, b.resting);
     }
 
     // 3. 기다리는 동안에도 박을 탄다.
-    const auto waiting = (a.resting ? 1.0 : smooth ((since - 0.30) / 0.35)) * (b.resting ? 1.0 : smooth ((until - 0.45) / 0.30));
+    const auto waiting = (a.resting ? 1.0 : smooth ((since - 0.20) / 0.25)) * (b.resting ? 1.0 : smooth ((until - 0.32) / 0.20));
     const auto bounce = waiting * driveAt (seconds) * bounceAt (seconds);
-    angle += 20.0 * degrees * bounce;
-    raise += 0.050 * bounce;
+    angle += 14.0 * degrees * bounce;
+    raise += 0.035 * bounce;
 
     // 위로, 조금 뒤로 든다. 왼쪽 스틱은 안쪽으로 모아 하이햇 앞이 아니라 스네어 위에서 휘두른다.
     const auto level = normalised (cross ({ 0, 1, 0 }, direction));         // 드러머의 오른쪽
@@ -661,7 +653,7 @@ DrummerMotion::Pose DrummerMotion::poseAt (double seconds) const
     beater (ScenePart::leftBeater, leftPress);
     beater (ScenePart::rightBeater, rightPress);
 
-    pose.sticks = { stickAt (left, seconds), stickAt (right, seconds) };
+    pose.sticks = sticksAt (seconds);
     return pose;
 }
 
