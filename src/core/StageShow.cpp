@@ -259,9 +259,9 @@ StageShow::Look StageShow::lookAt (double seconds) const
     {
         const Vec3 blaze { 1.0, 0.40, 0.10 };
         look.lights[1] = look.lights[1] + Vec3 { 0.5, 0.35, 0.2 } * fire;
-        look.lights[4] = look.lights[4] + Vec3 { 1.9, 1.7, 1.2 } * fire;
-        look.lights[5] = look.lights[5] + Vec3 { 0.8, 0.7, 0.5 } * fire;
-        look.ambient = look.ambient + blaze * (0.45 * fire);
+        look.lights[4] = look.lights[4] + Vec3 { 1.3, 1.1, 0.8 } * fire;
+        look.lights[5] = look.lights[5] + Vec3 { 0.6, 0.5, 0.35 } * fire;
+        look.ambient = look.ambient + blaze * (0.35 * fire);
         look.haze = look.haze + blaze * (1.3 * fire);
         look.sky = look.sky + blaze * (2.0 * fire);
 
