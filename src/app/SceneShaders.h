@@ -14,14 +14,21 @@ enum class Lighting
     movingParts     // 프레임마다: 스틱, 심벌, 페달
 };
 
-std::string meshVertex();                                   // 메시의 꼭짓점
+/** 메시의 꼭짓점: 통째로 움직이는 것, 뼈대를 따라 휘는 것(사람), 같은 모양을 여럿 놓는 것(관객). */
+enum class Placing { rigid, skinned, instanced };
+
+constexpr int maxBones = 18;
+
+std::string meshVertex (Placing placing = Placing::rigid);
 std::string depthOnly();                                    // 깊이만 (그림자, 가려진 곳 거르기)
 std::string surface (Lighting lighting, int numCylinders, int numDiscs);
-std::string relight();                                      // 미리 그린 것에 움직이는 것의 그림자를 얹는다
+std::string relight();                                      // 미리 그린 것에 조명의 밝기·색과 움직이는 것의 그림자를 얹는다
+std::string crowd();                                        // 관객, 응원봉, 객석 뒤의 조명
 
 std::string screenVertex();                                 // 화면을 덮는 삼각형
 std::string addSeven();                                     // 미리 그린 일곱 장을 쌓는다
 std::string addOne();
+std::string beams (int numBeams);                           // 연무 속의 빛줄기. 드럼과 밴드 뒤에만 얹힌다
 std::string shrink();                                       // 번지는 빛: 흐리며 줄인다
 std::string develop();                                      // 밝기를 눌러 화면의 색으로 바꾼다. 줄은 위에서 아래로
 

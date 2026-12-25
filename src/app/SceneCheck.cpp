@@ -2,7 +2,6 @@
 
 #include "SelfTestChecks.h"
 
-#include <array>
 #include <vector>
 
 #include "SceneFrames.h"
@@ -22,11 +21,13 @@ bool checkSceneFrames (juce::String& report)
         report << (condition ? "ok      " : "FAILED  ") << what << "\n";
     };
 
-    // 스네어를 치는 순간(첫 프레임)과 손을 든 뒤(마지막 프레임)
+    // 크래시와 스네어를 치는 순간(첫 프레임)과 그 뒤(마지막 프레임)
     SceneFrames::Request request;
     request.settings = { 480, 270, 30, 12, 8, 4 };
     request.numFrames = 6;
-    request.hits = { { 0.5 / 30.0, "snare", 1.0, -1 }, { 0.5 / 30.0, "kick", 1.0, -1 } };
+    request.hits = { { 0.5 / 30.0, "snare", 1.0, -1 }, { 0.5 / 30.0, "crash2", 1.0, -1 }, { 0.5 / 30.0, "kick", 1.0, -1 } };
+    request.beats = hvd::TempoMap (120.0, 0.0);
+    request.cues = { { hvd::StageShow::Cue::Kind::crash, 0.5 / 30.0, 1.0 }, { hvd::StageShow::Cue::Kind::kick, 0.5 / 30.0, 1.0 } };
 
     const auto draw = [&request, &expect, &report] (std::vector<std::vector<std::uint8_t>>& frames)
     {
@@ -58,32 +59,47 @@ bool checkSceneFrames (juce::String& report)
     if (! draw (frames))
         return ok;
 
-    // 너무 어둡거나 하얗지 않고, 위쪽(무대)보다 가운데(드럼)가 밝고, 붉은 쉘이 보인다.
+    // 너무 어둡거나 하얗지 않고, 붉은 쉘은 아래쪽에 더 많이 보인다 (위아래가 뒤집히지 않았다).
     const auto width = request.settings.width, height = request.settings.height;
-    std::array<double, 3> bands {};
-    auto red = 0;
+    auto redAbove = 0, redBelow = 0;
+
+    const auto brightnessOf = [&] (const std::vector<std::uint8_t>& frame, int fromRow, int toRow)
+    {
+        auto sum = 0.0;
+
+        for (auto i = static_cast<std::size_t> (fromRow * width) * 4; i < static_cast<std::size_t> (toRow * width) * 4; i += 4)
+            sum += (frame[i] + frame[i + 1] + frame[i + 2]) / 3.0;
+
+        return sum / ((toRow - fromRow) * width);
+    };
 
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x)
         {
-            const auto* p = frames.front().data() + static_cast<std::size_t> (y * width + x) * 4;
-            bands[static_cast<std::size_t> (y * 3 / height)] += (p[0] + p[1] + p[2]) / 3.0 / (width * height / 3);
-            red += p[2] > 70 && p[2] > 3 * p[1] ? 1 : 0;
+            const auto* p = frames.back().data() + static_cast<std::size_t> (y * width + x) * 4;
+
+            if (p[2] > 60 && p[2] > 3 * p[1] && p[2] > 2 * p[0])
+                (y < height / 3 ? redAbove : redBelow)++;
         }
 
-    report << "brightness " << juce::String (bands[0], 1) << ", " << juce::String (bands[1], 1) << ", " << juce::String (bands[2], 1)
-           << ", red pixels " << red << "\n";
-    expect (bands[1] > 25.0 && bands[1] < 140.0 && bands[1] > bands[0], "the drums stand lit on a dark stage, the right way up");
-    expect (red > width * height / 200, "the shells are red");
+    const auto drums = brightnessOf (frames.back(), height / 3, height);
+    report << "drums " << juce::String (drums, 1) << ", red pixels " << redAbove << " above, " << redBelow << " below\n";
+    expect (drums > 20.0 && drums < 150.0, "the drums are lit, neither black nor white");
+    expect (redBelow > width * height / 250 && redBelow > redAbove, "the red shells stand in the lower part");
 
-    // 스틱과 비터가 움직인다.
+    // 크래시에 무대가 번쩍이고 곧 잦아든다.
+    const auto flash = brightnessOf (frames.front(), 0, height / 3), after = brightnessOf (frames.back(), 0, height / 3);
+    report << "stage " << juce::String (flash, 1) << " at the crash, " << juce::String (after, 1) << " after\n";
+    expect (flash > after * 1.10 && after > 8.0, "the stage flashes with the crash cymbal");
+
+    // 스틱과 손, 사람들이 움직인다.
     auto changed = 0;
 
     for (std::size_t i = 0; i < frames.front().size(); i += 4)
         changed += std::abs (frames.front()[i + 1] - frames.back()[i + 1]) > 24 ? 1 : 0;
 
     report << "changed pixels " << changed << "\n";
-    expect (changed > 200 && changed < width * height / 4, "only the sticks and the pedal move between the frames");
+    expect (changed > 400, "the players and the crowd move between the frames");
 
     // 그리다가 그만둬도 멈추지 않는다.
     const auto stopping = juce::Time::getMillisecondCounterHiRes();

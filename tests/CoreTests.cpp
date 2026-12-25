@@ -121,6 +121,9 @@ int hvd::runCoreTests (std::string& log)
         testDrummerFeet,
         testDrummerHands,
         testDrummerCymbals,
+        testBodySculpt,
+        testStagePeople,
+        testStageShow,
     };
 
     for (auto& entry : allTests)

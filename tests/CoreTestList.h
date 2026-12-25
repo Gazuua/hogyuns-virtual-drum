@@ -114,6 +114,9 @@ void testSceneTargets();
 void testDrummerFeet();
 void testDrummerHands();
 void testDrummerCymbals();
+void testBodySculpt();
+void testStagePeople();
+void testStageShow();
 
 // ScoreTests.cpp
 void testStaffPlaces();

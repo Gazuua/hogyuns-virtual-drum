@@ -24,6 +24,8 @@ public:
         std::vector<hvd::SceneHatMove> hatMoves;
         std::vector<hvd::SceneChoke> chokes;
         int rightKickKey = -1;
+        hvd::TempoMap beats;                    // 영상의 시각에 맞춘 박 격자. 비어 있으면 120 BPM
+        std::vector<hvd::StageShow::Cue> cues;  // 조명이 따를 타격
     };
 
     explicit SceneFrames (Request request);

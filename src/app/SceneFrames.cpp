@@ -88,7 +88,9 @@ void SceneFrames::run()
     const hvd::DrumScene scene;
     const hvd::DrummerMotion motion (scene, request.hits, request.rightKickKey, request.hatMoves, request.chokes);
 
-    SceneRenderer renderer (scene);
+    const hvd::StageShow show (request.beats, request.cues);
+    const StageCast cast;
+    SceneRenderer renderer (scene, cast);
     const auto stopped = [this] { return stopping.load (std::memory_order_relaxed); };
 
     if (const auto failure = renderer.open (request.settings, stopped, [this] (float done) { preparation.store (done, std::memory_order_relaxed); });
@@ -105,7 +107,7 @@ void SceneFrames::run()
     for (int frame = 0; frame < request.numFrames + SceneRenderer::framesBehind && ! stopped(); ++frame)
     {
         if (frame < request.numFrames)
-            renderer.begin (motion, (frame + 0.5) / request.settings.framesPerSecond);
+            renderer.begin (motion, show, (frame + 0.5) / request.settings.framesPerSecond);
 
         if (frame < SceneRenderer::framesBehind)
             continue;

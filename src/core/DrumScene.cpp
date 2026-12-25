@@ -1,7 +1,6 @@
 #include "DrumScene.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <initializer_list>
 #include <utility>
 
@@ -196,21 +195,6 @@ private:
     }
 
     SceneMesh& mesh;
-};
-
-//==============================================================================
-/** 객석을 흩뜨릴 때 쓰는 난수. 언제 만들어도 같은 모습이 된다. */
-class Scatter
-{
-public:
-    double next() noexcept
-    {
-        state = static_cast<std::uint32_t> (static_cast<std::uint64_t> (state) * 1664525u + 1013904223u);
-        return state / 4294967296.0;
-    }
-
-private:
-    std::uint32_t state = 7;
 };
 
 //==============================================================================
@@ -729,25 +713,25 @@ private:
     void stage()
     {
         // 무대 바닥과 그 앞면
-        out.box (level ({ 0, -0.5, -3.36 }), { 14, 1, 0.1 }, Material::black);
-        floorQuad (-7, 7, -3.3, 5);
+        out.box (level ({ 0, -0.5, -stageFront - 0.06 }), { 14, 1, 0.1 }, Material::black);
+        floorQuad (-7, 7, -stageFront, 5);
 
         // 모니터 스피커
-        for (const auto x : { -1.25, 1.15 })
+        for (const auto x : { -2.1, -0.15, 1.95 })
         {
             const auto up = normalised ({ 0, 1, 0.55 });
-            out.box ({ { x, 0.15, -2.55 }, { 1, 0, 0 }, up, normalised (cross ({ 1, 0, 0 }, up)) }, { 0.55, 0.30, 0.34 }, Material::black, 0, 0.01);
+            out.box ({ { x, 0.15, -stageFront + 0.42 }, { 1, 0, 0 }, up, normalised (cross ({ 1, 0, 0 }, up)) }, { 0.55, 0.30, 0.34 }, Material::black, 0, 0.01);
         }
 
-        crowd();
+        // 조명을 매단 트러스: 객석 위에 하나, 무대 위에 하나
+        truss (5.75, -11.3, 8.5);
+        truss (4.35, -3.35, 5.5);
 
-        // 객석 뒤의 조명
-        const std::array<double, 6> lampX { -6.6, -3.5, -0.55, 2.6, 5.6, 8.4 };
+        for (int i = 0; i < 8; ++i)
+            spotlight ({ (i - 3.5) * 1.75, 5.6, -11.2 }, { (i - 3.5) * 0.5, -3.0, 3.5 });
 
-        for (std::size_t i = 0; i < lampX.size(); ++i)
-            for (const auto a : { -1.0, 1.0 })
-                for (const auto b : { -1.0, 1.0 })
-                    out.ball ({ lampX[i] + a * 0.115, 1.86 + 0.12 * static_cast<double> (i % 2) + b * 0.115, -12.5 }, 0.062, Material::lamp, static_cast<double> ((i + 1) % 2), 1, 12);
+        for (const auto x : { -4.2, -2.9, -1.5, 0.2, 2.5, 3.8 })
+            spotlight ({ x, 4.12, -3.2 }, { -x * 0.35, -3.0, 2.2 });
 
         // 둘레
         Profile dome;
@@ -761,6 +745,33 @@ private:
         out.lathe (makeFrame ({ 0, 0, 0 }, { 0, 1, 0 }), dome, 40, Material::sky);
     }
 
+    /** 네 줄의 쇠파이프를 지그재그로 엮은 보. x축 방향으로 놓인다. */
+    void truss (double height, double z, double halfLength)
+    {
+        constexpr auto half = 0.16, step = 0.5;
+
+        for (const auto dy : { -half, half })
+            for (const auto dz : { -half, half })
+                out.tube ({ -halfLength, height + dy, z + dz }, { halfLength, height + dy, z + dz }, 0.024, Material::plate, 0, 8);
+
+        auto flip = 1.0;
+
+        for (auto x = -halfLength; x < halfLength - 1e-6; x += step, flip = -flip)
+        {
+            out.tube ({ x, height - half * flip, z + half }, { x + step, height + half * flip, z + half }, 0.011, Material::plate, 0, 6);
+            out.tube ({ x, height - half, z - half * flip }, { x + step, height - half, z + half * flip }, 0.011, Material::plate, 0, 6);
+        }
+    }
+
+    /** 매단 조명 하나. at이 렌즈다. */
+    void spotlight (Vec3 at, Vec3 towards)
+    {
+        const auto direction = normalised (towards);
+        const auto back = at + direction * -0.34;
+        out.tube (back, at, 0.085, Material::black, 0, 16, 0.105);
+        out.tube (back + Vec3 { 0, 0.03, 0 }, { back.x, at.y + 0.18, back.z }, 0.014, Material::black, 0, 8);
+    }
+
     void floorQuad (double x0, double x1, double z0, double z1)
     {
         const std::array<std::pair<double, double>, 6> corners { { { x0, z0 }, { x0, z1 }, { x1, z1 }, { x0, z0 }, { x1, z1 }, { x1, z0 } } };
@@ -768,35 +779,6 @@ private:
         for (const auto& [x, z] : corners)
             for (const auto value : { x, 0.0, z, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, x, 0.0, z, static_cast<double> (Material::floor), 0.0 })
                 scene.fixed.data.push_back (static_cast<float> (value));
-    }
-
-    void crowd()
-    {
-        Scatter random;
-
-        for (int row = 0; row < 9; ++row)
-            for (int seat = 0; seat < 26; ++seat)
-            {
-                const auto x = (seat - 12.5) * 0.52 + (random.next() - 0.5) * 0.3 + (row % 2) * 0.26;
-                const auto z = -4.4 - row * 0.62 + (random.next() - 0.5) * 0.25;
-                const auto y = 0.60 + (random.next() - 0.5) * 0.18 - row * 0.02;
-
-                out.ball ({ x, y, z }, 0.105, Material::crowd, 0, 1.2, 14);
-                out.tube ({ x, y - 0.75, z }, { x, y - 0.13, z }, 0.23, Material::crowd, 0, 12, 0.16);
-
-                if (random.next() >= 0.17)
-                    continue;
-
-                // 팔을 든 사람
-                const auto side = random.next() < 0.5 ? -1.0 : 1.0;
-                const auto elbowOut = random.next(), elbowUp = random.next(), handOut = random.next(), handUp = random.next();
-                const Vec3 elbow { x + side * (0.27 + 0.10 * elbowOut), y + 0.02 + 0.06 * elbowUp, z };
-                const Vec3 hand { x + side * (0.12 + 0.24 * handOut), y + 0.27 + 0.12 * handUp, z + 0.06 };
-                out.tube ({ x + side * 0.19, y - 0.24, z }, elbow, 0.046, Material::crowd, 0, 10, 0.036);
-                out.ball (elbow, 0.037, Material::crowd, 0, 1, 10);
-                out.tube (elbow, hand, 0.036, Material::crowd, 0, 10, 0.024);
-                out.ball (hand, 0.043, Material::crowd, 0, 1.25, 10);
-            }
     }
 
     void drumStick()
@@ -810,6 +792,7 @@ private:
     /** 돌리지 않은 자리. */
     static Frame level (Vec3 origin)    { return { origin, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }; }
 
+    static constexpr double stageFront = 4.9;       // 무대 앞 끝 (객석 쪽)
     static constexpr double kickX = 0.02, kickZ = -0.30, kickRadius = 0.305;
 
     DrumScene& scene;

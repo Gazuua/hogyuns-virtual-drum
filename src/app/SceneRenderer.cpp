@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <future>
 #include <map>
 #include <vector>
 
@@ -24,6 +25,7 @@ constexpr int numBaked = numLights + 1;         // 나머지 빛 한 장과 조�
 constexpr int numGlows = 5;
 constexpr int shadowSize = 2048, smallShadowSize = 1024;
 constexpr double lightNear = 1.0, lightFar = 12.0;
+constexpr int numFigures = 2 * hvd::CrowdMeshes::numShapes;
 
 /** 무대 조명. 자리, 겨눈 곳, 색, 세기, 퍼지는 각도의 절반(도), 조명의 크기(클수록 그림자가 부드럽다). */
 struct StageLight
@@ -44,25 +46,23 @@ constexpr std::array<StageLight, numLights> stageLights { {
 /** 보는 자리. */
 struct Camera
 {
-    Vec3 eye { 0.02, 1.46, 1.04 }, target { 0.15, 0.665, -0.33 };
+    Vec3 eye { 0.02, 1.52, 1.10 }, target { 0.12, 0.92, -0.28 };
     double tanX = 1.0, tanY = 1.0;              // 화면 절반의 탄젠트
-    double aperture = 0.0045, focus = 1.2;      // 초점이 맞는 거리와 렌즈의 크기 (뒤쪽 객석이 흐려진다)
+    double aperture = 0.0045, focus = 1.4;      // 초점이 맞는 거리와 렌즈의 크기 (뒤쪽 객석이 흐려진다)
 };
 
-/** 드럼 세트가 다 들어오고 되도록 꽉 차게. 세로 그림은 폭이 좁아 조금 더 뒤의 높은 데서 본다. */
+/** 드럼 세트와 밴드의 머리까지 들어오게. 세로 그림은 위에 무대가, 아래에 드러머의 다리가 더 보인다. */
 Camera cameraFor (int width, int height)
 {
     const auto aspect = static_cast<double> (width) / height;
     Camera camera;
-    auto kitX = 0.985, kitY = 0.508;    // 세트가 차지하는 폭과 높이 (탄젠트)
+    auto kitX = 1.13, kitY = 0.585;     // 화면에 담을 폭과 높이 (탄젠트)
 
     if (aspect < 1.0)
     {
-        camera.eye = { 0.10, 2.05, 1.35 };
-        camera.target = { 0.17, 0.55, -0.30 };
-        camera.focus = 1.6;
-        kitX = 0.593;
-        kitY = 0.41;
+        camera.target = { 0.12, 1.12, -0.28 };
+        kitX = 0.94;
+        kitY = 0.75;
     }
 
     camera.tanX = std::max (kitX, kitY * aspect);
@@ -89,6 +89,13 @@ struct Mesh
 {
     unsigned array = 0, buffer = 0;
     int numVertices = 0;
+};
+
+/** 같은 모양을 여럿 놓는 것의 하나: 놓을 자리와 색 (w가 1이면 스스로 빛난다). */
+struct Instance
+{
+    Matrix model;
+    std::array<float, 4> colour;
 };
 
 class Program
@@ -137,6 +144,7 @@ public:
     void set (const char* name, int value)                              { gl::Uniform1i (find (name), value); }
     void set (const char* name, float value)                            { gl::Uniform1f (find (name), value); }
     void set (const char* name, float x, float y)                       { gl::Uniform2f (find (name), x, y); }
+    void set (const char* name, Vec3 v)                                 { gl::Uniform3fv (find (name), 1, std::array { static_cast<float> (v.x), static_cast<float> (v.y), static_cast<float> (v.z) }.data()); }
     void set (const char* name, const Matrix& m)                        { gl::UniformMatrix4fv (find (name), 1, 0, m.data()); }
     void setInts (const char* name, const std::vector<int>& v)          { gl::Uniform1iv (find (name), static_cast<int> (v.size()), v.data()); }
     void set2 (const char* name, const std::vector<float>& v)           { gl::Uniform2fv (find (name), static_cast<int> (v.size() / 2), v.data()); }
@@ -154,13 +162,13 @@ public:
 
     unsigned id = 0;
 
-private:
     int find (const char* name)
     {
         const auto found = locations.find (name);
         return found != locations.end() ? found->second : locations.emplace (name, gl::GetUniformLocation (id, name)).first->second;
     }
 
+private:
     std::map<std::string, int, std::less<>> locations;
 };
 
@@ -177,14 +185,14 @@ void append (std::vector<float>& target, Vec3 v)    { append (target, { v.x, v.y
 //==============================================================================
 struct SceneRenderer::Impl
 {
-    explicit Impl (const hvd::DrumScene& sceneToDraw) : scene (sceneToDraw) {}
+    Impl (const hvd::DrumScene& sceneToDraw, const StageCast& castToDraw) : scene (sceneToDraw), cast (castToDraw) {}
 
     ~Impl()
     {
         if (gl::DeleteTextures == nullptr || ! opened)
             return;    // 맥락이 없으면 지울 것도 없다
 
-        for (const auto* program : { &depth, &fixedParts, &restingCymbals, &movingParts, &relight, &addSeven, &addOne, &shrink, &develop })
+        for (const auto* program : { &depth, &fixedParts, &restingCymbals, &movingParts, &relight, &addSeven, &addOne, &shrink, &develop, &people, &peopleDepth, &crowd, &beams })
             gl::DeleteProgram (program->id);
 
         gl::DeleteTextures (static_cast<int> (textures.size()), textures.data());
@@ -205,18 +213,46 @@ struct SceneRenderer::Impl
         gl::BindBuffer (gl::ARRAY_BUFFER, mesh.buffer);
         gl::BufferData (gl::ARRAY_BUFFER, static_cast<std::ptrdiff_t> (source.data.size() * sizeof (float)), source.data.data(), gl::STATIC_DRAW);
 
-        std::size_t offset = 0;
-        auto index = 0u;
+        // 자리, 법선, 접선, 물건 안의 자리, 재질과 번호
+        addAttributes (0, { 3, 3, 3, 3, 2 }, hvd::SceneMesh::floatsPerVertex * static_cast<int> (sizeof (float)), 0);
+        return mesh;
+    }
 
-        for (const auto size : { 3, 3, 3, 3, 2 })    // 자리, 법선, 접선, 물건 안의 자리, 재질과 번호
+    /** 뼈대가 있는 메시. instances를 주면 거기 담긴 자리마다 하나씩 놓는다. */
+    Mesh upload (const hvd::SkinnedMesh& source, unsigned instances = 0)
+    {
+        Mesh mesh;
+        mesh.numVertices = source.numVertices();
+        mesh.array = newArray();
+        gl::GenBuffers (1, &mesh.buffer);
+        buffers.push_back (mesh.buffer);
+        gl::BindBuffer (gl::ARRAY_BUFFER, mesh.buffer);
+        gl::BufferData (gl::ARRAY_BUFFER, static_cast<std::ptrdiff_t> (source.data.size() * sizeof (float)), source.data.data(), gl::STATIC_DRAW);
+        addAttributes (0, { 3, 3, 3, 3, 2, instances == 0 ? 3 : 0 }, hvd::SkinnedMesh::floatsPerVertex * static_cast<int> (sizeof (float)), 0);
+
+        if (instances != 0)
         {
-            gl::EnableVertexAttribArray (index);
-            gl::VertexAttribPointer (index++, size, gl::FLOAT, 0, hvd::SceneMesh::floatsPerVertex * static_cast<int> (sizeof (float)),
-                                     reinterpret_cast<const void*> (offset));
-            offset += static_cast<std::size_t> (size) * sizeof (float);
+            gl::BindBuffer (gl::ARRAY_BUFFER, instances);
+            addAttributes (5, { 4, 4, 4, 4, 4 }, static_cast<int> (sizeof (Instance)), 1);
         }
 
         return mesh;
+    }
+
+    static void addAttributes (unsigned index, std::initializer_list<int> sizes, int stride, unsigned divisor)
+    {
+        std::size_t offset = 0;
+
+        for (const auto size : sizes)
+        {
+            if (size == 0)
+                continue;
+
+            gl::EnableVertexAttribArray (index);
+            gl::VertexAttribPointer (index, size, gl::FLOAT, 0, stride, reinterpret_cast<const void*> (offset));
+            gl::VertexAttribDivisor (index++, divisor);
+            offset += static_cast<std::size_t> (size) * sizeof (float);
+        }
     }
 
     unsigned newArray()
@@ -374,6 +410,14 @@ struct SceneRenderer::Impl
         gl::DrawArrays (gl::TRIANGLES, 0, mesh.numVertices);
     }
 
+    /** 뼈대를 따라 휜 메시. */
+    static void draw (Program& program, const Mesh& mesh, const hvd::BonePose& bones)
+    {
+        gl::UniformMatrix4fv (program.find ("bones"), static_cast<int> (bones.size()), 0, bones.front().data());
+        gl::BindVertexArray (mesh.array);
+        gl::DrawArrays (gl::TRIANGLES, 0, mesh.numVertices);
+    }
+
     void drawScreen() const
     {
         gl::BindVertexArray (screen);
@@ -387,18 +431,33 @@ struct SceneRenderer::Impl
         gl::Clear (mask);
     }
 
-    template <typename DrawAll>
-    void drawShadows (const ShadowMaps& maps, int firstLayer, const Lights& lights, DrawAll&& drawAll)
+    /** drawAll은 통째로 움직이는 것을, drawBent는 뼈대를 따라 휘는 것을 그린다. */
+    template <typename DrawAll, typename DrawBent>
+    void drawShadows (const ShadowMaps& maps, int firstLayer, const Lights& lights, DrawAll&& drawAll, DrawBent&& drawBent)
     {
         gl::Enable (gl::DEPTH_TEST);
-        depth.use();
 
         for (int i = 0; i < numLights; ++i)
         {
             clearTarget (maps.targets[static_cast<std::size_t> (firstLayer + i)], maps.size, maps.size, gl::DEPTH_BUFFER_BIT);
-            depth.set ("view", lights.each[static_cast<std::size_t> (i)]);
-            drawAll (depth);
+
+            for (auto* program : { &depth, &peopleDepth })
+            {
+                program->use();
+                program->set ("view", lights.each[static_cast<std::size_t> (i)]);
+
+                if (program == &depth)
+                    drawAll (*program);
+                else
+                    drawBent (*program);
+            }
         }
+    }
+
+    template <typename DrawAll>
+    void drawShadows (const ShadowMaps& maps, int firstLayer, const Lights& lights, DrawAll&& drawAll)
+    {
+        drawShadows (maps, firstLayer, lights, std::forward<DrawAll> (drawAll), [] (Program&) {});
     }
 
     void setLights (Program& program, const Lights& lights, const Vec3& eye, int pass) const
@@ -406,7 +465,7 @@ struct SceneRenderer::Impl
         program.set3 ("lightPosition", lights.positions);
         program.set3 ("lightDirection", lights.directions);
         program.setMatrices ("lightMatrix", lights.matrices);
-        program.set3 ("eye", { static_cast<float> (eye.x), static_cast<float> (eye.y), static_cast<float> (eye.z) });
+        program.set ("eye", eye);
         program.set ("pass", pass);
     }
 
@@ -477,13 +536,19 @@ struct SceneRenderer::Impl
         // 셰이더
         using sceneshaders::Lighting;
         const auto cylinders = static_cast<int> (scene.cylinders.size()), discs = static_cast<int> (scene.discs.size());
+        using sceneshaders::Placing;
         const auto mesh = sceneshaders::meshVertex(), cover = sceneshaders::screenVertex();
+        const auto bent = sceneshaders::meshVertex (Placing::skinned), many = sceneshaders::meshVertex (Placing::instanced);
 
         for (const auto& failure : { depth.build ("depth", mesh, sceneshaders::depthOnly()),
                                      fixedParts.build ("fixed", mesh, sceneshaders::surface (Lighting::fixedParts, cylinders, discs)),
                                      restingCymbals.build ("cymbals", mesh, sceneshaders::surface (Lighting::restingCymbals, cylinders, discs)),
                                      movingParts.build ("moving", mesh, sceneshaders::surface (Lighting::movingParts, cylinders, discs)),
                                      relight.build ("relight", mesh, sceneshaders::relight()),
+                                     people.build ("people", bent, sceneshaders::surface (Lighting::movingParts, cylinders, discs)),
+                                     peopleDepth.build ("people depth", bent, sceneshaders::depthOnly()),
+                                     crowd.build ("crowd", many, sceneshaders::crowd()),
+                                     beams.build ("beams", cover, sceneshaders::beams (hvd::StageShow::numBeams)),
                                      addSeven.build ("add seven", cover, sceneshaders::addSeven()),
                                      addOne.build ("add", cover, sceneshaders::addOne()),
                                      shrink.build ("shrink", cover, sceneshaders::shrink()),
@@ -504,7 +569,29 @@ struct SceneRenderer::Impl
             partShadows.push_back (part.shadowMesh.data.empty() ? partMeshes.back() : upload (part.shadowMesh));
         }
 
-        for (auto* program : { &fixedParts, &restingCymbals, &movingParts })
+        for (const auto side : { 0u, 1u })
+        {
+            armMeshes[side] = upload (cast.drummer->arms[side]);
+            legMeshes[side] = upload (cast.drummer->legs[side]);
+        }
+
+        for (const auto& performer : cast.performers)
+            performerMeshes.push_back (upload (performer->mesh));
+
+        for (auto& group : crowdGroups)
+        {
+            gl::GenBuffers (1, &group.buffer);
+            buffers.push_back (group.buffer);
+        }
+
+        for (std::size_t i = 0; i < numFigures; ++i)
+            crowdGroups[i].mesh = upload (cast.crowd->figures[i], crowdGroups[i].buffer);
+
+        crowdGroups[numFigures].mesh = upload (cast.crowd->arm, crowdGroups[numFigures].buffer);
+        crowdGroups[numFigures + 1].mesh = upload (cast.crowd->stick, crowdGroups[numFigures + 1].buffer);
+        crowdGroups[numFigures + 2].mesh = upload (cast.crowd->lamp, crowdGroups[numFigures + 2].buffer);
+
+        for (auto* program : { &fixedParts, &restingCymbals, &movingParts, &people })
             setUp (*program);
 
         // 그릴 자리
@@ -679,7 +766,7 @@ struct SceneRenderer::Impl
             return "OpenGL error " + std::to_string (error);
 
         std::array<char, 160> text {};
-        std::snprintf (text.data(), text.size(), "%d x %d, %d triangles, shaders %.1f s, fixed parts %.1f s\n",
+        std::snprintf (text.data(), text.size(), "%d x %d, %d fixed triangles, shaders %.1f s, fixed parts %.1f s\n",
                        w, h, (fixedMesh.numVertices + 2 * stickMesh.numVertices) / 3, compiled, secondsSince (bakeBegan));
         report += text.data();
         return {};
@@ -716,17 +803,148 @@ struct SceneRenderer::Impl
     }
 
     //==============================================================================
-    void begin (const hvd::DrummerMotion& motion, double seconds)
+    /** 관객, 응원봉, 객석 뒤의 전구를 놓을 자리. */
+    void placeCrowd (const hvd::StageShow& show, const hvd::StageShow::Look& look, double seconds)
+    {
+        const auto beat = show.beatAt (seconds), energy = show.energyAt (seconds);
+
+        for (auto& group : crowdGroups)
+            group.instances.clear();
+
+        const auto colourOf = [] (Vec3 c, float glowing) { return std::array { static_cast<float> (c.x), static_cast<float> (c.y), static_cast<float> (c.z), glowing }; };
+        auto index = 0;
+
+        for (const auto& fan : show.getFans())
+        {
+            // 옷은 어두운 몇 가지 색을 돌려 입는다.
+            static constexpr std::array<Vec3, 6> clothes { { { 0.05, 0.05, 0.06 }, { 0.20, 0.19, 0.18 }, { 0.14, 0.03, 0.04 }, { 0.03, 0.05, 0.13 }, { 0.09, 0.08, 0.07 }, { 0.26, 0.24, 0.20 } } };
+            const auto cloth = clothes[static_cast<std::size_t> (index++ * 7 % 6)];
+
+            // 화면 밖의 사람은 건너뛴다.
+            const auto away = camera.eye.z - fan.place.z;
+
+            if (std::abs (fan.place.x - camera.eye.x) > away * camera.tanX * 1.08 + 0.5)
+                continue;
+
+            const auto pose = show.fanAt (fan, beat, energy);
+            crowdGroups[static_cast<std::size_t> (fan.figure + (fan.row < 4 ? 0 : hvd::CrowdMeshes::numShapes))].instances.push_back ({ pose.body, colourOf (cloth, 0.0f) });
+
+            for (const auto side : { 0, 1 })
+                if ((fan.arms & (1 << side)) != 0)
+                {
+                    crowdGroups[numFigures].instances.push_back ({ pose.arms[static_cast<std::size_t> (side)], colourOf (cloth, 0.0f) });
+
+                    if (fan.stick >= 0 && (side == 1 || fan.arms == 1))
+                        crowdGroups[numFigures + 1].instances.push_back ({ pose.arms[static_cast<std::size_t> (side)], colourOf (show.stickColour (fan, seconds), 1.0f) });
+                }
+        }
+
+        for (int i = 0; i < hvd::StageShow::numLamps; ++i)
+            for (const auto a : { -1.0, 1.0 })
+                for (const auto b : { -1.0, 1.0 })
+                {
+                    const Vec3 place { (i - (hvd::StageShow::numLamps - 1) * 0.5) * 2.9 + a * 0.13, 2.15 + 0.16 * (i % 2) + b * 0.13, -14.2 };
+                    crowdGroups[numFigures + 2].instances.push_back ({ hvd::matrixOf ({ 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, place), colourOf (look.lamps[static_cast<std::size_t> (i)], 1.0f) });
+                }
+    }
+
+    void drawCrowd (const View& view, const hvd::StageShow::Look& look)
+    {
+        crowd.use();
+        crowd.set ("view", view.matrix);
+        crowd.set ("eye", view.eye);
+        crowd.set ("hazeGain", look.haze);
+        crowd.set ("skyGain", look.sky);
+        crowd.set ("wash", look.fill * 0.050 + (look.rims[0] + look.rims[1]) * 0.0035);
+        crowd.bind ("baked", 0, gl::TEXTURE_2D, baked[0]);
+
+        for (const auto& group : crowdGroups)
+        {
+            if (group.instances.empty())
+                continue;
+
+            gl::BindBuffer (gl::ARRAY_BUFFER, group.buffer);
+            gl::BufferData (gl::ARRAY_BUFFER, static_cast<std::ptrdiff_t> (group.instances.size() * sizeof (Instance)), group.instances.data(), gl::STREAM_DRAW);
+            gl::BindVertexArray (group.mesh.array);
+            gl::DrawArraysInstanced (gl::TRIANGLES, 0, group.mesh.numVertices, static_cast<int> (group.instances.size()));
+        }
+    }
+
+    void begin (const hvd::DrummerMotion& motion, const hvd::StageShow& show, double seconds)
     {
         const auto w = settings.width, h = settings.height, passes = settings.framePasses;
         const auto shutter = 0.5 / settings.framesPerSecond;    // 프레임의 절반 동안 열려 있다
         clearTarget (sumTarget, w, h, gl::COLOR_BUFFER_BIT);
 
+        // 조명은 한 프레임 동안 그대로 둔다.
+        const auto look = show.lookAt (seconds);
+        std::vector<float> gains, colours, standing;
+
+        for (std::size_t i = 0; i < stageLights.size(); ++i)
+        {
+            const auto& light = stageLights[i];
+            const auto gain = look.lights[i];
+            append (gains, gain);
+            append (colours, { light.colour.x * light.strength * gain.x, light.colour.y * light.strength * gain.y, light.colour.z * light.strength * gain.z });
+        }
+
+        for (auto* program : { &movingParts, &people })
+        {
+            program->use();
+            program->set3 ("lightColour", colours);
+            program->set ("ambientGain", look.ambient);
+        }
+
+        people.set3 ("showPosition", { -3.8f, 4.4f, -8.2f, 3.8f, 4.4f, -8.2f, 0.0f, 3.9f, 1.6f });
+        std::vector<float> showColours;
+
+        for (const auto colour : { look.rims[0], look.rims[1], look.fill })
+            append (showColours, colour);
+
+        people.set3 ("showColour", showColours);
+
+        for (const auto& performer : cast.performers)
+            append (standing, performer->getPlace());
+
+        relight.use();
+        relight.set3 ("lightGain", gains);
+        relight.set ("ambientGain", look.ambient);
+        relight.set ("hazeGain", look.haze);
+        relight.set ("skyGain", look.sky);
+        relight.set3 ("standing", standing);
+        std::vector<float> pools;
+
+        for (const auto colour : { look.rims[0] + look.rims[1], look.rims[0], look.rims[1] })
+            append (pools, colour * (colour.x + colour.y + colour.z > 0.0 ? 0.045 : 0.0));
+
+        relight.set3 ("pool", pools);
+
         for (int k = 0; k < passes; ++k)
         {
-            const auto pose = motion.poseAt (seconds + ((k * 7 % passes + 0.5) / passes - 0.5) * shutter);
+            const auto now = seconds + ((k * 7 % passes + 0.5) / passes - 0.5) * shutter;
+            const auto pose = motion.poseAt (now);
+            const auto limbs = cast.drummer->poseAt (motion, scene, pose, now);
             const auto& lights = passLights[static_cast<std::size_t> (k)];
             const auto& view = passViews[static_cast<std::size_t> (k)];
+            std::vector<hvd::BonePose> band;
+
+            for (const auto& performer : cast.performers)
+                band.push_back (performer->poseAt (show.beatAt (now), show.energyAt (now)));
+
+            const auto drawLimbs = [&] (Program& program)
+            {
+                for (const auto side : { 0u, 1u })
+                {
+                    draw (program, armMeshes[side], limbs.arms[side]);
+                    draw (program, legMeshes[side], limbs.legs[side]);
+                }
+            };
+
+            const auto drawBand = [&] (Program& program)
+            {
+                for (std::size_t i = 0; i < performerMeshes.size(); ++i)
+                    draw (program, performerMeshes[i], band[i]);
+            };
 
             drawShadows (movingShadow, 0, lights, [&] (Program& program)
             {
@@ -735,13 +953,13 @@ struct SceneRenderer::Impl
 
                 for (const auto& stick : pose.sticks)
                     draw (program, stickMesh, stick);
-            });
+            }, drawLimbs);
 
             clearTarget (layerTarget, w, h, gl::DEPTH_BUFFER_BIT | gl::COLOR_BUFFER_BIT);
 
             relight.use();
             relight.set ("view", view.matrix);
-            relight.set3 ("eye", { static_cast<float> (view.eye.x), static_cast<float> (view.eye.y), static_cast<float> (view.eye.z) });
+            relight.set ("eye", view.eye);
             relight.setMatrices ("lightMatrix", lights.matrices);
             bindAll (relight, "baked", baked);
             relight.bind ("movingShadow", 9, gl::TEXTURE_2D_ARRAY, movingShadow.texture);
@@ -758,14 +976,29 @@ struct SceneRenderer::Impl
             for (const auto& stick : pose.sticks)
                 draw (depth, stickMesh, stick);
 
+            peopleDepth.use();
+            peopleDepth.set ("view", view.matrix);
+            drawLimbs (peopleDepth);
+            drawBand (peopleDepth);
             gl::ColorMask (1, 1, 1, 1);
 
+            for (auto* program : { &movingParts, &people })
+            {
+                program->use();
+                program->set ("view", view.matrix);
+                setLights (*program, lights, view.eye, k);
+                program->set ("shadowSet", k);
+                program->bind ("fixedShadow", 8, gl::TEXTURE_2D_ARRAY, fixedShadowSets.texture);
+                program->bind ("movingShadow", 9, gl::TEXTURE_2D_ARRAY, movingShadow.texture);
+                program->bind ("restGlow", 10, gl::TEXTURE_2D, restGlow[0]);
+            }
+
+            people.set ("onStage", 0);
+            drawLimbs (people);
+            people.set ("onStage", 1);
+            drawBand (people);
+
             movingParts.use();
-            movingParts.set ("view", view.matrix);
-            setLights (movingParts, lights, view.eye, k);
-            movingParts.set ("shadowSet", k);
-            movingParts.bind ("fixedShadow", 8, gl::TEXTURE_2D_ARRAY, fixedShadowSets.texture);
-            movingParts.bind ("movingShadow", 9, gl::TEXTURE_2D_ARRAY, movingShadow.texture);
 
             for (std::size_t i = 0; i < partMeshes.size(); ++i)
             {
@@ -781,10 +1014,15 @@ struct SceneRenderer::Impl
             for (const auto& stick : pose.sticks)
                 draw (movingParts, stickMesh, stick);
 
+            placeCrowd (show, look, now);
+            drawCrowd (view, look);
+
             addOne.use();
             addOne.bind ("source", 0, gl::TEXTURE_2D, layer);
             accumulate (addOne, sumTarget);
         }
+
+        drawBeams (look, seconds);
 
         // 번지는 빛
         gl::Disable (gl::DEPTH_TEST);
@@ -823,6 +1061,37 @@ struct SceneRenderer::Impl
         ++waiting;
     }
 
+    /** 쌓은 그림에서 객석 쪽이 보이는 곳에만 빛줄기를 얹는다. */
+    void drawBeams (const hvd::StageShow::Look& look, double seconds)
+    {
+        const auto back = normalised (camera.eye - camera.target), x = normalised (cross ({ 0, 1, 0 }, back)), y = cross (back, x);
+        std::vector<float> from, directions, colours;
+
+        for (const auto& beam : look.beams)
+        {
+            append (from, beam.from);
+            append (directions, beam.direction);
+            append (colours, { beam.colour.x, beam.colour.y, beam.colour.z, beam.spread });
+        }
+
+        gl::Disable (gl::DEPTH_TEST);
+        gl::BindFramebuffer (gl::FRAMEBUFFER, sumTarget);
+        gl::Viewport (0, 0, settings.width, settings.height);
+        gl::Enable (gl::BLEND);
+        gl::BlendFunc (gl::DST_ALPHA, gl::ONE);
+        beams.use();
+        beams.set ("eye", camera.eye);
+        beams.set ("forward", back * -1.0);
+        beams.set ("right", x * camera.tanX);
+        beams.set ("up", y * camera.tanY);
+        beams.set3 ("beamFrom", from);
+        beams.set3 ("beamDirection", directions);
+        beams.set4 ("beamColour", colours);
+        beams.set ("drift", static_cast<float> (seconds * 0.35));
+        drawScreen();
+        gl::Disable (gl::BLEND);
+    }
+
     std::string finish (std::uint8_t* pixels)
     {
         const auto count = static_cast<int> (packs.size());
@@ -848,6 +1117,7 @@ struct SceneRenderer::Impl
 
     //==============================================================================
     const hvd::DrumScene& scene;
+    const StageCast& cast;
     Settings settings;
     Camera camera;
     std::string report;
@@ -856,9 +1126,20 @@ struct SceneRenderer::Impl
     bool opened = false, complete = true;
     std::vector<unsigned> textures, framebuffers, buffers, arrays;
 
-    Program depth, fixedParts, restingCymbals, movingParts, relight, addSeven, addOne, shrink, develop;
+    Program depth, fixedParts, restingCymbals, movingParts, relight, addSeven, addOne, shrink, develop, people, peopleDepth, crowd, beams;
     Mesh fixedMesh, stickMesh;
     std::vector<Mesh> partMeshes, partShadows;
+    std::array<Mesh, 2> armMeshes, legMeshes;
+    std::vector<Mesh> performerMeshes;
+
+    struct CrowdGroup
+    {
+        Mesh mesh;
+        unsigned buffer = 0;
+        std::vector<Instance> instances;
+    };
+
+    std::array<CrowdGroup, numFigures + 3> crowdGroups;     // 몸, 팔, 응원봉, 전구
     unsigned screen = 0;
 
     unsigned depthImage = 0, layer = 0, layerTarget = 0, sum = 0, sumTarget = 0, result = 0, resultTarget = 0;
@@ -880,7 +1161,24 @@ struct SceneRenderer::Impl
 };
 
 //==============================================================================
-SceneRenderer::SceneRenderer (const hvd::DrumScene& scene) : impl (std::make_unique<Impl> (scene)) {}
+StageCast::StageCast()
+{
+    using Role = hvd::BandMember::Role;
+    auto body = std::async (std::launch::async, [] { return std::make_unique<hvd::DrummerBody>(); });
+    auto audience = std::async (std::launch::async, [] { return std::make_unique<hvd::CrowdMeshes>(); });
+    std::vector<std::future<std::unique_ptr<hvd::BandMember>>> band;
+
+    for (const auto role : { Role::singer, Role::guitarist, Role::bassist })
+        band.push_back (std::async (std::launch::async, [role] { return std::make_unique<hvd::BandMember> (role); }));
+
+    for (auto& performer : band)
+        performers.push_back (performer.get());
+
+    drummer = body.get();
+    crowd = audience.get();
+}
+
+SceneRenderer::SceneRenderer (const hvd::DrumScene& scene, const StageCast& cast) : impl (std::make_unique<Impl> (scene, cast)) {}
 SceneRenderer::~SceneRenderer() = default;
 
 std::string SceneRenderer::open (const Settings& settings, const std::function<bool()>& shouldStop, const std::function<void (float)>& progress)
@@ -888,6 +1186,6 @@ std::string SceneRenderer::open (const Settings& settings, const std::function<b
     return impl->open (settings, shouldStop, progress);
 }
 
-void SceneRenderer::begin (const hvd::DrummerMotion& motion, double seconds)    { impl->begin (motion, seconds); }
+void SceneRenderer::begin (const hvd::DrummerMotion& motion, const hvd::StageShow& show, double seconds)    { impl->begin (motion, show, seconds); }
 std::string SceneRenderer::finish (std::uint8_t* pixels)                        { return impl->finish (pixels); }
 std::string SceneRenderer::describe() const                                     { return impl->report; }

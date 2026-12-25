@@ -1,9 +1,11 @@
-// 코어 자동 테스트: 3D 드럼 세트의 모양(DrumScene)과 드러머의 움직임(DrummerMotion).
+// 코어 자동 테스트: 3D 드럼 세트의 모양(DrumScene), 드러머의 움직임(DrummerMotion), 사람(BodySculpt, StagePeople), 연출(StageShow).
 
 #include "CoreTestList.h"
 #include "CoreTestSupport.h"
 
 #include "core/DrummerMotion.h"
+#include "core/StagePeople.h"
+#include "core/StageShow.h"
 #include "core/StandardPads.h"
 
 namespace coretests
@@ -304,6 +306,206 @@ void testDrummerCymbals()
     // 풋 스플래시: 활짝 벌어졌다가 반열림으로 돌아온다.
     const DrummerMotion splash (scene, { { 1.0, "hihat_splash", 0.8, -1 } }, -1, { { 0.5, 0.0 } });
     CHECK (raised (splash, 0.8) < 1e-6f && std::abs (raised (splash, 1.05) - 0.028f) < 1e-6f && std::abs (raised (splash, 1.5) - 0.010f) < 1e-6f);
+}
+
+void testBodySculpt()
+{
+    // 반지름 0.1의 공: 겉면의 점이 모두 그 거리에 있고 법선이 바깥을 본다.
+    hvd::BodySculpt ball;
+    ball.ellipsoid ({ { 1, 2, 3 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }, { 0.1, 0.1, 0.1 }, { 4, hvd::SceneMaterial::skin, 0, 0.0 });
+    const auto mesh = ball.build (0.01);
+    auto worst = 0.0, inward = 0.0;
+    auto sameBone = true;
+
+    for (std::size_t i = 0; i < mesh.data.size(); i += hvd::SkinnedMesh::floatsPerVertex)
+    {
+        const auto* v = mesh.data.data() + i;
+        const auto from = Vec3 { v[0], v[1], v[2] } - Vec3 { 1, 2, 3 };
+        worst = std::max (worst, std::abs (hvd::length (from) - 0.1));
+        inward = std::min (inward, dot (from, { v[3], v[4], v[5] }));
+        sameBone = sameBone && v[14] == 4.0f && v[15] == 4.0f && v[16] == 0.0f;
+    }
+
+    CHECK (mesh.numVertices() > 300 && mesh.numVertices() % 3 == 0);
+    CHECK (worst < 0.001 && inward >= 0.0 && sameBone);
+
+    // 뼈가 다른 두 막대는 이음매에서 반반, 끝에서는 제 뼈만 따른다. 재질이 다르면 겹이 따로다.
+    hvd::BodySculpt arm;
+    arm.limb ({ 0, 0, 0 }, { 0, 0.3, 0 }, 0.04, 0.04, { 0, hvd::SceneMaterial::skin, 0, 0.0 });
+    arm.limb ({ 0, 0.3, 0 }, { 0, 0.6, 0 }, 0.04, 0.04, { 1, hvd::SceneMaterial::skin, 0, 0.02 });
+    arm.limb ({ 0, 0.0, 0 }, { 0, 0.1, 0 }, 0.05, 0.05, { 0, hvd::SceneMaterial::cloth, 2, 0.0 });
+    const auto joined = arm.build (0.01);
+    auto middle = 0.0, ends = 0.0;
+    auto skins = 0, cloths = 0;
+
+    for (std::size_t i = 0; i < joined.data.size(); i += hvd::SkinnedMesh::floatsPerVertex)
+    {
+        const auto* v = joined.data.data() + i;
+        (v[12] == static_cast<float> (hvd::SceneMaterial::cloth) ? cloths : skins)++;
+
+        if (std::abs (v[1] - 0.3f) < 0.01f)
+            middle = std::max (middle, static_cast<double> (v[16]));
+
+        if (v[1] < 0.2f || v[1] > 0.4f)
+            ends = std::max (ends, static_cast<double> (v[16]));
+    }
+
+    CHECK (skins > 0 && cloths > 0 && middle > 0.35 && ends < 0.01);
+
+    // 두 마디 팔: 길이가 지켜지고 정한 쪽으로 꺾인다. 멀면 곧게 편다.
+    const auto elbow = hvd::bendJoint ({ 0, 0, 0 }, { 0, 0, 0.4 }, 0.3, 0.25, { 0, -1, 0 });
+    CHECK (std::abs (hvd::length (elbow) - 0.3) < 1e-6 && std::abs (hvd::length (elbow - Vec3 { 0, 0, 0.4 }) - 0.25) < 1e-6 && elbow.y < 0.0);
+    CHECK (std::isfinite (hvd::bendJoint ({ 0, 0, 0 }, { 0, 0, 2.0 }, 0.3, 0.25, { 0, 0, 1 }).z));
+}
+
+void testStagePeople()
+{
+    // 연주자: 어느 박에도 자세가 유한하고, 발은 무대를 딛고 있고, 자리를 크게 벗어나지 않는다.
+    for (const auto role : { hvd::BandMember::Role::singer, hvd::BandMember::Role::guitarist, hvd::BandMember::Role::bassist })
+    {
+        const hvd::BandMember member (role);
+        CHECK (member.mesh.numVertices() > 10000);
+
+        auto lowest = 1e9, highest = -1e9, farthest = 0.0, jump = 0.0;
+        std::vector<Vec3> before;
+
+        for (int step = 0; step < 160; ++step)
+        {
+            const auto pose = member.poseAt (step * 0.05, step < 80 ? 0.1 : 1.0);
+            CHECK (pose.size() == hvd::BandMember::numBones);
+            std::vector<Vec3> now;
+
+            for (std::size_t i = 0; i < member.mesh.data.size(); i += hvd::SkinnedMesh::floatsPerVertex * 97)
+            {
+                const auto* v = member.mesh.data.data() + i;
+                const Vec3 rest { v[0], v[1], v[2] };
+                const auto p = mix (hvd::transform (pose[static_cast<std::size_t> (v[14])], rest), hvd::transform (pose[static_cast<std::size_t> (v[15])], rest), v[16]);
+                now.push_back (p);
+                lowest = std::min (lowest, p.y);
+                highest = std::max (highest, p.y);
+                farthest = std::max (farthest, std::hypot (p.x - member.getPlace().x, p.z - member.getPlace().z));
+            }
+
+            // 곡의 세기가 갑자기 바뀌는 자리(80) 말고는 뚝 끊기지 않는다 (박의 20분의 1, 120 BPM에서 25ms).
+            if (! before.empty() && step != 80)
+                for (std::size_t i = 0; i < now.size(); ++i)
+                    jump = std::max (jump, hvd::length (now[i] - before[i]));
+
+            before = now;
+        }
+
+        CHECK (lowest > -0.03 && lowest < 0.05);
+        CHECK (highest > 1.5 && highest < 2.2 && farthest < 1.3);
+        CHECK (jump < 0.12);
+    }
+
+    // 드러머: 손은 스틱을 쥔 자리에, 신발은 발판 위에 있다. 왼발은 트윈 페달을 밟을 때만 옮겨 간다.
+    const auto& scene = sharedScene();
+    const DrummerMotion motion (scene, { { 1.0, "snare", 1.0, -1 }, { 1.0, "crash2", 1.0, -1 }, { 6.0, "kick", 1.0, 1 }, { 6.2, "kick", 1.0, 2 } }, 1);
+    const hvd::DrummerBody body;
+    CHECK (body.arms[0].numVertices() == body.arms[1].numVertices() && body.legs[0].numVertices() > 0);
+
+    for (const auto seconds : { 0.0, 1.0, 3.0, 6.2 })
+    {
+        const auto drums = motion.poseAt (seconds);
+        const auto pose = body.poseAt (motion, scene, drums, seconds);
+
+        for (std::size_t side = 0; side < 2; ++side)
+        {
+            const auto grip = hvd::transform (drums.sticks[side], { 0, 0.30, 0 });
+            CHECK (hvd::length (hvd::transform (pose.arms[side][2], {}) - grip) < 1e-5);
+
+            // 아래팔의 끝과 손목이 맞닿는다.
+            const auto wristOfArm = hvd::transform (pose.arms[side][1], { 0, 0, -0.575 });
+            const auto wristOfHand = hvd::transform (pose.arms[side][2], { side == 0 ? 0.018 : -0.018, 0.040, 0.088 });
+            CHECK (hvd::length (wristOfArm - wristOfHand) < 1e-4);
+        }
+
+        const auto leftBall = hvd::transform (pose.legs[0][2], { 0, -0.84 - 0.095, -0.115 });
+        const auto rightBall = hvd::transform (pose.legs[1][2], { 0, -0.84 - 0.095, -0.115 });
+        const auto& hat = scene.getPart (ScenePart::hihatBoard).pivot;
+        const auto& kick = scene.getPart (ScenePart::leftBoard).pivot;
+        const auto onKick = seconds == 6.2;
+        CHECK (std::abs (leftBall.x - (onKick ? kick.x : hat.x)) < 0.08);
+        CHECK (std::abs (rightBall.x - scene.getPart (ScenePart::rightBoard).pivot.x) < 0.02);
+        CHECK (rightBall.y > 0.02 && rightBall.y < 0.13);
+    }
+
+    const hvd::CrowdMeshes crowd;
+
+    for (const auto& figure : crowd.figures)
+        CHECK (figure.numVertices() > 300);
+
+    CHECK (crowd.arm.numVertices() > 0 && crowd.stick.numVertices() > 0 && crowd.lamp.numVertices() > 0);
+}
+
+void testStageShow()
+{
+    using Cue = hvd::StageShow::Cue;
+    std::vector<Cue> cues;
+
+    // 앞 8초는 드문드문, 뒤 8초는 몰아친다. 끝에 크래시를 0.1초마다 열 번.
+    for (int i = 0; i < 8; ++i)
+        cues.push_back ({ Cue::Kind::snare, 2.0 + i, 0.6 });
+
+    for (int i = 0; i < 64; ++i)
+        cues.push_back ({ i % 2 == 0 ? Cue::Kind::kick : Cue::Kind::snare, 10.0 + i / 8.0, 1.0 });
+
+    for (int i = 0; i < 10; ++i)
+        cues.push_back ({ Cue::Kind::crash, 18.0 + 0.1 * i, 1.0 });
+
+    const hvd::StageShow show (hvd::TempoMap (120.0, 2.0), cues);
+    CHECK (std::abs (show.beatAt (3.0) - 2.0) < 1e-9);
+    CHECK (show.energyAt (5.0) < 0.35 && show.energyAt (14.0) > 0.6);
+
+    const auto brightness = [&show] (double t) { const auto sky = show.lookAt (t).sky; return sky.x + sky.y + sky.z; };
+    CHECK (brightness (0.5) < brightness (3.0));                                // 첫 타격 전에는 어둡다
+    CHECK (brightness (18.0) > 1.8 * brightness (17.8));                        // 크래시에 번쩍인다
+
+    // 번쩍임은 1초에 세 번을 넘지 않는다: 빠르게 이어 친 크래시에서 밝아지는 순간을 센다.
+    auto bursts = 0;
+
+    for (int i = 1; i < 1000; ++i)
+        if (brightness (17.995 + i * 0.001) > brightness (17.995 + (i - 1) * 0.001) * 1.25)
+            ++bursts;
+
+    CHECK (bursts >= 1 && bursts <= 3);
+
+    // 어느 때든 값이 유한하고 음수가 없다.
+    auto sound = true;
+
+    for (int i = 0; i < 400; ++i)
+    {
+        const auto look = show.lookAt (-2.0 + i * 0.06);
+        const auto fine = [] (Vec3 v) { return std::isfinite (v.x + v.y + v.z) && v.x >= 0.0 && v.y >= 0.0 && v.z >= 0.0; };
+
+        for (const auto light : look.lights)
+            sound = sound && fine (light);
+
+        for (const auto& beam : look.beams)
+            sound = sound && fine (beam.colour) && std::abs (hvd::length (beam.direction) - 1.0) < 1e-6;
+
+        sound = sound && fine (look.ambient) && fine (look.haze) && fine (look.sky) && fine (look.rims[0]) && fine (look.fill);
+    }
+
+    CHECK (sound);
+
+    // 관객: 신나면 더 높이 뛰고, 무대 앞 끝보다 뒤에 있다.
+    CHECK (show.getFans().size() > 200);
+    auto calm = 0.0, wild = 0.0;
+
+    for (const auto& fan : show.getFans())
+    {
+        CHECK (fan.place.z < -4.96);
+        calm = std::max (calm, show.fanAt (fan, 0.5 + fan.phase, 0.0).body[13] - fan.place.y);
+        wild = std::max (wild, show.fanAt (fan, 0.5 + fan.phase, 1.0).body[13] - fan.place.y);
+    }
+
+    CHECK (calm < 0.03 && wild > 0.10);
+
+    // 박도 타격도 없어도 돌아간다.
+    const hvd::StageShow empty ({}, {});
+    CHECK (std::isfinite (empty.lookAt (1.0).sky.x) && empty.energyAt (1.0) > 0.0);
 }
 
 } // namespace coretests

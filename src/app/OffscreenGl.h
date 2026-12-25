@@ -60,6 +60,7 @@ using Sync = struct __GLsync*;
     X (void, DepthFunc, (unsigned function)) \
     X (void, Disable, (unsigned capability)) \
     X (void, DrawArrays, (unsigned mode, int first, int count)) \
+    X (void, DrawArraysInstanced, (unsigned mode, int first, int count, int instances)) \
     X (void, DrawBuffers, (int count, const unsigned* buffers)) \
     X (void, Enable, (unsigned capability)) \
     X (void, EnableVertexAttribArray, (unsigned index)) \
@@ -97,6 +98,7 @@ using Sync = struct __GLsync*;
     X (void, UniformMatrix4fv, (int location, int count, unsigned char transpose, const float* values)) \
     X (unsigned char, UnmapBuffer, (unsigned target)) \
     X (void, UseProgram, (unsigned program)) \
+    X (void, VertexAttribDivisor, (unsigned index, unsigned divisor)) \
     X (void, VertexAttribPointer, (unsigned index, int size, unsigned type, unsigned char normalised, int stride, const void* offset)) \
     X (void, Viewport, (int x, int y, int width, int height))
 
@@ -108,11 +110,11 @@ enum : unsigned
 {
     ARRAY_BUFFER = 0x8892, BGRA = 0x80E1, BLEND = 0x0BE2, CLAMP_TO_EDGE = 0x812F,
     COLOR_ATTACHMENT0 = 0x8CE0, COLOR_BUFFER_BIT = 0x4000, COMPILE_STATUS = 0x8B81, DEPTH_ATTACHMENT = 0x8D00,
-    DEPTH_BUFFER_BIT = 0x0100, DEPTH_COMPONENT16 = 0x81A5, DEPTH_COMPONENT32F = 0x8CAC, DEPTH_TEST = 0x0B71,
+    DEPTH_BUFFER_BIT = 0x0100, DEPTH_COMPONENT16 = 0x81A5, DEPTH_COMPONENT32F = 0x8CAC, DEPTH_TEST = 0x0B71, DST_ALPHA = 0x0304,
     FLOAT = 0x1406, FRAGMENT_SHADER = 0x8B30, FRAMEBUFFER = 0x8D40, FRAMEBUFFER_COMPLETE = 0x8CD5, LEQUAL = 0x0203,
     LINEAR = 0x2601, LINK_STATUS = 0x8B82, MAP_READ_BIT = 0x0001, NEAREST = 0x2600, NONE = 0, ONE = 1,
     PACK_ALIGNMENT = 0x0D05, PIXEL_PACK_BUFFER = 0x88EB, RENDERER = 0x1F01, RGBA16F = 0x881A, RGBA32F = 0x8814, RGBA8 = 0x8058,
-    STATIC_DRAW = 0x88E4, STREAM_READ = 0x88E1, TEXTURE0 = 0x84C0, TEXTURE_2D = 0x0DE1, TEXTURE_2D_ARRAY = 0x8C1A,
+    STATIC_DRAW = 0x88E4, STREAM_DRAW = 0x88E0, STREAM_READ = 0x88E1, TEXTURE0 = 0x84C0, TEXTURE_2D = 0x0DE1, TEXTURE_2D_ARRAY = 0x8C1A,
     TEXTURE_MAG_FILTER = 0x2800, TEXTURE_MIN_FILTER = 0x2801, TEXTURE_WRAP_S = 0x2802, TEXTURE_WRAP_T = 0x2803,
     TRIANGLES = 0x0004, UNSIGNED_BYTE = 0x1401, VERSION = 0x1F02, VERTEX_SHADER = 0x8B31
 };

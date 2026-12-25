@@ -25,6 +25,7 @@
 #include "core/PeakLimiter.h"
 #include "core/Performer.h"
 #include "core/StandardPads.h"
+#include "core/TempoFit.h"
 #include "core/TrackPlayer.h"
 
 namespace
@@ -77,6 +78,21 @@ struct Transport
 
     double songAt (double at) const noexcept    { return playing ? song + static_cast<double> (speed) * (at - seconds) : song; }
 };
+
+/** 3D 공연의 조명이 따를 타격의 종류. */
+hvd::StageShow::Cue::Kind cueKindOf (std::string_view pad) noexcept
+{
+    using Kind = hvd::StageShow::Cue::Kind;
+
+    switch (hvd::instrumentOfPad (pad))
+    {
+        case hvd::Instrument::kick:     return Kind::kick;
+        case hvd::Instrument::snare:    return Kind::snare;
+        case hvd::Instrument::crash:
+        case hvd::Instrument::china:    return Kind::crash;
+        default:                        return Kind::other;
+    }
+}
 
 std::int64_t sampleOf (double seconds) noexcept
 {
@@ -451,6 +467,46 @@ juce::String VideoExport::prepare (Prepared& p)
                 all.push_back (sceneHitOf (line, line.t));
 
         p.scene.rightKickKey = hvd::mostUsedKickKey (all);
+
+        // 관객과 밴드가 탈 박. 악보 영상은 악보의 박, 아니면 구간 둘레에서 친 것으로 찾는다. 못 찾으면 로그의 템포.
+        if (request.score != nullptr)
+        {
+            auto anchors = request.score->tempo.getAnchors();
+
+            for (auto& anchor : anchors)
+                anchor.seconds -= request.scoreSecondsAtStart;
+
+            p.scene.beats.setAnchors (std::move (anchors));
+            p.scene.beats.beatsPerBar = request.score->beatsPerBar();
+        }
+        else
+        {
+            for (const auto margin : { 40.0, 0.0 })
+            {
+                std::vector<hvd::TempoFitHit> played;
+
+                for (const auto& hit : all)
+                    if (hvd::DrumPart part; hit.seconds > request.startSeconds - margin && hit.seconds < request.endSeconds + margin && hvd::drumPartOfPad (hit.pad, part))
+                        played.push_back ({ hit.seconds - request.startSeconds, part });
+
+                if (const auto fit = hvd::fitTempo (played); fit.found)
+                {
+                    p.scene.beats = fit.map;
+                    break;
+                }
+            }
+
+            if (! p.scene.beats.isValid())
+            {
+                auto bpm = 120.0;
+
+                for (const auto& line : lines)
+                    if (line.t <= request.startSeconds && line.value["e"].toString() == "tempo")
+                        bpm = juce::jlimit (40.0, 240.0, static_cast<double> (line.value["bpm"]));
+
+                p.scene.beats = hvd::TempoMap (bpm, 0.0);
+            }
+        }
     }
 
     juce::StringArray trackPaths;
@@ -626,6 +682,9 @@ juce::String VideoExport::prepare (Prepared& p)
 
     if (request.view3d)
     {
+        for (const auto& hit : p.scene.hits)
+            p.scene.cues.push_back ({ cueKindOf (hit.pad), hit.seconds, hit.velocity });
+
         for (const auto& choke : p.chokes)
             p.scene.chokes.push_back ({ choke.seconds, p.kit->pads[static_cast<std::size_t> (choke.pad)].id });
 

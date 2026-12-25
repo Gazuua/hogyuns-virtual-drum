@@ -11,7 +11,8 @@ namespace hvd
 /** 3D 드럼 세트의 재질. 셰이더(app/SceneShaders.cpp)의 번호와 같다. */
 enum class SceneMaterial : int
 {
-    sky = 0, head, shell, chrome, cymbal, black, felt, wood, floor, crowd, lamp, hoop, kickHead, redFelt, plate
+    sky = 0, head, shell, chrome, cymbal, black, felt, wood, floor, crowd, lamp, hoop, kickHead, redFelt, plate,
+    skin, cloth, hair, paint    // 사람과 기타. 색은 물건 번호로 고른다 (셰이더의 색 표)
 };
 
 /** 손이나 발로 치는 것들. 북이 먼저, 심벌이 그다음. */
@@ -104,7 +105,7 @@ public:
     const Part& getPart (ScenePart part) const noexcept      { return parts[static_cast<std::size_t> (part)]; }
 
     std::array<Part, numSceneParts> parts;
-    SceneMesh fixed;            // 안 움직이는 것 전부 (북, 스탠드, 바닥, 객석)
+    SceneMesh fixed;            // 안 움직이는 것 전부 (북, 스탠드, 바닥)
     SceneMesh stick;            // 스틱 하나. 원점이 팁, +y가 손잡이 쪽
     std::vector<SceneCylinder> cylinders;
     std::vector<SceneDisc> discs;
