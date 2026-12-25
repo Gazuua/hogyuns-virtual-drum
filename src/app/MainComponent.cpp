@@ -719,6 +719,7 @@ MainComponent::MainComponent (const Options& options)
     rightLabel.setJustificationType (juce::Justification::centredRight);
 
     // 새 버전이 있을 때만 지연 글 왼쪽에 보인다. 누르면 설정 창의 업데이트 칸.
+    updateChip.setIcon (ui::Icon::importIn);
     updateChip.onClick = [this] { showSettings (3); };
     updateChip.setTooltip (ko ("새 버전이 있음. 눌러서 바뀐 점 보기"));
     addChildComponent (updateChip);

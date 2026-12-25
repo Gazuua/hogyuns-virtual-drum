@@ -257,7 +257,7 @@ private:
     DocumentsLabel documentsLabel;
     juce::Label rightLabel;    // 솔로/뮤트 · 지연 · CPU (그 앞에 끊김 칩)
     juce::String soundText, latencyText, typingText;
-    ui::Chip updateChip { ui::Chip::Kind::neutral };    // 새 버전이 있을 때만 보인다
+    ui::Chip updateChip { ui::Chip::Kind::call };    // 새 버전이 있을 때만 보인다
     juce::String updateChipText;
     juce::int64 nextUpdateCheckMs = 0;
     bool versionNoted = false, leavingForUpdate = false;

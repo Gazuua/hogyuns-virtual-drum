@@ -274,6 +274,7 @@ void Chip::paint (juce::Graphics& g)
         case Kind::warning:    fill = t.spark.withAlpha (t.dark ? 0.08f : 0.16f); outline = t.spark.withAlpha (t.dark ? 0.45f : 0.9f); ink = t.warning; break;
         case Kind::record:     fill = t.ember.withAlpha (0.12f); outline = t.ember.withAlpha (0.5f); ink = t.emberInk; break;
         case Kind::neutral:    fill = t.field; outline = t.lineStrong; ink = t.text; break;
+        case Kind::call:       fill = t.flame; outline = t.flame; ink = t.flameText; break;
     }
 
     if (! enabled)

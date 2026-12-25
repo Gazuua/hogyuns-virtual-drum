@@ -126,7 +126,8 @@ public:
     {
         neutral,    // 회색 칩
         warning,    // 불티: 노란 테두리와 글자 (애매한 음표, 덮어쓰기 켬)
-        record      // 불씨: 녹음 계열
+        record,     // 불씨: 녹음 계열
+        call        // 불빛으로 채움: 눌러 주기를 바라는 것 (새 버전 업데이트)
     };
 
     explicit Chip (Kind kind = Kind::warning);
