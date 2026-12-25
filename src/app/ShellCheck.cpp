@@ -537,6 +537,27 @@ bool checkShell (MainComponent& main, const juce::File& temp, juce::String& repo
         expect (english.isEmpty() && panel->getHeight() > 200, "the settings window shows no English device lists" + (english.isEmpty() ? juce::String() : " (" + english.joinIntoString (", ") + ")"));
         expect (! shortcuts::rows (session.getMapping().get()).empty(), "the settings window lists the shortcuts");
 
+        // 업데이트 칸: 탭으로 갈 수 있고, 설치한 앱이 아니면(검사 실행) 버튼이 꺼져 있다.
+        const auto updatePanel = makeSettingsPanel (session, 3);
+        auto hasUpdateTab = false, buttonOff = false;
+
+        std::function<void (juce::Component&)> look = [&] (juce::Component& parent)
+        {
+            for (auto* child : parent.getChildren())
+            {
+                if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->isVisible() && ! button->getBounds().isEmpty())
+                {
+                    hasUpdateTab = hasUpdateTab || (button->getButtonText() == ko ("업데이트") && button->getToggleState());
+                    buttonOff = buttonOff || (button->getButtonText() == ko ("새 버전 확인") && ! button->isEnabled());
+                }
+
+                look (*child);
+            }
+        };
+
+        look (*updatePanel);
+        expect (hasUpdateTab && buttonOff, "the settings window has an update tab, and an app that was not installed cannot update itself there");
+
         // 칸마다 그 내용의 높이다 (소리 장치 칸 아래가 단축키 목록 높이만큼 비지 않게).
         const auto screenPanel = makeSettingsPanel (session, 1);
         const auto keysPanel = makeSettingsPanel (session, 2);

@@ -1,0 +1,14 @@
+# 릴리스마다 나눠 준 킷과 키 배열 파일의 SHA-256 (scripts/make-installer.ps1이 새 것을 덧붙인다. 지우지 않는다).
+# 설치한 PC의 파일이 이 가운데 하나와 같으면 사용자가 고치지 않은 것이라, 업데이트가 새 파일로 바꾼다.
+7de3bf19afdba81feddc2231afd74d0facfd7a0233bebd5bb89b80ab9229e077  0.2.0  kits/70년대/kit.json
+aaac7066ea514ba8644cbb0fa0191ed025e37c2b35b23310ea138b89047bc2d3  0.2.0  kits/AVL Black Pearl/kit.json
+e157a48f57ea7ec6aaabb49e9025cf44ae834be80152195e4b5e1194817c5f1d  0.2.0  kits/AVL Red Zeppelin/kit.json
+3147172b8b0c705d98c37002cea637fb954425bf2ba02c44604c1280749c4319  0.2.0  kits/default/kit.json
+eee125d72e97ac1f623f4ef6cc40f9f8a7e35dabf354094ba8779a05de1b9ab3  0.2.0  kits/DRS/kit.json
+29e952452b743e94ee4e1cb33bb0329759c6e2d7ebe302d283435171c2576b68  0.2.0  kits/Muldjord/kit.json
+b3b56d103725f0d737de1bd6ad830e0db65382649db960999ffdb82e121c93a0  0.2.0  kits/Naked Drums/kit.json
+3d874f6727311486e0263227963ab108aa59e9545035e7c7ebc24e195acebaa9  0.2.0  kits/Salamander/kit.json
+3aa041f032675345e8c757280f366ab61c45bf76f6efa02cc2d3595771675ac3  0.2.0  kits/Sonor/kit.json
+a38290f9e6f02cdd531b52980c89bc77a73fc3cad301afd1f1a87755182327ff  0.2.0  kits/음량맞춤/kit.json
+861c9e7c69e9564b3ef17afc8505451138cc2d2de4a55c3e250634fe9f7fa4f1  0.2.0  keymaps/default.json
+e21d73997365ab659c4ffe20893769a1fd3f1a83a39dd99a8682961f9d9a3e1b  0.2.0  keymaps/노페달_왼손키보드_오른손마우스.json

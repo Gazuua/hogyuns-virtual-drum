@@ -4,7 +4,7 @@ PC 키보드(와 마우스, 풋스위치, MIDI 패드)로 연주하는 Windows�
 
 ## ⬇️ [설치 파일 받기](https://github.com/Gazuua/hogyuns-virtual-drum/releases/latest)
 
-Windows 10 이상 64비트. 받아서 실행하면 관리자 권한 없이 설치됩니다. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다.
+Windows 10 이상 64비트. 받아서 실행하면 관리자 권한 없이 설치됩니다. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다. 0.3.0부터는 앱 안에서 바로 업데이트합니다.
 
 ## 📖 [사용 설명서 보기](docs/manual.html)
 
@@ -131,6 +131,7 @@ pwsh scripts/build.ps1 -Run     # 빌드하고 실행
 pwsh scripts/test.ps1           # 코어 자동 테스트 (JUCE와 앱은 빌드하지 않음)
 pwsh scripts/build.ps1 -Low     # 낮은 우선순위로 빌드 (드럼을 치는 중에)
 pwsh scripts/make-installer.ps1  # 설치 마법사 만들기 (Inno Setup 6 필요, build/installer에 생김)
+pwsh scripts/publish-release.ps1 # 만든 것을 GitHub 릴리스로 올리기 (gh 필요. 바뀐 점은 installer/notes.txt)
 ```
 
 실행 파일은 `build/release/HogyunsVirtualDrum_artefacts/Release/HogyunsVirtualDrum.exe`입니다. 저장소의 `kits/`와 `keymaps/`를 읽으므로 그 자리에서 실행합니다.

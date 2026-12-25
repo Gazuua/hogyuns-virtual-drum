@@ -48,6 +48,9 @@ bool checkBackingLibrary (const juce::File& temp, juce::String& report);
 bool checkDrumless (const juce::File& temp, juce::String& report);
 bool checkTrackWaveform (const juce::File& temp, juce::String& report);
 
+// 새 버전 확인과 받기 (UpdateCheck.cpp)
+bool checkUpdates (const juce::File& temp, juce::String& report);
+
 // 영상의 3D 드럼 그림 (SceneCheck.cpp)
 bool checkSceneFrames (juce::String& report);
 

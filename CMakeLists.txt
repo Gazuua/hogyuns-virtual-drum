@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(HogyunsVirtualDrum VERSION 0.2.0 LANGUAGES C CXX)
+project(HogyunsVirtualDrum VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,6 +84,7 @@ set(HVD_CORE_TEST_SOURCES
 # 모듈마다 모듈 폴더 바로 아래의 "<모듈 이름>*.cpp / *.c" 가 컴파일 단위다 (JUCE 모듈 형식).
 set(HVD_JUCE_MODULES
     juce_core
+    juce_cryptography
     juce_events
     juce_data_structures
     juce_graphics
@@ -254,6 +255,9 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/TrackCheck.cpp
     src/app/Toast.cpp
     src/app/TrackControls.cpp
+    src/app/UpdateCheck.cpp
+    src/app/UpdatePanel.cpp
+    src/app/Updater.cpp
     src/app/ToolRuns.cpp
     src/app/TrackPage.cpp
     src/app/Widgets.cpp

@@ -1,5 +1,8 @@
 #Requires -Version 7.0
-# 설치 마법사를 만든다: build/installer/HogyunsVirtualDrum-Setup-<버전>.exe
+# 릴리스에 올릴 것 셋을 build/installer에 만든다:
+#   HogyunsVirtualDrum-Setup-<버전>.exe    설치 마법사 (처음 설치하는 사람)
+#   HogyunsVirtualDrum-Update-<버전>.exe   소리를 뺀 것 (앱 안의 [업데이트]가 받는다)
+#   update.json                            앱이 새 버전을 알아보는 파일. 바뀐 점은 installer/notes.txt에서
 #
 #   pwsh scripts/make-installer.ps1             # 앱을 빌드하고 설치 파일을 만든다
 #   pwsh scripts/make-installer.ps1 -NoBuild    # 이미 빌드한 앱으로 만든다
@@ -26,11 +29,31 @@ $version = [regex]::Match((Get-Content (Join-Path $root 'CMakeLists.txt') -Raw),
 $exe = Join-Path $root "build\release\HogyunsVirtualDrum_artefacts\Release\$ProductName.exe"
 if (Test-Path "$out\app") { Remove-Item "$out\app" -Recurse -Force }
 
-python -I -X utf8 (Join-Path $root 'tools\stage_installer.py') $exe "$out\app"
+python -I -X utf8 (Join-Path $root 'tools\stage_installer.py') $exe "$out\app" $version
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-& $iscc /Q "/DAppVersion=$version" (Join-Path $root 'installer\setup.iss')
+$sounds = (Get-Content "$out\app\kits\sounds.id" -Raw).Trim()
+$script = Join-Path $root 'installer\setup.iss'
+& $iscc /Q "/DAppVersion=$version" "/DSoundsId=$sounds" $script
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $iscc /Q "/DAppVersion=$version" "/DSoundsId=$sounds" /DSmall $script
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$made = Get-Item "$out\HogyunsVirtualDrum-Setup-$version.exe"
-"Installer: $($made.FullName) ($([math]::Round($made.Length / 1MB))MB)"
+function Get-Package([string]$name) {
+    $file = Get-Item (Join-Path $out $name)
+    [ordered]@{ file = $file.Name; size = $file.Length; sha256 = (Get-FileHash $file).Hash.ToLower() }
+}
+
+$notes = @(Get-Content (Join-Path $root 'installer\notes.txt') -Encoding utf8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+$manifest = [ordered]@{
+    version = $version
+    notes = $notes
+    sounds = $sounds
+    full = Get-Package "HogyunsVirtualDrum-Setup-$version.exe"
+    small = Get-Package "HogyunsVirtualDrum-Update-$version.exe"
+}
+[IO.File]::WriteAllText((Join-Path $out 'update.json'), (($manifest | ConvertTo-Json) + "`n"))
+
+foreach ($package in $manifest.full, $manifest.small) {
+    "Installer: $(Join-Path $out $package.file) ($([math]::Round($package.size / 1MB))MB)"
+}

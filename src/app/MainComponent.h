@@ -12,6 +12,7 @@
 #include "Session.h"
 #include "StatusJobs.h"
 #include "Ui.h"
+#include "Widgets.h"
 
 /** 문제 목록 띠. 화면 내용 아래에 한 줄(headerHeight)로 뜨고, 누르면 펼쳐 내용 위로 자라고 다시 누르면 접는다. */
 class NoticeBand final : public juce::Component,
@@ -155,11 +156,15 @@ public:
 
     StatusParts getStatusParts() const;
 
-    /** 설정 창을 띄운다 (윗줄의 톱니 버튼). tab: 0 소리 장치, 1 화면, 2 단축키. */
+    /** 설정 창을 띄운다 (윗줄의 톱니 버튼). tab: 0 소리 장치, 1 화면, 2 단축키, 3 업데이트. */
     void showSettings (int tab = 0);
 
     /** 상태 줄의 킷 · 키 배열 글을 눌렀을 때 뜨는 목록 (검사용: 무엇이 들어 있는지). */
     juce::PopupMenu makeDocumentsMenu();
+
+    /** 상태 줄의 새 버전 알림을 지금 상태로 맞춘다 (타이머도 부른다). */
+    void updateUpdateChip();
+    const ui::Chip& getUpdateChip() const noexcept    { return updateChip; }
 
 private:
     void timerCallback() override;
@@ -173,6 +178,7 @@ private:
     void writeStartupLog();
     void attachStatusTools();
     void noticeFinishedWork();
+    void followUpdates();
     void fitLampState();
     statusjobs::Jobs readJobs();
 
@@ -251,6 +257,10 @@ private:
     DocumentsLabel documentsLabel;
     juce::Label rightLabel;    // 솔로/뮤트 · 지연 · CPU (그 앞에 끊김 칩)
     juce::String soundText, latencyText, typingText;
+    ui::Chip updateChip { ui::Chip::Kind::neutral };    // 새 버전이 있을 때만 보인다
+    juce::String updateChipText;
+    juce::int64 nextUpdateCheckMs = 0;
+    bool versionNoted = false, leavingForUpdate = false;
     juce::Component::SafePointer<juce::Component> statusTools;    // 보이는 화면이 내놓은 상태 줄 도구 (그 화면 것)
     NoticeBand notices;
 

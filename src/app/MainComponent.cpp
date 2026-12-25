@@ -12,6 +12,7 @@
 #include "Shortcuts.h"
 #include "StartupTrace.h"
 #include "TrackPage.h"
+#include "UpdatePanel.h"
 
 namespace
 {
@@ -176,7 +177,7 @@ private:
     std::vector<shortcuts::Row> rows;
 };
 
-/** 설정 창: [소리 장치 | 화면 | 단축키]. 소리 장치는 JUCE의 장치 고르기에 한국어 목록을 씌운 것이다. */
+/** 설정 창: [소리 장치 | 화면 | 단축키 | 업데이트]. 소리 장치는 JUCE의 장치 고르기에 한국어 목록을 씌운 것이다. */
 class SettingsPanel final : public juce::Component,
                             private juce::Timer
 {
@@ -188,7 +189,7 @@ public:
                     2, 2,     // 출력은 스테레오
                     true, false, true, false)
     {
-        ui::setupSegmented (*this, tabs, { ko ("소리 장치"), ko ("화면"), ko ("단축키") }, 300, [this] (int index) { showTab (index); });
+        ui::setupSegmented (*this, tabs, { ko ("소리 장치"), ko ("화면"), ko ("단축키"), ko ("업데이트") }, 300, [this] (int index) { showTab (index); });
 
         // 출력 장치와 함께 MIDI 입력 장치도 고른다. 켜 둔 MIDI 장치의 노트로 패드를 칠 수 있다.
         // 장치 고르기는 내용에 맞춰 스스로 높이를 바꾸므로 창도 따라 바꾼다(childBoundsChanged).
@@ -218,10 +219,12 @@ public:
         addChildComponent (shortcutList);
         ui::setupLabel (*this, shortcutNote, ko ("드럼 키와 겹치는 키는 꺼짐 (연주가 먼저). 키 배열은 키 배열 화면에서 바꿈"), ui::Text::caption);
 
+        addChildComponent (updatePanel);
+
         // 이 창에서 바꾼 장치가 사용자가 고른 장치다. 그동안 장치 되살리기는 쉰다.
         session.getAudio().setChoosingDevice (true);
 
-        showTab (juce::jlimit (0, 2, firstTab));
+        showTab (juce::jlimit (0, 3, firstTab));
         updateSize();
         startTimerHz (10);
     }
@@ -272,6 +275,7 @@ public:
         auto list = content.reduced (ui::space::xlarge, ui::space::small);
         shortcutNote.setBounds (list.removeFromBottom (36));
         shortcutList.setBounds (list.withHeight (shortcutList.getWantedHeight()));
+        updatePanel.setBounds (content.withHeight (UpdatePanel::wantedHeight));
     }
 
 private:
@@ -290,6 +294,7 @@ private:
         themeNote.setVisible (index == 1 && ui::themeIds()[themeCombo.getSelectedItemIndex()] != ui::theme().id);
         shortcutList.setVisible (index == 2);
         shortcutNote.setVisible (index == 2);
+        updatePanel.setVisible (index == 3);
         updateSize();
     }
 
@@ -302,6 +307,7 @@ private:
         {
             case 0:   contentHeight = selector.getHeight(); break;
             case 1:   contentHeight = themeRowHeight + ui::space::large; break;
+            case 3:   contentHeight = UpdatePanel::wantedHeight; break;
             default:  contentHeight = shortcutList.getWantedHeight() + 2 * ui::space::small + 36; break;
         }
 
@@ -366,7 +372,7 @@ private:
 
     Session& session;
     int currentTab = 0;
-    std::array<juce::TextButton, 3> tabs;
+    std::array<juce::TextButton, 4> tabs;
     juce::AudioDeviceSelectorComponent selector;
     juce::Component::SafePointer<juce::ComboBox> originalTypes;
     juce::ComboBox koreanTypes;
@@ -374,6 +380,7 @@ private:
     juce::Label themeCaption, themeNote, shortcutNote;
     juce::ComboBox themeCombo;
     ShortcutList shortcutList;
+    UpdatePanel updatePanel { session };
 };
 
 /** 창이 앞에 있는데 키보드 포커스가 아무 데도 없거나 창 틀에 가 있으면 main이 되찾는다.
@@ -693,7 +700,7 @@ MainComponent::MainComponent (const Options& options)
     addAndMakeVisible (metronomeChip);
 
     ui::setupButton (*this, settingsButton, {}, [this] { showSettings(); });
-    settingsButton.setTooltip (ko ("설정: 소리 장치 · 화면 테마 · 단축키"));
+    settingsButton.setTooltip (ko ("설정: 소리 장치 · 화면 테마 · 단축키 · 업데이트"));
 
     // 윗줄 가운데 상태 등: 돌아가는 일이 있을 때만 보인다. [■]는 그 일을 멈출 버튼이 지금 화면에 없을 때만.
     addChildComponent (statusLamp);
@@ -710,6 +717,11 @@ MainComponent::MainComponent (const Options& options)
     rightLabel.setFont (ui::numberFont (ui::type::caption));
     rightLabel.setColour (juce::Label::textColourId, ui::theme().faint);
     rightLabel.setJustificationType (juce::Justification::centredRight);
+
+    // 새 버전이 있을 때만 지연 글 왼쪽에 보인다. 누르면 설정 창의 업데이트 칸.
+    updateChip.onClick = [this] { showSettings (3); };
+    updateChip.setTooltip (ko ("새 버전이 있음. 눌러서 바뀐 점 보기"));
+    addChildComponent (updateChip);
 
     // 창 없는 알림: 맨 위 자식. 알림이 있을 때만 보이고, 그 자리만 차지한다.
     addChildComponent (toastHost);
@@ -830,6 +842,13 @@ void MainComponent::layoutStatusTools()
     }
 
     rightLabel.setBounds (area.removeFromRight (juce::jmin (area.getWidth() / 2, rightRoom)));
+
+    if (updateChip.isVisible())
+    {
+        const auto width = updateChip.getIdealWidth();
+        area.removeFromRight (ui::space::small);
+        updateChip.setBounds (area.removeFromRight (width).withSizeKeepingCentre (width, ui::size::compact));
+    }
 
     if (dropouts > 0)
     {
@@ -1620,6 +1639,80 @@ void MainComponent::refreshStatus()
         layoutNotices();
 }
 
+void MainComponent::updateUpdateChip()
+{
+    const auto status = session.getUpdater().getStatus();
+    juce::String text;
+
+    if (status.step == Updater::Step::downloading && status.size > 0)
+        text = ko ("받는 중 ") + juce::String (juce::roundToInt (100.0 * static_cast<double> (status.done) / static_cast<double> (status.size))) + "%";
+    else if (status.hasNewVersion())
+        text = status.version + ko (" 업데이트");
+
+    if (text == updateChipText)
+        return;
+
+    updateChipText = text;
+    updateChip.setText (text);
+    updateChip.setVisible (text.isNotEmpty());
+    layoutStatusTools();
+}
+
+void MainComponent::followUpdates()
+{
+    auto& updater = session.getUpdater();
+
+    if (! updater.isEnabled() || leavingForUpdate)
+        return;
+
+    const auto now = juce::Time::currentTimeMillis();
+
+    if (nextUpdateCheckMs == 0)
+        nextUpdateCheckMs = now + 5000;    // 켜지는 동안에는 하지 않는다
+
+    // 업데이트하고 처음 켰으면 한 번 알린다.
+    if (! versionNoted)
+    {
+        versionNoted = true;
+        const juce::String current (JUCE_APPLICATION_VERSION_STRING);
+        const auto last = session.getSetting ("lastVersion", {}).toString();
+
+        if (last != current)
+            session.setSetting ("lastVersion", current);
+
+        if (last.isNotEmpty() && updates::compareVersions (current, last) > 0)
+            ui::notify (current + ko ("으로 업데이트함"), ui::NoticeKind::done);
+    }
+
+    const auto step = updater.getStatus().step;
+
+    if (now >= nextUpdateCheckMs)
+    {
+        nextUpdateCheckMs = now + 24 * 60 * 60 * 1000;
+
+        if (static_cast<bool> (session.getSetting ("updateCheck", true)) && step != Updater::Step::downloading && step != Updater::Step::downloaded)
+            updater.check();
+    }
+
+    updateUpdateChip();
+
+    // 다 받았으면 설치하러 앱을 끝낸다. 녹음이나 영상 만들기가 돌거나, 곡을 틀었거나, 치는 중이면 끝날 때까지 기다린다.
+    if (step != Updater::Step::downloaded)
+        return;
+
+    const auto jobs = readJobs();
+    const auto busy = std::any_of (jobs.running.begin(), jobs.running.end(), [] (bool on) { return on; });
+
+    if (busy || session.getTrack().isPlaying() || session.msSinceLastHit() < 3000 || isTyping())
+        return;
+
+    if (updater.launchInstaller())
+    {
+        leavingForUpdate = true;
+        juce::MessageManager::callAsync ([] { if (auto* app = juce::JUCEApplication::getInstance()) app->systemRequestedQuit(); });
+    }
+}
+
 void MainComponent::showSettings (int tab)
 {
     if (settingsDialog != nullptr)
@@ -1705,6 +1798,7 @@ void MainComponent::timerCallback()
         refreshStatus();
         updateTempoControls();    // 키로 템포나 메트로놈을 바꿨을 때 화면에 반영한다
         noticeFinishedWork();
+        followUpdates();
     }
 
     // 창이 다시 만들어져 핸들이 바뀌는 경우에 대비해 주기적으로 맞춰 둔다.

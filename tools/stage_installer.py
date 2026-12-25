@@ -1,12 +1,13 @@
 """설치 파일에 넣을 것을 build/installer/app 에 모은다 (scripts/make-installer.ps1이 부른다).
 
-    python -I tools/stage_installer.py <실행 파일> <모을 폴더>
+    python -I tools/stage_installer.py <실행 파일> <모을 폴더> <버전>
 
 - 킷은 모두 넣되 소리는 킷들이 지금 쓰는 것만 넣는다. 고를 수 있는 소리 목록도 거기에 맞춰 줄인다.
 - 드럼 배치는 Naked Drums의 것을 모든 킷에 넣어, 킷을 바꿔도 자리가 그대로이게 한다.
 - 저장소의 킷과 키 배열 파일은 읽기만 한다. 로그, 악보, 녹음, 반주는 넣지 않는다.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -51,8 +52,24 @@ def place(source, target):
         shutil.copyfile(source, target)
 
 
+def hash_of(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def remember_shipped(app, version):
+    """나눠 주는 킷과 키 배열의 해시를 installer/shipped.txt에 덧붙인다. 설치 파일이 이것으로 사용자가 고친 파일을 가려낸다."""
+    path = ROOT / "installer/shipped.txt"
+    text = path.read_text(encoding="utf-8")
+
+    for file in sorted(app.glob("kits/*/kit.json")) + sorted(app.glob("keymaps/*.json")):
+        if (digest := hash_of(file)) not in text:
+            text += f"{digest}  {version}  {file.relative_to(app).as_posix()}\n"
+
+    path.write_bytes(text.encode("utf-8"))
+
+
 def main():
-    exe, app = Path(sys.argv[1]), Path(sys.argv[2])
+    exe, app, version = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
     kits = {p.parent.name: json.loads(p.read_text(encoding="utf-8")) for p in sorted((ROOT / "kits").glob("*/kit.json")) if p.parent.name not in SKIPPED_KITS}
 
     def located(kit, sample):
@@ -85,12 +102,18 @@ def main():
     for sample in used:
         place(sample, app / sample.relative_to(ROOT))
 
+    # 소리 묶음의 이름표: 파일 이름과 내용이 하나라도 바뀌면 달라진다. 같으면 업데이트가 소리를 다시 받지 않는다.
+    listing = "".join(f"{p.relative_to(ROOT).as_posix()} {hash_of(p)}\n" for p in sorted(used))
+    (app / "kits/sounds.id").write_bytes((hashlib.sha256(listing.encode("utf-8")).hexdigest()[:16] + "\n").encode("ascii"))
+
     shutil.copyfile(ROOT / "kits/default/CREDITS.txt", app / "kits/default/CREDITS.txt")
     shutil.copyfile(exe, app / "HogyunsVirtualDrum.exe")
 
     for name in KEYMAPS:
         (app / "keymaps").mkdir(exist_ok=True)
         shutil.copyfile(ROOT / "keymaps" / f"{name}.json", app / "keymaps" / f"{name}.json")
+
+    remember_shipped(app, version)
 
     # 사용 설명서와 거기에 든 그림
     manual = (ROOT / "docs/manual.html").read_text(encoding="utf-8")

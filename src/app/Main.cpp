@@ -327,7 +327,7 @@ void DrumApplication::initialise (const juce::String&)
     // --size <가로x세로>는 창 크기(기본 1120x760, 가장 작은 창은 1000x680).
     // --state <상태,상태>는 찍기 전에 만들 화면 상태다: tiles(연주 화면 타일 보기), edit(연주 화면의 배치 편집, 악보 화면의 편집), notice(문제 띠 한 줄), drumless(반주 화면의 [드럼 빼기]),
     // hover(악보를 고치는 중에 마우스를 빈 칸에 올린 모습), loop(--track의 곡에 구간 반복), toast(창 없는 알림 하나), lamp(윗줄 상태 등: 받아 적는 중과 하나 더), countin(상태 등: 한 마디 세는 중), making(상태 등: 영상 만드는 중),
-    // metronome(메트로놈 켬), settings · shortcuts(메인 화면 대신 설정 창의 소리 장치 칸 · 단축키 칸),
+    // metronome(메트로놈 켬), settings · shortcuts · updates(메인 화면 대신 설정 창의 소리 장치 칸 · 단축키 칸 · 업데이트 칸), update(상태 줄에 새 버전 알림),
     // effects(믹서의 이펙트 칸 펼침), pick(연습 기록의 흐름 그래프에서 구간 고름), samples(킷 화면 샘플 카드의 파일 목록 펼침),
     // pedal(풋스위치를 등록해 둔 모습. 설정은 남지 않는다),
     // 악보 화면의 bars(다섯째 · 여섯째 마디를 고름), uncertain(첫 애매한 음표를 짚음), tempofix([박자 고치기] 작은 창), record(받아 적는 중),
@@ -392,6 +392,7 @@ void DrumApplication::initialise (const juce::String&)
         options.playLogFolder = options.dataRoot.getChildFile ("logs");    // 연주 로그. 검사와 도구 실행에서는 남기지 않는다
         options.backupsFolder = options.dataRoot.getChildFile ("backups"); // 킷과 키 배열의 이전 내용. 마찬가지다
         options.startupLogFile = options.playLogFolder.getChildFile ("startup.jsonl");    // 켜지는 데 걸린 시간
+        options.canUpdate = updates::isInstalledCopy (options.dataRoot);
     }
 
     // 킷(샘플 디코드)은 창을 만들고 오디오 장치를 여는 동안 다른 스레드에서 읽어 둔다.

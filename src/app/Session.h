@@ -20,6 +20,7 @@
 #include "ScoreStore.h"
 #include "SessionLog.h"
 #include "TakeRecorder.h"
+#include "Updater.h"
 #include "KitCopier.h"
 #include "KitLoader.h"
 #include "VideoExport.h"
@@ -57,6 +58,7 @@ public:
         bool writePlayLog = true;           // false이면 그 폴더의 로그를 읽기만 하고(연습 기록 화면) 새로 남기지는 않는다
         juce::File backupsFolder;           // 킷과 키 배열의 이전 내용을 둘 폴더. 비어 있으면 남기지 않는다
         juce::File startupLogFile;          // 켜지는 데 걸린 시간을 적을 파일. 평소처럼 켤 때만 준다
+        bool canUpdate = false;             // 설치 파일로 깐 앱을 평소처럼 켰을 때만: 새 버전을 확인하고 받는다
     };
 
     explicit Session (const Options& options);
@@ -72,6 +74,10 @@ public:
     hvd::RawKeyboard& getKeyboard() noexcept                 { return keyboard; }
     BackingLibrary& getBackings() noexcept                   { return backings; }
     LoopTrainer& getLoopTrainer() noexcept                   { return loopTrainer; }
+    Updater& getUpdater() noexcept                           { return updater; }
+
+    /** 마지막으로 소리가 난 때부터 흐른 시간. 업데이트가 치는 도중에 앱을 끄지 않게 본다. */
+    juce::uint32 msSinceLastHit() const noexcept             { return juce::Time::getMillisecondCounter() - lastHitMs; }
     juce::File getDataRoot() const                           { return dataRoot; }
 
     const hvd::Kit* getKit() const noexcept                  { return shownKit; }
@@ -622,6 +628,8 @@ private:
     juce::Time kitFileTime, keymapFileTime;
     juce::StringArray kitMessages, keymapMessages, recordingMessages, backingMessages, messages;
     int pollCount = 0;
+    juce::uint32 lastHitMs = 0;
+    Updater updater;
 
     // 마우스를 놓은 뒤에 저장할 것 (화면 스레드)
     static constexpr juce::uint32 kitSaveDelayMs = 300;

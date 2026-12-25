@@ -343,6 +343,21 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
             done = (headless->getSession().getEngine().setMetronomeOn (true), true);    // 윗줄 메트로놈 칩이 켜진 모습 (박 점)
         else if (state == "settings" || state == "shortcuts")
             done = (screenshotSettingsTab = state == "settings" ? 0 : 2, true);    // 설정 창의 소리 장치 칸 / 단축키 칸
+        else if (state == "update" || state == "updates")
+        {
+            // 새 버전이 있는 모습 (보기): 상태 줄의 알림 / 설정 창의 업데이트 칸
+            Updater::Status found;
+            found.step = Updater::Step::available;
+            found.version = "9.9.9";
+            found.notes = { ko ("스틱을 더 절도 있게 휘두름"), ko ("새 킷 두 개"), ko ("악보 영상이 더 빨리 만들어짐") };
+            found.size = 12'400'000;
+            session.getUpdater().preview (found);
+            headless->updateUpdateChip();
+            done = true;
+
+            if (state == "updates")
+                screenshotSettingsTab = 3;
+        }
         else if (state == "lamp" || state == "countin" || state == "making")
             done = previewLamp (state);    // 윗줄 가운데 상태 등 (보기): 받아 적는 중 + 하나 더, 한 마디 세는 중, 영상 만드는 중
         else if (state == "hover")

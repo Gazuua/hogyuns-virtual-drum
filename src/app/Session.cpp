@@ -39,6 +39,10 @@ Session::Session (const Options& options)
 
     backups.setFolders (options.backupsFolder, dataRoot);
 
+    if (options.canUpdate)
+        updater.enable ({ JUCE_APPLICATION_VERSION_STRING, dataRoot,
+                          juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("HogyunsVirtualDrum-update"), updates::feedAddress() });
+
     // 연주 로그. 파일은 처음 칠 때 만든다.
     playLogFolder = options.playLogFolder;
 
@@ -331,6 +335,8 @@ void Session::drainHitEvents()
 
     while (engine.popHitEvent (event))
     {
+        lastHitMs = juce::Time::getMillisecondCounter();
+
         // 다른 킷이 낸 것은 패드 번호가 맞지 않으므로 버린다 (킷을 바꾸는 순간에 낸 것).
         if (shownKit == nullptr || event.kitSerial != shownKit->serial || event.pad >= shownKit->pads.size())
             continue;

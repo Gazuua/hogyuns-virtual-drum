@@ -141,6 +141,7 @@ void DrumApplication::runSelfTest (const juce::String& reportPath, bool pretendN
     test->ok = checkBackingLibrary (test->temp, test->report) && test->ok;
     test->ok = checkDrumless (test->temp, test->report) && test->ok;
     test->ok = checkTrackWaveform (test->temp, test->report) && test->ok;
+    test->ok = checkUpdates (test->temp, test->report) && test->ok;
     test->ok = checkSceneFrames (test->report) && test->ok;
     test->ok = checkScores (test->temp, test->report) && test->ok;
 
