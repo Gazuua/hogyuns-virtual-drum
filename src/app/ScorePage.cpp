@@ -39,8 +39,9 @@ ScorePage::ScorePage (Session& sessionToUse)
         const auto has = session.getScores().getCurrent() != nullptr && ! session.isScoreRecording();
         const auto making = session.isMakingVideo();
         menu.addSectionHeader (ko ("영상"));
-        menu.addItem (ko ("가로  ") + videoorientation::sizeText (false), has && ! making, false, [this] { videoorientation::setPortrait (session, false); toggleVideo(); });
-        menu.addItem (ko ("세로  ") + videoorientation::sizeText (true), has && ! making, false, [this] { videoorientation::setPortrait (session, true); toggleVideo(); });
+        const auto view = videoorientation::is3d (session) ? juce::String (" 3D  ") : juce::String ("  ");
+        menu.addItem (ko ("가로") + view + videoorientation::sizeText (false), has && ! making, false, [this] { videoorientation::setPortrait (session, false); toggleVideo(); });
+        menu.addItem (ko ("세로") + view + videoorientation::sizeText (true), has && ! making, false, [this] { videoorientation::setPortrait (session, true); toggleVideo(); });
         menu.addSectionHeader (ko ("파일"));
         menu.addItem ("PDF", has, false, [this] { exportSheet (true); });
         menu.addItem (ko ("그림 (PNG)"), has, false, [this] { exportSheet (false); });
@@ -426,18 +427,16 @@ void ScorePage::updateButtons()
         layoutKey = -1;    // 폭이 바뀐다
     }
 
-    const auto portrait = videoorientation::isPortrait (session);
-
-    if ((portrait ? 1 : 0) != videoPortraitShown)
+    if (const auto choice = videoorientation::menuText (session); choice != videoButton.getMenuValue())
     {
-        videoPortraitShown = portrait ? 1 : 0;
-        videoButton.setMenuText ({}, videoorientation::label (portrait));
+        videoButton.setMenuText ({}, choice);
+        layoutKey = -1;
     }
 
     videoButton.setEnabled ((has && ! recording) || making);
     videoButton.setTooltips (making ? ko ("영상 만들기 취소")
                                     : ko ("드럼이 악보대로 치는 MP4 · 마디를 고르면 그 마디만"),
-                             ko ("영상 방향"));
+                             videoorientation::menuTooltip());
 
     // 편집 막대와 평소의 도구 줄은 같은 자리를 나눠 쓴다.
     toolbar.setVisible (! editing);

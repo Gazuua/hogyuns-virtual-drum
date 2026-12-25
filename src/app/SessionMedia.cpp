@@ -166,6 +166,8 @@ VideoExport::Request Session::makeVideoRequest (const juce::String& title, const
         request.height = 1920;
     }
 
+    request.view3d = static_cast<bool> (getSetting ("video3d", false));
+
     // 파일 이름: "곡 이름 20261129-231500.mp4". 곡이 없으면 녹음처럼 "hvd-..."
     const auto stamp = juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
     const auto name = juce::File::createLegalFileName (title.trim()).substring (0, 80).trim();

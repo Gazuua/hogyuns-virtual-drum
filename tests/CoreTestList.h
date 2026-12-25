@@ -108,6 +108,13 @@ void testScoreModel();
 void testQuantize();
 void testQuantizeBeatCells();
 
+// SceneTests.cpp
+void testDrumScene();
+void testSceneTargets();
+void testDrummerFeet();
+void testDrummerHands();
+void testDrummerCymbals();
+
 // ScoreTests.cpp
 void testStaffPlaces();
 void testLayoutBars();

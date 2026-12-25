@@ -500,9 +500,9 @@ PracticePage::PracticePage (Session& sessionToUse)
     videoButton.onClick = [this] { toggleVideo(); };
     videoButton.onMenu = [this] { videoorientation::showMenu (session, *videoButton.getMenuTarget(), [this] { updateVideo(); }); };
     videoButton.setIcon (ui::Icon::video);
-    videoButton.setTooltips (ko ("이 연주를 MP4로 · 그래프에서 구간을 고르면 그 구간만"), ko ("영상 방향"));
+    videoButton.setTooltips (ko ("이 연주를 MP4로 · 그래프에서 구간을 고르면 그 구간만"), videoorientation::menuTooltip());
     shownPortrait = videoorientation::isPortrait (session);
-    videoButton.setMenuText ({}, videoorientation::label (shownPortrait));
+    videoButton.setMenuText ({}, videoorientation::menuText (session));
     addChildComponent (videoButton);
     ui::setupButton (*this, scoreButton, ko ("악보 만들기"), [this] { makeScore(); });
     ui::setButtonIcon (scoreButton, ui::Icon::note);
@@ -1061,11 +1061,15 @@ void PracticePage::updateVideo()
             resized();
     }
 
-    // 영상 방향은 반주·녹음 · 악보 화면에도 있다. 거기서 바꾼 것을 따라간다.
-    if (const auto portrait = videoorientation::isPortrait (session); portrait != shownPortrait)
+    // 영상 방향과 2D · 3D는 반주·녹음 · 악보 화면에도 있다. 거기서 바꾼 것을 따라간다.
+    shownPortrait = videoorientation::isPortrait (session);
+
+    if (const auto choice = videoorientation::menuText (session); choice != videoButton.getMenuValue())
     {
-        shownPortrait = portrait;
-        videoButton.setMenuText ({}, videoorientation::label (portrait));
+        videoButton.setMenuText ({}, choice);
+
+        if (getWidth() > 0)
+            resized();    // 글이 길어지면 칸도 넓어진다
     }
 
     if (text != videoLabel.getText())

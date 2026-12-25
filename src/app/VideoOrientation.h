@@ -5,8 +5,9 @@
 #include "Session.h"
 #include "Ui.h"
 
-/** 영상 방향(가로 1920×1080, 세로 1080×1920)을 고르는 ▾ 메뉴. [영상 만들기 | 가로 ▾], [● 녹화 | 가로 ▾]가 함께 쓴다.
-    값은 설정 "videoPortrait" 하나다 (반주·녹음, 연습 기록, 악보 화면이 같은 값을 본다). */
+/** 영상의 방향(가로 1920×1080, 세로 1080×1920)과 드럼 그림(2D, 3D)을 고르는 ▾ 메뉴.
+    [영상 만들기 | 가로 ▾], [● 녹화 | 가로 3D ▾]가 함께 쓴다.
+    값은 설정 "videoPortrait"와 "video3d"다 (반주·녹음, 연습 기록, 악보 화면이 같은 값을 본다). */
 namespace videoorientation
 {
 
@@ -15,10 +16,27 @@ inline bool isPortrait (Session& session)
     return static_cast<bool> (session.getSetting ("videoPortrait", false));
 }
 
-/** ▾ 칸의 글: "가로", "세로". */
+/** 드러머의 눈높이에서 본 3D 그림으로 만들지. */
+inline bool is3d (Session& session)
+{
+    return static_cast<bool> (session.getSetting ("video3d", false));
+}
+
 inline juce::String label (bool portrait)
 {
     return portrait ? ko ("세로") : ko ("가로");
+}
+
+/** ▾ 칸의 글: "가로", "세로", "가로 3D", "세로 3D". */
+inline juce::String menuText (Session& session)
+{
+    return label (isPortrait (session)) + (is3d (session) ? " 3D" : "");
+}
+
+/** ▾ 칸의 툴팁. */
+inline juce::String menuTooltip()
+{
+    return ko ("영상 방향 · 2D와 3D");
 }
 
 inline void setPortrait (Session& session, bool portrait)
@@ -32,7 +50,12 @@ inline juce::String sizeText (bool portrait)
     return portrait ? ko ("1080×1920") : ko ("1920×1080");
 }
 
-/** 메뉴: 가로 · 세로 (고른 것에 체크). 고르면 설정에 적고 onChanged를 부른다. */
+inline void set3d (Session& session, bool view3d)
+{
+    session.setSetting ("video3d", view3d);
+}
+
+/** 메뉴: 가로 · 세로, 2D · 3D (고른 것에 체크). 고르면 설정에 적고 onChanged를 부른다. */
 inline juce::PopupMenu makeMenu (Session& session, std::function<void()> onChanged)
 {
     const auto portrait = isPortrait (session);
@@ -45,6 +68,21 @@ inline juce::PopupMenu makeMenu (Session& session, std::function<void()> onChang
         item.setTicked (choice == portrait).setAction ([&session, choice, onChanged]
         {
             setPortrait (session, choice);
+
+            if (onChanged != nullptr)
+                onChanged();
+        });
+        menu.addItem (std::move (item));
+    }
+
+    menu.addSectionHeader (ko ("드럼 그림"));
+
+    for (const auto choice : { false, true })
+    {
+        juce::PopupMenu::Item item (choice ? ko ("3D  드러머 시점 · 오래 걸림") : ko ("2D  위에서 본 그림"));
+        item.setTicked (choice == is3d (session)).setAction ([&session, choice, onChanged]
+        {
+            set3d (session, choice);
 
             if (onChanged != nullptr)
                 onChanged();

@@ -14,14 +14,17 @@
 #include "KitView.h"
 #include "Mp4Writer.h"
 #include "MusicFile.h"
+#include "SceneFrames.h"
 #include "ScoreView.h"
 #include "Text.h"
 #include "Theme.h"
 #include "core/Engine.h"
 #include "core/KeyCode.h"
 #include "core/Mapping.h"
+#include "core/PadKinds.h"
 #include "core/PeakLimiter.h"
 #include "core/Performer.h"
+#include "core/StandardPads.h"
 #include "core/TrackPlayer.h"
 
 namespace
@@ -32,6 +35,8 @@ constexpr int audioBlock = 512;
 constexpr int maxQueuedFrames = 6;                  // 그려 놓고 인코딩을 기다리는 프레임 (1080p 한 장이 8MB)
 constexpr double maxTrackSeconds = 20.0 * 60.0;     // 반주를 여는 것과 같은 한도
 constexpr double maxLengthSeconds = 30.0 * 60.0;
+constexpr float preparedProgress = 0.30f;           // 진행률: 준비가 끝난 때
+constexpr float sceneProgress = 0.05f;              // 진행률: 3D 그림에서 안 움직이는 것을 미리 그리는 몫
 constexpr double drawBudgetMs = 12.0;               // 화면 스레드가 한 번에 그리는 시간. 그 사이사이에 화면이 움직인다
 
 // 영상의 소리는 꼭대기가 이 크기를 넘지 않게 전체를 낮춘다 (-2 dB). AAC로 바꾸면 꼭대기가 1 dB쯤 더 올라가므로 여유를 둔다.
@@ -134,6 +139,8 @@ struct VideoExport::Prepared
     bool footswitch = false;
     double length = 0.0;
 
+    SceneFrames::Request scene;                            // 3D 그림에 넘길 타격과 하이햇, 멈춤 (view3d일 때만 채운다)
+
     std::vector<std::int16_t> audio;                       // 왼쪽, 오른쪽 번갈아
     double worstSyncMs = 0.0;
     double backingSeconds = 0.0;                           // 반주가 흐른 시간 (준비 시간의 무음도 든다)
@@ -144,6 +151,8 @@ struct VideoExport::Prepared
 struct VideoExport::Drawing
 {
     KitView view;
+    std::unique_ptr<SceneFrames> scene;         // 3D 그림. 없으면 view를 그린다
+    std::vector<std::uint8_t> sceneFrame;       // 받아 둔 3D 그림 한 장 (kitCanvas와 같은 크기)
     juce::Image canvas;
     juce::Image kitCanvas;          // canvas에서 드럼 그림이 놓이는 부분 (같은 화소를 가리킨다)
     juce::Rectangle<int> stripArea;
@@ -192,6 +201,7 @@ bool VideoExport::start (const Request& newRequest)
     threadReport.clear();
     drawMilliseconds = 0.0;
     drawingNote.clear();
+    drawingError.clear();
     nextFrame = 0;
     totalFrames = juce::jmax (1, static_cast<int> (std::ceil ((request.endSeconds - request.startSeconds) * request.framesPerSecond)));
     allFramesQueued = false;
@@ -231,12 +241,15 @@ void VideoExport::finish()
     stopTimer();
     stopThread (20000);
 
+    if (drawing != nullptr && drawing->scene != nullptr)
+        drawingNote << fromUtf8 (drawing->scene->describe());
+
     drawing.reset();
     prepared.reset();
     queue.clear();
     spare.clear();
 
-    error = threadError;
+    error = drawingError.isNotEmpty() ? drawingError : threadError;
     report = threadReport;
     report << drawingNote << "drawing " << juce::String (drawMilliseconds / juce::jmax (1, totalFrames), 2) << " ms per frame\n";
 
@@ -418,6 +431,28 @@ juce::String VideoExport::prepare (Prepared& p)
     };
 
     std::vector<RawHit> rawHits, rawChokes;
+
+    // 3D 그림: 어느 발로 밟았는지 가르려고 킥의 키도 본다. 오른발은 로그 전체에서 가장 많이 쓴 킥 키다.
+    // 구간이 시작할 때 손이 이미 움직이고 있게 조금 앞에서 친 것부터 넘긴다.
+    constexpr auto sceneLeadSeconds = 4.0;
+    const auto sceneHitOf = [] (const Line& line, double at)
+    {
+        const auto key = hvd::keyFromName (line.value["key"].toString().toStdString());
+        return hvd::SceneHit { at, line.value["pad"].toString().toStdString(), static_cast<double> (line.value["v"]),
+                               key.has_value() ? static_cast<int> (*key) : -1 };
+    };
+
+    if (request.view3d)
+    {
+        std::vector<hvd::SceneHit> all;
+
+        for (const auto& line : lines)
+            if (line.value["e"].toString() == "hit")
+                all.push_back (sceneHitOf (line, line.t));
+
+        p.scene.rightKickKey = hvd::mostUsedKickKey (all);
+    }
+
     juce::StringArray trackPaths;
     juce::String kitFolder, keymapName;
     std::array<bool, hvd::numKeyCodes> held {};
@@ -466,6 +501,9 @@ juce::String VideoExport::prepare (Prepared& p)
 
         if (event == "hit")
         {
+            if (request.view3d && at > -sceneLeadSeconds)
+                p.scene.hits.push_back (sceneHitOf (line, at));
+
             if (inside)
                 rawHits.push_back ({ at, value["pad"].toString(), static_cast<float> (static_cast<double> (value["v"])) });
         }
@@ -585,6 +623,39 @@ juce::String VideoExport::prepare (Prepared& p)
                         p.chokes.push_back ({ key.seconds, static_cast<int> (action.pad) });
 
     std::stable_sort (p.chokes.begin(), p.chokes.end(), [] (const Choke& a, const Choke& b) { return a.seconds < b.seconds; });
+
+    if (request.view3d)
+    {
+        for (const auto& choke : p.chokes)
+            p.scene.chokes.push_back ({ choke.seconds, p.kit->pads[static_cast<std::size_t> (choke.pad)].id });
+
+        // 하이햇은 페달을 따른다: 누르고 있는 키에 따라 닫힌 하이햇이 어느 패드로 울릴지 본다 (2D 그림과 같다).
+        if (const auto hat = p.kit->findPad (hvd::preferredPadOf (hvd::DrumPart::hihat)); hat >= 0 && p.mapping != nullptr)
+        {
+            std::array<bool, hvd::numKeyCodes> down {};
+            auto shown = -1.0;
+
+            const auto follow = [&] (double seconds)
+            {
+                const auto pad = hvd::padAfterPedals (*p.mapping, down, p.footswitch, static_cast<std::uint16_t> (hat));
+                const auto openness = static_cast<double> (hvd::hihatOpenness (p.kit->pads[pad].id));
+
+                if (openness != shown)
+                    p.scene.hatMoves.push_back ({ seconds, openness });
+
+                shown = openness;
+            };
+
+            follow (-sceneLeadSeconds);
+
+            for (const auto& move : p.keys)
+            {
+                down[move.key] = move.down;
+                follow (move.seconds);
+            }
+        }
+    }
+
     progress.store (0.05f);
 
     if (threadShouldExit())
@@ -787,7 +858,7 @@ juce::String VideoExport::prepare (Prepared& p)
         }
 
         position += count;
-        progress.store (0.10f + 0.20f * static_cast<float> (position) / static_cast<float> (total));
+        progress.store (0.10f + (preparedProgress - 0.10f) * static_cast<float> (position) / static_cast<float> (total));
     }
 
     // 꼭대기가 천장을 넘으면 전체를 그만큼 낮춘다. 넘지 않으면 그대로다.
@@ -829,7 +900,8 @@ juce::String VideoExport::encode()
     settings.height = request.height;
     settings.framesPerSecond = request.framesPerSecond;
     // 1080p 60프레임에 8Mbps (1분에 60MB쯤). 그림이 거의 멈춰 있어 이 정도면 글자와 테두리가 깨끗하다.
-    settings.videoBitsPerSecond = juce::roundToInt (8.0e6 * (request.width * request.height) / (1920.0 * 1080.0)
+    // 3D 그림은 결이 촘촘하고 움직이는 것이 번져 있어 12Mbps.
+    settings.videoBitsPerSecond = juce::roundToInt ((request.view3d ? 12.0e6 : 8.0e6) * (request.width * request.height) / (1920.0 * 1080.0)
                                                     * (request.framesPerSecond >= 60 ? 1.0 : 0.7));
     settings.audioSampleRate = static_cast<int> (audioRate);
 
@@ -889,7 +961,8 @@ juce::String VideoExport::encode()
             spare.push_back (std::move (frame));
         }
 
-        progress.store (0.30f + 0.70f * static_cast<float> (written) / static_cast<float> (juce::jmax (1, totalFrames)));
+        const auto before = request.view3d ? preparedProgress + sceneProgress : preparedProgress;
+        progress.store (before + (1.0f - before) * static_cast<float> (written) / static_cast<float> (juce::jmax (1, totalFrames)));
     }
 
     if (failure.empty() && ! threadShouldExit() && audioWritten < totalAudio)
@@ -931,6 +1004,9 @@ void VideoExport::timerCallback()
             if (static_cast<int> (queue.size()) >= maxQueuedFrames)
                 break;
         }
+
+        if (drawing->scene != nullptr && ! takeSceneFrame())
+            break;
 
         drawFrame (nextFrame++);
 
@@ -1028,9 +1104,16 @@ void VideoExport::beginDrawing()
     if (d.portrait)
         layOutPortrait (d.view);
 
-    const auto content = d.view.getContentBounds().getIntersection (d.view.getLocalBounds().toFloat());
-    drawingNote = "kit drawn at " + juce::String (d.scale, 2) + "x, filling "
-                + juce::String (juce::roundToInt (100.0f * content.getHeight() / static_cast<float> (unitsHigh))) + "% of its height\n";
+    if (request.view3d)
+    {
+        beginScene (request.width, viewPixels);
+    }
+    else
+    {
+        const auto content = d.view.getContentBounds().getIntersection (d.view.getLocalBounds().toFloat());
+        drawingNote = "kit drawn at " + juce::String (d.scale, 2) + "x, filling "
+                    + juce::String (juce::roundToInt (100.0f * content.getHeight() / static_cast<float> (unitsHigh))) + "% of its height\n";
+    }
 
     d.canvas = juce::Image (juce::Image::ARGB, request.width, request.height, true);
     d.kitCanvas = d.canvas.getClippedImage ({ 0, scoreHeight, request.width, viewPixels });
@@ -1051,14 +1134,42 @@ void VideoExport::beginDrawing()
         d.trackTitles.add (request.trackTitle != nullptr ? request.trackTitle (file) : file.getFileNameWithoutExtension());
 }
 
-void VideoExport::drawFrame (int frame)
+void VideoExport::beginScene (int width, int height)
+{
+    auto scene = prepared->scene;
+    scene.settings.width = width;
+    scene.settings.height = height;
+    scene.settings.framesPerSecond = request.framesPerSecond;
+    scene.numFrames = totalFrames;
+    drawing->scene = std::make_unique<SceneFrames> (std::move (scene));
+}
+
+/** 다음 3D 그림을 받아 둔다. 아직이면 false. 그리지 못하게 됐으면 영상 만들기를 그만둔다. */
+bool VideoExport::takeSceneFrame()
+{
+    auto& scene = *drawing->scene;
+
+    if (scene.take (drawing->sceneFrame))
+        return true;
+
+    if (nextFrame == 0)
+        progress.store (preparedProgress + sceneProgress * scene.getPreparation());
+
+    if (const auto failure = scene.getError(); ! failure.empty() && drawingError.isEmpty())
+    {
+        drawingError = ko ("3D 그림을 그리지 못했습니다: ") + fromUtf8 (failure);
+        signalThreadShouldExit();
+        queueSignal.notify_all();
+    }
+
+    return false;
+}
+
+/** 드럼 세트 그림: 이 시각까지 일어난 일을 보인다. */
+void VideoExport::drawKit (double seconds)
 {
     const auto& p = *prepared;
     auto& d = *drawing;
-    const auto& t = ui::theme();
-
-    // 프레임이 보이는 시간의 가운데까지 일어난 일을 그린다.
-    const auto seconds = (static_cast<double> (frame) + 0.5) / request.framesPerSecond;
 
     // 1. 페달: 누르고 있는 키에 따라 하이햇의 모양과 이름이 바뀐다. 타격을 밝히기 전에 정해 둔다 (연주 화면과 같은 순서).
     while (d.nextKey < p.keys.size() && p.keys[d.nextKey].seconds <= seconds)
@@ -1097,8 +1208,34 @@ void VideoExport::drawFrame (int frame)
         d.view.fade();
 
     d.view.renderTo (d.kitCanvas, d.scale);
+}
 
-    // 3-1. 악보: 지금 줄이 맨 위에 오게 넘기고 재생선을 그린다. 줄들은 넘어갈 때만 다시 그려 두고, 프레임마다 그 그림에 재생선만 얹는다.
+void VideoExport::drawFrame (int frame)
+{
+    const auto& p = *prepared;
+    auto& d = *drawing;
+    const auto& t = ui::theme();
+
+    // 프레임이 보이는 시간의 가운데까지 일어난 일을 그린다.
+    const auto seconds = (static_cast<double> (frame) + 0.5) / request.framesPerSecond;
+
+    if (d.scene != nullptr)
+    {
+        // 3D: 이 프레임은 이미 그려져 있다.
+        const juce::Image::BitmapData target (d.kitCanvas, juce::Image::BitmapData::writeOnly);
+        const auto rowBytes = static_cast<std::size_t> (target.width) * 4;
+
+        for (int y = 0; y < target.height; ++y)
+            std::memcpy (target.getLinePointer (y), d.sceneFrame.data() + static_cast<std::size_t> (y) * rowBytes, rowBytes);
+
+        d.scene->giveBack (std::move (d.sceneFrame));
+    }
+    else
+    {
+        drawKit (seconds);
+    }
+
+    // 악보: 지금 줄이 맨 위에 오게 넘기고 재생선을 그린다. 줄들은 넘어갈 때만 다시 그려 두고, 프레임마다 그 그림에 재생선만 얹는다.
     if (d.score != nullptr)
     {
         d.score->setPlayhead (request.score->tickOfSeconds (request.scoreSecondsAtStart + seconds), true);
@@ -1134,7 +1271,7 @@ void VideoExport::drawFrame (int frame)
         }
     }
 
-    // 4. 아래 줄: 곡 이름, 진행 막대, 시간. 달라졌을 때만 다시 그린다.
+    // 아래 줄: 곡 이름, 진행 막대, 시간. 달라졌을 때만 다시 그린다.
     while (d.nextTransport < p.transport.size() && p.transport[d.nextTransport].seconds <= seconds)
         d.state = p.transport[d.nextTransport++];
 
@@ -1211,7 +1348,7 @@ void VideoExport::drawFrame (int frame)
         g.fillRoundedRectangle (barArea.withWidth (juce::jmax (barHeight, filled)).toFloat(), radius);
     }
 
-    // 5. 화소를 복사해 인코딩 스레드로 넘긴다.
+    // 화소를 복사해 인코딩 스레드로 넘긴다.
     std::vector<std::uint8_t> pixels;
 
     {

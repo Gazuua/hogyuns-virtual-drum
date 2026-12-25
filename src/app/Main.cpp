@@ -118,7 +118,7 @@ void DrumApplication::initialise (const juce::String&)
         return;
     }
 
-    // --scorevideo <보고서> --out <MP4> [--score <demo|악보 파일>] [--track <곡>] [--bars <첫 마디>-<끝 마디>] [--portrait]:
+    // --scorevideo <보고서> --out <MP4> [--score <demo|악보 파일>] [--track <곡>] [--bars <첫 마디>-<끝 마디>] [--portrait] [--3d]:
     // 악보를 영상으로 만든다 (악보 화면의 [영상 만들기]와 같은 길: 드럼이 악보대로 치고 그림 위쪽에 악보가 지나간다).
     // --score를 주지 않으면 보기 악보이고 --track의 곡에 이어진다. 마디는 1부터, 주지 않으면 전체. 사용자의 악보 폴더는 읽지 않는다.
     if (const auto index = args.indexOf ("--scorevideo"); index >= 0)
@@ -129,7 +129,7 @@ void DrumApplication::initialise (const juce::String&)
         const auto lastBar = bars.size() > 1 ? bars[1].getIntValue() : 0;
 
         makeScoreVideo (args[index + 1], resolvePath (valueOf ("--out")), valueOf ("--score"), resolvePath (valueOf ("--track")),
-                        firstBar - 1, lastBar >= firstBar ? lastBar - firstBar + 1 : 0, args.contains ("--portrait"));
+                        firstBar - 1, lastBar >= firstBar ? lastBar - firstBar + 1 : 0, args.contains ("--portrait"), args.contains ("--3d"));
         return;
     }
 
@@ -143,7 +143,7 @@ void DrumApplication::initialise (const juce::String&)
         return;
     }
 
-    // --video <보고서> --out <MP4> [--log <연주 로그>] [--take <번호>] [--from <초>] [--to <초>] [--size <가로x세로>] [--fps <30|60>]:
+    // --video <보고서> --out <MP4> [--log <연주 로그>] [--take <번호>] [--from <초>] [--to <초>] [--size <가로x세로>] [--fps <30|60>] [--3d]:
     // 연주 로그의 한 구간을 영상으로 만든다 (VideoExport.h). --take는 그 로그에서 곡에 맞춰 친 연주의 번호(1부터, 오래된 것부터),
     // --from과 --to는 로그의 시각(t)이다. 로그를 주지 않으면 가장 최근 것.
     if (const auto index = args.indexOf ("--video"); index >= 0)
@@ -202,6 +202,8 @@ void DrumApplication::initialise (const juce::String&)
 
         if (valueOf ("--fps").isNotEmpty())
             request.framesPerSecond = valueOf ("--fps").getIntValue();
+
+        request.view3d = args.contains ("--3d");
 
         if (valueOf ("--take").isNotEmpty())
         {
@@ -266,8 +268,8 @@ void DrumApplication::initialise (const juce::String&)
             return;
         }
 
-        // 인코더가 멈추면 창 없는 프로세스가 영영 남지 않게, 구간 길이에 맞춘 시간 제한을 둔다 (보통은 구간의 3분의 1쯤 걸린다).
-        const auto limitSeconds = 120.0 + 3.0 * juce::jmax (0.0, request.endSeconds - request.startSeconds);
+        // 인코더가 멈추면 창 없는 프로세스가 영영 남지 않게, 구간 길이에 맞춘 시간 제한을 둔다 (보통은 구간의 3분의 1쯤, 3D는 구간의 몇 배 걸린다).
+        const auto limitSeconds = 120.0 + (request.view3d ? 15.0 : 3.0) * juce::jmax (0.0, request.endSeconds - request.startSeconds);
 
         juce::Timer::callAfterDelay (juce::roundToInt (limitSeconds * 1000.0), [this, reportPath, note, limitSeconds]
         {
@@ -326,6 +328,7 @@ void DrumApplication::initialise (const juce::String&)
     // pedal(풋스위치를 등록해 둔 모습. 설정은 남지 않는다),
     // 악보 화면의 bars(다섯째 · 여섯째 마디를 고름), uncertain(첫 애매한 음표를 짚음), tempofix([박자 고치기] 작은 창), record(받아 적는 중),
     // 연주 화면의 collapsed([악보] 끔: 보면대가 머리줄만), playing(반주 틀기), recording(받아 적기 시작).
+    // video3d는 영상의 드럼 그림을 3D로 고른 모습이다 ([영상 만들기 | 가로 3D ▾]).
     // --page components는 무대 2 부품 모음이다 (세션 없이 그린다).
     // --score <demo|악보 파일>은 그 악보를 고른다. demo는 보기 악보이고 --track의 곡에 이어진다. 악보 파일은 사본을 쓰고,
     // --track을 주지 않으면 그 악보의 곡을 연다. 주지 않으면 악보가 없는 화면이다 (사용자의 악보 폴더는 읽지 않는다).

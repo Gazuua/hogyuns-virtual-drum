@@ -133,7 +133,9 @@ void SplitButton::setMenuHidden (bool shouldHide)
 void SplitButton::resized()
 {
     auto area = getLocalBounds();
-    const auto menuWidth = juce::jmin (menuPart.getIdealWidth(), area.getWidth() / 2);
+    // 좁으면 절반까지. 본 칸이 짧으면(녹화) 그 글이 들어가고 남는 만큼 더 쓴다.
+    const auto room = juce::jmax (area.getWidth() / 2, area.getWidth() - idealButtonWidth (mainPart));
+    const auto menuWidth = juce::jmin (menuPart.getIdealWidth(), room);
     menuPart.setBounds (area.removeFromRight (menuWidth));
     mainPart.setBounds (menuHidden ? getLocalBounds() : area);
 }

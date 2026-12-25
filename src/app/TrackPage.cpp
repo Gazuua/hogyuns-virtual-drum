@@ -193,7 +193,7 @@ TrackPage::TrackPage (Session& sessionToUse)
     recordButton.setTooltip (ko ("드럼 소리를 WAV로 저장 · 메트로놈은 빠짐"));
     videoButton.onClick = [this] { toggleVideo(); };
     videoButton.onMenu = [this] { videoorientation::showMenu (session, *videoButton.getMenuTarget(), [this] { refresh(); }); };
-    videoButton.setTooltips (ko ("지금부터 친 것을 MP4로 · 이미 친 연주는 연습 기록에서"), ko ("영상 방향"));
+    videoButton.setTooltips (ko ("지금부터 친 것을 MP4로 · 이미 친 연주는 연습 기록에서"), videoorientation::menuTooltip());
     addAndMakeVisible (videoButton);
     ui::setupButton (*this, recordFolderButton, ko ("폴더 열기"), [this]
     {
@@ -511,8 +511,7 @@ void TrackPage::refresh()
     videoButton.setText (marking ? ko ("정지") : cancelling ? ko ("취소") : ko ("녹화"));
     videoButton.setKind (cancelling ? ui::ButtonKind::secondary : ui::ButtonKind::record);
     videoButton.getMainButton().setToggleState (marking, juce::dontSendNotification);
-    shownPortrait = videoorientation::isPortrait (session);
-    videoButton.setMenuText ({}, videoorientation::label (shownPortrait));
+    showVideoChoice();
 
     const auto takeRecording = session.isTakeRecording();
     const auto takePlaying = session.isTakePlaying();
@@ -644,6 +643,19 @@ void TrackPage::filesDropped (const juce::StringArray& files, int, int)
         refresh();
 }
 
+void TrackPage::showVideoChoice()
+{
+    shownPortrait = videoorientation::isPortrait (session);
+
+    if (const auto text = videoorientation::menuText (session); text != videoButton.getMenuValue())
+    {
+        videoButton.setMenuText ({}, text);
+
+        if (getWidth() > 0)
+            resized();    // 글이 길어지면 칸도 넓어진다
+    }
+}
+
 void TrackPage::setVideoPortrait (bool portrait)
 {
     videoorientation::setPortrait (session, portrait);
@@ -719,12 +731,8 @@ void TrackPage::tick()
     auto& track = session.getTrack();
     bar.update (session);
 
-    // 영상 방향은 연습 기록 · 악보 화면에도 있다. 거기서 바꾼 것을 화면에 들어오자마자 따라간다.
-    if (videoorientation::isPortrait (session) != shownPortrait)
-    {
-        shownPortrait = ! shownPortrait;
-        videoButton.setMenuText ({}, videoorientation::label (shownPortrait));
-    }
+    // 영상 방향과 2D · 3D는 연습 기록 · 악보 화면에도 있다. 거기서 바꾼 것을 화면에 들어오자마자 따라간다.
+    showVideoChoice();
 
     if (++tickCount % 6 != 0)
         return;

@@ -116,6 +116,11 @@ int hvd::runCoreTests (std::string& log)
         testSpeedTrainer,
         testLoudness,
         testLayerSteps,
+        testDrumScene,
+        testSceneTargets,
+        testDrummerFeet,
+        testDrummerHands,
+        testDrummerCymbals,
     };
 
     for (auto& entry : allTests)

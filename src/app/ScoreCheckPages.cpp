@@ -960,6 +960,17 @@ void checkScorePages (ScoreCheckContext& context)
                 session.setSetting ("videoPortrait", portraitBefore);
                 page.updateButtonsForCheck();
                 expect (portrait && landscape, "the menu beside [make a video] chooses portrait or landscape");
+
+                // 같은 메뉴에서 2D · 3D도 고른다 (설정의 video3d).
+                const auto viewBefore = static_cast<bool> (session.getSetting ("video3d", false));
+                menuItem (page.makeVideoMenu(), "3D", true);
+                const auto deep = static_cast<bool> (session.getSetting ("video3d", false)) && menuItem (page.makeVideoMenu(), "3D", false) == 1
+                               && menuItem (page.makeVideoMenu(), "2D", false) == 0;
+                menuItem (page.makeVideoMenu(), "2D", true);
+                const auto flat = ! static_cast<bool> (session.getSetting ("video3d", false)) && menuItem (page.makeVideoMenu(), "2D", false) == 1;
+                session.setSetting ("video3d", viewBefore);
+                page.updateButtonsForCheck();
+                expect (deep && flat, "and the flat or the 3D drums");
             }
 
             // 악보에 더하며 받아 적는 동안: [자동연주 | 악기]는 ▶ 없이 켜진 목록 한 덩어리.

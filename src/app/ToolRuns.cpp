@@ -151,7 +151,7 @@ void DrumApplication::saveGalleryScreenshot (const juce::String& path)
 }
 
 void DrumApplication::makeScoreVideo (const juce::String& reportPath, const juce::File& output, const juce::String& scoreArgument, const juce::File& trackFile,
-                                      int firstBar, int numBars, bool portrait)
+                                      int firstBar, int numBars, bool portrait, bool view3d)
 {
     auto options = headlessOptions();
     screenshotScores = juce::File::getSpecialLocation (juce::File::tempDirectory)
@@ -162,6 +162,7 @@ void DrumApplication::makeScoreVideo (const juce::String& reportPath, const juce
     auto& session = headless->getSession();
     session.getAudio().setOutputMuted (true);
     session.setSetting ("videoPortrait", portrait);
+    session.setSetting ("video3d", view3d);
 
     hvd::Score score;
     juce::String failure;
@@ -326,6 +327,8 @@ void DrumApplication::applyScreenshotStates (int pageIndex)
             done = press (ko ("배치 편집")) || press (ko ("편집"));    // 연주 화면의 배치 편집, 악보 화면의 편집
         else if (state == "collapsed")
             done = (session.setSetting ("playScore", false), true);    // 연주 화면의 [악보]를 끈다 (보면대가 머리줄만 남게 접힌다)
+        else if (state == "video3d")
+            done = (session.setSetting ("video3d", true), true);    // 영상의 드럼 그림을 3D로 고른 모습 ([영상 만들기 | 가로 3D ▾])
         else if (state == "playing")
             done = session.getTrack().getLength() > 0.0 && (session.getTrack().setPlaying (true), true);    // 반주를 튼다 (반주 줄의 재생 중 모양)
         else if (state == "recording")

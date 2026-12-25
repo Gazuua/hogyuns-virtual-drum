@@ -141,6 +141,7 @@ void DrumApplication::runSelfTest (const juce::String& reportPath, bool pretendN
     test->ok = checkBackingLibrary (test->temp, test->report) && test->ok;
     test->ok = checkDrumless (test->temp, test->report) && test->ok;
     test->ok = checkTrackWaveform (test->temp, test->report) && test->ok;
+    test->ok = checkSceneFrames (test->report) && test->ok;
     test->ok = checkScores (test->temp, test->report) && test->ok;
 
     // 4. 실제 화면 구성 요소로 킷, 키 배열, 오디오 장치를 연다
@@ -639,6 +640,10 @@ void DrumApplication::checkPortraitToggles (SelfTest& test)
     test.expect (practicePage->showsVideoPortrait() == ! before, "the practice page follows a portrait change made on the track page");
 
     // ▾ 칸의 글도 바뀐다 ("가로" → "세로")
+    const auto view3dBefore = session.getSetting ("video3d", false);
+    session.setSetting ("video3d", false);
+    trackPage->tick();
+    practicePage->tick();
     const auto labelOf = [] (bool portrait) { return portrait ? ko ("세로") : ko ("가로"); };
     test.expect (trackPage->getVideoMenuText() == labelOf (! before) && practicePage->getVideoMenuText() == labelOf (! before),
                  "both menu parts read the chosen orientation");
@@ -649,7 +654,15 @@ void DrumApplication::checkPortraitToggles (SelfTest& test)
     test.expect (trackPage->showsVideoPortrait() == before && trackPage->getVideoMenuText() == labelOf (before),
                  "the track page follows a portrait change made on the practice page");
 
+    // 2D · 3D도 같은 칸에 보인다.
+    session.setSetting ("video3d", true);
+    trackPage->tick();
+    practicePage->tick();
+    test.expect (trackPage->getVideoMenuText() == labelOf (before) + " 3D" && practicePage->getVideoMenuText() == labelOf (before) + " 3D",
+                 "both menu parts tell the 3D drums");
+
     session.setSetting ("videoPortrait", before);    // 검사가 바꾼 설정을 되돌린다
+    session.setSetting ("video3d", view3dBefore);
 
     // 반주 · 녹음 화면: MIDI 기록 칸은 기본 접힘(머리만), 펼치면 버튼이 보인다 (기록하거나 다시 듣는 동안에는 늘 펼친다).
     // 박자 연습 칸은 아직 친 것이 없고 메트로놈이 꺼져 있으면 [메트로놈 켜기]를 둔다.
@@ -716,10 +729,18 @@ void DrumApplication::waitForVideo (const std::shared_ptr<SelfTest>& test, const
             stream.read (head, 8);
 
         const char* const names[] = { "video export finished", "portrait video export finished", "video of an old log finished",
-                                      "video of a new log finished", "video of a score finished" };
+                                      "video of a new log finished", "video of a score finished", "3D video finished" };
+        if (stage == 5 && session.didVideoFail() && session.getVideoMessage().contains ("OpenGL 4.3"))
+        {
+            session.setSetting ("video3d", test->view3dBefore);
+            test->report << "3D video skipped: " << session.getVideoMessage() << "\n";
+            finishSelfTest (test);
+            return;
+        }
+
         test->report << "video: " << (session.didVideoFail() ? session.getVideoMessage() : juce::String ("made")) << ", "
                      << videoFile.getSize() / 1024 << " KB\n";
-        test->expect (! session.didVideoFail() && session.getVideoMessage().isNotEmpty(), names[juce::jlimit (0, 4, stage)]);
+        test->expect (! session.didVideoFail() && session.getVideoMessage().isNotEmpty(), names[juce::jlimit (0, 5, stage)]);
         test->expect (videoFile.getSize() > 20 * 1024 && juce::String (head + 4, 4) == "ftyp", "the video is an MP4 file");
 
         // 드럼 그림은 화면 배율처럼 키워 그린다 (이름표가 영상 크기에 맞게 커진다). 세로 영상은 드럼이 높이의 38% 넘게 찬다
@@ -835,6 +856,25 @@ void DrumApplication::waitForVideo (const std::shared_ptr<SelfTest>& test, const
             // 이 실행이 쓴 파일만 본다 (다른 실행이 같은 때에 영상을 만들고 있을 수 있다).
             test->expect (session.getScoreVideoLog() != juce::File() && ! session.getScoreVideoLog().existsAsFile(),
                           "the notes written out for the video are cleaned up");
+
+            // 첫 연주를 드러머 시점의 3D 그림으로 1초. 그래픽 카드가 그리지 못하는 PC에서는 그 까닭을 적고 넘어간다.
+            const auto clip = test->temp.getChildFile ("take-3d.mp4");
+            test->view3dBefore = session.getSetting ("video3d", false);
+            session.setSetting ("video3d", true);
+            test->expect (session.startVideo (session.getPlayLogFile(), test->videoStart, test->videoStart + 1.0, "selftest", clip).isEmpty(),
+                          "3D video export started");
+            waitForVideo (test, clip, 5);
+            return;
+        }
+
+        if (stage == 5)
+        {
+            session.setSetting ("video3d", test->view3dBefore);
+            const auto videoReport = session.getVideoReport();
+            const auto strokesOf = [&videoReport] (const char* limb) { return videoReport.fromFirstOccurrenceOf (limb, false, false).getIntValue(); };
+            const auto strokes = strokesOf ("left hand ") + strokesOf ("right hand ") + strokesOf ("left foot ") + strokesOf ("right foot ");
+            test->report << videoReport.fromFirstOccurrenceOf ("encoded in ", true, false);
+            test->expect (strokes > 0 && videoReport.contains ("frames 60 of 60"), "the drummer of the 3D video plays the hits of the log");
         }
 
         finishSelfTest (test);

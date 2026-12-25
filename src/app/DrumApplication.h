@@ -121,6 +121,7 @@ private:
         int hitsBeforeSong = 0;
         double videoStart = 0.0;               // 영상으로 만들어 보는 구간의 시작 (로그의 시각)
         juce::var portraitBefore;              // 세로 영상 설정의 원래 값
+        juce::var view3dBefore;                // 3D 영상 설정의 원래 값
         std::unique_ptr<SessionLog> earlyLog;  // 파일이 생기기 전에 튼 반주를 보는 따로 된 로그
         std::vector<std::pair<juce::File, juce::String>> untouched;    // 검사가 바꾸면 안 되는 사용자 파일과 처음 내용
         double trackStartMs = 0.0;             // 반주를 튼 때 (반 속도 검사가 실제로 흐른 시간으로 잰다)
@@ -161,7 +162,8 @@ private:
     void checkPortraitToggles (SelfTest& test);
 
     /** 영상이 다 만들어지면 파일을 확인하고, 다음 영상을 만들거나 검사를 맺는다.
-        stage 0: 첫 연주, 1: 같은 구간을 세로로, 2와 3: 곡을 틀어 둔 채 처음 친 옛 로그와 새 로그 */
+        stage 0: 첫 연주, 1: 같은 구간을 세로로, 2와 3: 곡을 틀어 둔 채 처음 친 옛 로그와 새 로그,
+        4: 악보, 5: 첫 연주를 3D로 */
     void waitForVideo (const std::shared_ptr<SelfTest>& test, const juce::File& videoFile, int stage);
 
     void finishSelfTest (const std::shared_ptr<SelfTest>& test);
@@ -213,7 +215,7 @@ private:
 
     /** --scorevideo: 창 없이 세션을 열어 악보 하나를 영상으로 만들고 끝낸다. 악보는 임시 폴더에 둔다. */
     void makeScoreVideo (const juce::String& reportPath, const juce::File& output, const juce::String& scoreArgument, const juce::File& trackFile,
-                         int firstBar, int numBars, bool portrait);
+                         int firstBar, int numBars, bool portrait, bool view3d);
 
     void waitForScoreVideo (const juce::String& reportPath, double startedAt);
 

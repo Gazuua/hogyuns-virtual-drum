@@ -48,6 +48,9 @@ bool checkBackingLibrary (const juce::File& temp, juce::String& report);
 bool checkDrumless (const juce::File& temp, juce::String& report);
 bool checkTrackWaveform (const juce::File& temp, juce::String& report);
 
+// 영상의 3D 드럼 그림 (SceneCheck.cpp)
+bool checkSceneFrames (juce::String& report);
+
 // 연습 기록과 연주 로그 (LogCheck.cpp)
 bool checkPracticeLog (const juce::File& folder, const juce::File& song, const hvd::TempoMap& grid, double songLength, juce::String& report);
 bool checkPracticeLogGenerated (const juce::File& folder, const juce::File& song, const hvd::TempoMap& grid, double songLength, juce::String& report);

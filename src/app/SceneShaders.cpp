@@ -1,0 +1,877 @@
+#include "SceneShaders.h"
+
+namespace sceneshaders
+{
+
+namespace
+{
+
+const char* const version = "#version 430 core\n";
+
+//==============================================================================
+// 난수와 무늬
+const char* const noise = R"glsl(
+const float PI = 3.14159265;
+
+// 0에서 1로 부드럽게. from이 to보다 커도 된다 (smoothstep은 그때의 결과를 정해 두지 않았다).
+float ramp (float from, float to, float x)    { float t = clamp ((x - from) / (to - from), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+vec2 ramp (vec2 from, vec2 to, vec2 x)        { return vec2 (ramp (from.x, to.x, x.x), ramp (from.y, to.y, x.y)); }
+
+uint hash (uint v)
+{
+    uint s = v * 747796405u + 2891336453u;
+    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+
+float unit (uint v)                           { return float (v) * 2.3283064e-10; }
+
+float cell (vec2 p)
+{
+    uvec2 q = uvec2 (ivec2 (floor (p)) + 32768);
+    return unit (hash (q.x + hash (q.y)));
+}
+
+float grain (vec2 p)
+{
+    vec2 i = floor (p), f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return mix (mix (cell (i), cell (i + vec2 (1, 0)), f.x), mix (cell (i + vec2 (0, 1)), cell (i + vec2 (1, 1)), f.x), f.y);
+}
+
+float cloud (vec2 p)                          { return grain (p) * 0.55 + grain (p * 2.03 + 7.0) * 0.28 + grain (p * 4.1 + 3.0) * 0.17; }
+)glsl";
+
+//==============================================================================
+// 조명과 그림자. 한 프레임을 여러 번 그리며 조명 안의 자리를 조금씩 옮겨 그림자의 가장자리를 부드럽게 한다.
+const char* const lights = R"glsl(
+const int numLights = 6;
+uniform vec3 lightPosition[numLights];
+uniform vec3 lightDirection[numLights];
+uniform vec3 lightColour[numLights];
+uniform vec2 lightCone[numLights];            // 다 밝은 각도와 끝나는 각도의 코사인
+uniform mat4 lightMatrix[numLights];
+
+float lightDistance (float depth)             { return 12.0 / (12.0 - depth * 11.0); }
+
+bool lightSpace (int i, vec3 p, out vec3 q)
+{
+    vec4 c = lightMatrix[i] * vec4 (p, 1.0);
+    q = c.xyz / c.w * 0.5 + 0.5;
+    return q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0;
+}
+
+float shadowDepth (sampler2DArray map, vec2 at, int layer, int size, vec2 jitter)
+{
+    ivec2 t = clamp (ivec2 (at * float (size) + jitter), ivec2 (0), ivec2 (size - 1));
+    return lightDistance (texelFetch (map, ivec3 (t, layer), 0).r);
+}
+)glsl";
+
+//==============================================================================
+const char* const surfaceInputs = R"glsl(
+in vec3 position, meshNormal, meshTangent, local, restPosition;
+flat in vec2 tag;                             // 재질, 물건 번호
+
+uniform vec3 eye;
+uniform int pass;                             // 몇 번째로 겹쳐 그리는지
+uniform sampler2DArray fixedShadow;           // 안 움직이는 것의 그림자
+uniform sampler2DArray movingShadow;          // 움직이는 것의 그림자
+uniform int shadowSet;                        // fixedShadow에서 이번에 쓸 여섯 장의 번호
+
+uniform vec4 cylinderTop[NUM_CYLINDERS];      // 윗면의 가운데, 반지름
+uniform vec4 cylinderAxis[NUM_CYLINDERS];     // 윗면 쪽 축, 깊이
+uniform vec4 discCentre[NUM_DISCS];           // 가운데, 반지름
+uniform vec4 discNormal[NUM_DISCS];           // 법선, 물건 번호
+
+uint seed;
+vec2 shadowJitter;
+
+float random()                                { seed = hash (seed); return unit (seed); }
+
+// 겹쳐 그릴수록 고르게 퍼지는 수열
+vec2 spread (uint kind)
+{
+    vec2 moved = float (pass) * vec2 (0.7548776662, 0.5698402910);
+#ifdef MOVING_PARTS
+    // 프레임마다 적게 겹치므로 화소마다 다르게 하지 않는다. 그러면 지글거린다.
+    return fract (vec2 (0.5) + moved + float (kind) * vec2 (0.37, 0.61));
+#else
+    uvec2 q = uvec2 (gl_FragCoord.xy);
+    uint h = hash (q.x + hash (q.y + hash (kind)));
+    return fract (vec2 (unit (h), unit (hash (h))) + moved);
+#endif
+}
+
+float shadow (int i, vec3 p)
+{
+    vec3 q;
+
+    if (! lightSpace (i, p, q))
+        return 0.0;
+
+    float depth = lightDistance (q.z);
+#ifdef MOVING_PARTS
+    if (depth > shadowDepth (fixedShadow, q.xy, shadowSet * numLights + i, 1024, shadowJitter * 0.7) + 0.008)
+        return 0.0;
+
+    return depth < shadowDepth (movingShadow, q.xy, i, 2048, shadowJitter) + 0.0045 ? 1.0 : 0.0;
+#else
+    return depth < shadowDepth (fixedShadow, q.xy, i, 2048, shadowJitter) + 0.0045 ? 1.0 : 0.0;
+#endif
+}
+
+// 이 자리에 오는 빛. toLight는 조명 쪽 방향
+vec3 lightAt (int i, vec3 p, out vec3 toLight)
+{
+    toLight = lightPosition[i] - p;
+    float d2 = dot (toLight, toLight);
+    toLight /= sqrt (d2);
+    return lightColour[i] * ramp (lightCone[i].y, lightCone[i].x, dot (-toLight, lightDirection[i])) / d2;
+}
+
+bool isDark (vec3 c)                          { return c.x + c.y + c.z < 1e-4; }
+)glsl";
+
+//==============================================================================
+// 무대: 둘레의 조명과 연무, 바닥
+const char* const stage = R"glsl(
+float panel (vec2 p, vec2 centre, vec2 size, float soft)
+{
+    vec2 d = ramp (size + soft, size - soft, abs (p - centre));
+    return d.x * d.y;
+}
+
+// 그 방향으로 보이는 무대의 둘레. 천장에 긴 조명들이 있다.
+vec3 surroundings (vec3 d)
+{
+    float up = d.y, around = atan (d.x, d.z);
+    vec3 c = vec3 (0.010, 0.011, 0.015);
+
+    // 객석 쪽의 붉은 빛
+    c += vec3 (0.105, 0.046, 0.018) * ramp (0.0, 1.0, -d.z) * exp (-max (up - 0.06, 0.0) * 6.0) * ramp (-0.10, 0.06, up);
+
+    // 드러머 뒤쪽의 세로 조명 셋과 넓은 빛
+    float band = ramp (-0.06, 0.02, up) * ramp (0.62, 0.50, up);
+    c += band * (vec3 (1.0, 0.90, 0.78) * 9.0 * ramp (0.055, 0.035, abs (around + 0.62))
+               + vec3 (0.80, 0.90, 1.0) * 7.0 * ramp (0.045, 0.028, abs (around - 0.42))
+               + vec3 (1.0, 0.90, 0.78) * 7.0 * ramp (0.06, 0.04, abs (around - 1.25)));
+    c += vec3 (0.42, 0.46, 0.56) * 0.75 * ramp (0.25, 0.9, d.z) * ramp (-0.05, 0.18, up) * ramp (0.75, 0.35, up)
+       * (0.35 + 0.65 * ramp (0.25, 0.0, abs (fract (around * 1.6 + 0.2) - 0.5) - 0.12));
+    c += vec3 (0.020, 0.026, 0.040) * ramp (-0.2, 0.9, up);
+
+    if (up > 0.04)
+    {
+        vec2 p = d.xz / up * 3.4;    // 천장에 닿는 자리
+        c += vec3 (1.0, 0.84, 0.66) * 4.2 * panel (p, vec2 (-0.9, -1.9), vec2 (1.0, 0.16), 0.05);
+        c += vec3 (1.0, 0.84, 0.66) * 4.2 * panel (p, vec2 (2.0, -3.1), vec2 (1.3, 0.20), 0.07);
+        c += vec3 (1.0, 0.50, 0.18) * 4.5 * panel (p, vec2 (-3.0, -5.2), vec2 (1.6, 0.35), 0.10);
+        c += vec3 (1.0, 0.78, 0.55) * 3.2 * panel (p, vec2 (1.5, -7.5), vec2 (2.6, 0.55), 0.20);
+        c += vec3 (1.0, 0.42, 0.14) * 4.0 * panel (p, vec2 (7.5, -7.5), vec2 (2.4, 0.8), 0.25);
+        c += vec3 (1.0, 0.70, 0.42) * 3.0 * panel (p, vec2 (-7.0, -11.0), vec2 (3.5, 1.2), 0.4);
+        c += vec3 (0.62, 0.76, 1.0) * 3.6 * panel (p, vec2 (-3.4, 0.6), vec2 (0.22, 1.6), 0.06);
+        c += vec3 (0.62, 0.76, 1.0) * 3.0 * panel (p, vec2 (4.4, 0.2), vec2 (0.25, 1.8), 0.07);
+        c += vec3 (1.0, 0.9, 0.8) * 2.4 * panel (p, vec2 (0.0, 2.6), vec2 (1.6, 0.2), 0.06);
+    }
+
+    return c;
+}
+
+vec3 floorColour (vec3 p, out float roughness)
+{
+    vec2 q = p.xz, size = vec2 (1.72, 1.28), a = abs (q - vec2 (0.18, -0.22));
+
+    if (a.x <= size.x && a.y <= size.y)
+    {
+        // 드럼 밑의 러그: 테두리 줄 둘과 옅은 마름모
+        roughness = 0.95;
+        float weave = 0.80 + 0.35 * (sin (q.x * 1500.0) * sin (q.y * 1500.0)) * 0.5 + 0.35 * (cloud (q * 28.0) - 0.5);
+        float edge = min (size.x - a.x, size.y - a.y);
+        float lines = ramp (0.004, 0.0, abs (edge - 0.115) - 0.011) + 0.65 * ramp (0.004, 0.0, abs (edge - 0.165) - 0.0045);
+        vec2 g = abs (fract (q * 3.2) - 0.5);
+        float diamonds = ramp (0.03, 0.0, abs (g.x + g.y - 0.5) - 0.012) * step (0.22, edge);
+
+        vec3 k = mix (vec3 (0.060, 0.052, 0.047), vec3 (0.105, 0.080, 0.058), diamonds * 0.55);
+        k = mix (k, vec3 (0.62, 0.24, 0.045), clamp (lines, 0.0, 1.0) * 0.8);
+        return k * mix (0.55, 1.0, ramp (0.0, 0.02, edge)) * weave;
+    }
+
+    // 무대의 마루
+    roughness = 0.38;
+    float b = q.x / 0.14, board = floor (b);
+    float g = cloud (vec2 (q.x * 60.0, q.y * 3.0 + board * 17.0));
+    vec3 k = mix (vec3 (0.050, 0.034, 0.024), vec3 (0.105, 0.070, 0.045), g) * (0.75 + 0.5 * cell (vec2 (board, 3.0)));
+    return k * ramp (0.5, 0.485, abs (fract (b) - 0.5));
+}
+
+// 광선 하나가 가져오는 빛. 드럼 세트를 원통과 원판으로 어림한다.
+vec3 trace (vec3 from, vec3 ray, float self)
+{
+    const int nothing = 0, ground = 1, headOfDrum = 2, shell = 3, cymbal = 4;
+    float t = 1e9;
+    vec3 n = vec3 (0, 1, 0), albedo = vec3 (0);
+    int found = nothing;
+
+    if (ray.y < -1e-3)
+    {
+        float h = -from.y / ray.y;
+
+        if (h > 1e-3)
+        {
+            t = h;
+            found = ground;
+        }
+    }
+
+    for (int i = 0; i < NUM_CYLINDERS; i++)
+    {
+        vec3 axis = cylinderAxis[i].xyz, o = from - cylinderTop[i].xyz;
+        float radius = cylinderTop[i].w, depth = cylinderAxis[i].w;
+        float da = dot (ray, axis), oa = dot (o, axis);
+        vec3 u = ray - axis * da, w = o - axis * oa;
+        float A = dot (u, u), B = dot (u, w), C = dot (w, w) - radius * radius;
+
+        if (abs (da) > 1e-4)
+            for (int k = 0; k < 2; k++)
+            {
+                float h = ((k == 0 ? 0.0 : -depth) - oa) / da;
+                vec3 q = w + u * h;
+
+                if (h > 1e-3 && h < t && dot (q, q) < radius * radius)
+                {
+                    t = h;
+                    n = k == 0 ? axis : -axis;
+                    albedo = vec3 (0.72, 0.70, 0.65);
+                    found = headOfDrum;
+                }
+            }
+
+        float D = B * B - A * C;
+
+        if (D > 0.0 && A > 1e-6)
+        {
+            float h = (-B - sqrt (D)) / A, y = oa + da * h;
+
+            if (h > 1e-3 && h < t && y < 0.0 && y > -depth)
+            {
+                t = h;
+                n = (w + u * h) / radius;
+                albedo = vec3 (0.36, 0.035, 0.045);
+                found = shell;
+            }
+        }
+    }
+
+    for (int i = 0; i < NUM_DISCS; i++)
+    {
+        float dn = dot (ray, discNormal[i].xyz);
+
+        if (abs (discNormal[i].w - self) < 0.5 || abs (dn) < 1e-4)
+            continue;
+
+        float h = dot (discCentre[i].xyz - from, discNormal[i].xyz) / dn;
+        vec3 q = from + ray * h - discCentre[i].xyz;
+
+        if (h > 1e-3 && h < t && dot (q, q) < discCentre[i].w * discCentre[i].w)
+        {
+            t = h;
+            n = discNormal[i].xyz;
+            found = cymbal;
+        }
+    }
+
+    if (found == nothing)
+        return surroundings (ray);
+
+    vec3 p = from + ray * t;
+
+    if (dot (n, ray) > 0.0)
+        n = -n;
+
+    if (found == ground)
+    {
+        if (p.z < -3.3 || abs (p.x) > 7.0)
+            return vec3 (0.004);
+
+        float roughness;
+        albedo = floorColour (p, roughness);
+    }
+
+    vec3 e = vec3 (0.030, 0.027, 0.026);
+
+    for (int i = 0; i < numLights; i++)
+    {
+        vec3 l, c = lightAt (i, p, l);
+        float nl = dot (n, l);
+
+        if (nl > 0.0 && ! isDark (c))
+            e += c * nl * shadow (i, p + n * 0.006) / PI;
+    }
+
+    if (found == cymbal)
+        return vec3 (0.92, 0.68, 0.34) * (e * 0.55 + surroundings (reflect (ray, n)) * 0.55);
+
+    vec3 result = albedo * e;
+
+    if (found == shell)
+        result += surroundings (reflect (ray, n)) * (0.04 + 0.96 * pow (1.0 - abs (dot (n, ray)), 5.0));
+
+    return result;
+}
+)glsl";
+
+//==============================================================================
+// 재질
+const char* const materials = R"glsl(
+struct Look
+{
+    vec3 diffuse, specular;
+    vec2 roughness;       // 접선 쪽, 그 직각 쪽
+    bool coated;          // 맑은 칠 (쉘)
+};
+
+const int sky = 0, head = 1, shell = 2, chrome = 3, cymbal = 4, black = 5, felt = 6, wood = 7, ground = 8, crowd = 9,
+          lamp = 10, hoop = 11, kickHead = 12, redFelt = 13, plate = 14;
+
+// 재질의 색과 거칠기. n은 잔 무늬만큼 흔든다.
+Look lookOf (int material, float object, vec3 tangent, inout vec3 n)
+{
+    Look k = Look (vec3 (0.5), vec3 (0.04), vec2 (0.4), false);
+
+    if (material == head || material == kickHead)
+    {
+        // 코팅한 헤드. 북은 스틱 자국이 가운데에 몰려 있고, 킥은 비터가 닿는 자리에 패치를 댔다.
+        vec2 u = local.xz;
+        float s = grain (u * 900.0) * 0.5 + grain (u * 430.0 + 9.0) * 0.5, wear = 0.0;
+
+        if (material == head)
+        {
+            for (int i = 0; i < 70; i++)
+            {
+                vec2 o = vec2 (float (i), object * 13.0 + 1.0);
+                vec4 h = vec4 (cell (o), cell (o + 50.0), cell (o + 101.0), cell (o + 177.0));
+                float a = h.x * 6.2832, b = (h.z - 0.5) * 1.5 + 1.35, half_ = 0.002 + 0.005 * h.w;
+                vec2 e = u - vec2 (cos (a), sin (a)) * (0.010 + 0.068 * h.y * h.y) - vec2 (0.0, 0.012), along = vec2 (cos (b), sin (b));
+                wear += ramp (0.0052, 0.0, length (e - along * clamp (dot (e, along), -half_, half_))) * (0.06 + 0.13 * h.z);
+            }
+
+            wear = min (wear, 0.42) * (0.6 + 0.7 * s) + 0.16 * ramp (0.095, 0.01, length (u)) * cloud (u * 55.0 + object);
+        }
+        else
+        {
+            wear = 0.5 * ramp (0.052, 0.050, length (u));
+        }
+
+        k.diffuse = mix (vec3 (0.80, 0.785, 0.735) * (0.93 + 0.10 * s), vec3 (0.30, 0.29, 0.28), clamp (wear, 0.0, 0.8));
+        k.roughness = vec2 (0.52);
+        n = normalize (n + (grain (u * 900.0) - 0.5) * 0.16 * tangent + (grain (u * 900.0 + 40.0) - 0.5) * 0.16 * cross (n, tangent));
+    }
+    else if (material == shell || material == hoop)
+    {
+        // 붉은 스파클에 맑은 칠
+        float flake = cell (vec2 (atan (local.z, local.x) * 900.0, local.y * 3200.0));
+        k.diffuse = material == shell ? vec3 (0.20, 0.0055, 0.0095) : vec3 (0.23, 0.007, 0.012);
+        k.specular = material == shell ? vec3 (0.50, 0.030, 0.040) * (0.75 + 0.5 * flake) : vec3 (0.30, 0.02, 0.03);
+        k.roughness = vec2 (0.34);
+        k.coated = true;
+        n = normalize (n + (flake - 0.5) * 0.10 * tangent);
+    }
+    else if (material == chrome)
+    {
+        k.diffuse = vec3 (0.0);
+        k.specular = vec3 (0.78, 0.79, 0.81);
+        k.roughness = vec2 (0.075);
+    }
+    else if (material == cymbal)
+    {
+        // 돌려 깎은 홈 때문에 빛이 홈의 직각으로 번진다. 물건 번호의 소수 부분이 빛깔이다.
+        float r = length (local.xz), tone = fract (tag.y);
+        vec3 across = normalize (cross (n, tangent));
+        float grooves = (grain (vec2 (r * 2300.0, object)) - 0.5) * 0.10 + (grain (vec2 (r * 620.0, object + 5.0)) - 0.5) * 0.07;
+        vec2 hammer = vec2 (cloud (local.xz * 52.0 + object * 7.0), cloud (local.xz * 52.0 + 31.0 + object * 7.0)) - 0.5;
+        n = normalize (n + across * grooves + tangent * hammer.x * 0.045 + across * hammer.y * 0.045);
+
+        float ring = grain (vec2 (r * 210.0, object + 2.0));
+        vec3 bronze = mix (vec3 (0.86, 0.62, 0.30), vec3 (0.66, 0.42, 0.18), clamp (tone * 1.1 + ring * 0.22 - 0.05, 0.0, 1.0));
+        bronze *= (0.80 + 0.22 * ring) * mix (1.0, 0.80, ramp (0.45, 0.75, cloud (local.xz * 17.0 + object)) * 0.7);
+        k.diffuse = bronze * vec3 (0.05, 0.04, 0.03);
+        k.specular = bronze;
+        k.roughness = vec2 (0.075, 0.215);
+    }
+    else if (material == plate)
+    {
+        k.diffuse = vec3 (0.02);
+        k.specular = vec3 (0.27, 0.275, 0.29);
+        k.roughness = vec2 (0.20, 0.32);
+    }
+    else if (material == black)
+    {
+        k.diffuse = vec3 (0.018);
+        k.roughness = vec2 (0.5);
+    }
+    else if (material == felt)
+    {
+        k.diffuse = vec3 (0.030, 0.030, 0.032) * (0.7 + 0.6 * grain (local.xz * 800.0 + local.y * 900.0));
+        k.specular = vec3 (0.02);
+        k.roughness = vec2 (0.95);
+    }
+    else if (material == redFelt)
+    {
+        k.diffuse = vec3 (0.34, 0.022, 0.020);
+        k.specular = vec3 (0.02);
+        k.roughness = vec2 (0.95);
+    }
+    else if (material == wood)
+    {
+        float a = atan (local.z, local.x);
+        float g = cloud (vec2 (a * 2.2 + 3.0, local.y * 9.0)) * 0.6 + 0.4 * grain (vec2 (a * 9.0, local.y * 55.0));
+        k.diffuse = mix (mix (vec3 (0.60, 0.385, 0.185), vec3 (0.80, 0.575, 0.33), g), vec3 (0.72, 0.46, 0.22) * 0.8, ramp (0.016, 0.012, local.y) * 0.4);
+        k.roughness = vec2 (0.36);
+    }
+    else if (material == ground)
+    {
+        float roughness;
+        k.diffuse = floorColour (position, roughness);
+        k.roughness = vec2 (roughness);
+    }
+    else if (material == crowd)
+    {
+        k.diffuse = vec3 (0.012, 0.010, 0.010);
+        k.roughness = vec2 (0.8);
+    }
+
+    return k;
+}
+)glsl";
+
+//==============================================================================
+// 빛을 모은다
+const char* const surfaceMain = R"glsl(
+#ifdef FIXED_PARTS
+layout (location = 0) out vec4 colour[numLights + 1];    // 나머지 빛, 그리고 조명마다 한 장
+#else
+layout (location = 0) out vec4 colour;
+#endif
+
+uniform sampler2D restGlow;       // 가만히 있는 심벌이 되비치는 빛 (미리 그린 것)
+uniform mat4 restView;
+uniform vec4 pivot;               // 심벌을 매단 자리. w가 1이면 restGlow를 쓴다
+
+float stretched (vec3 v, vec2 a)  { return length (vec3 (a.x * v.x, a.y * v.y, v.z)); }
+
+// 조명 하나가 면에서 튀어 눈으로 오는 몫
+vec3 directResponse (Look k, vec3 l, vec3 v, vec3 n, vec3 t, vec3 b, vec3 localView)
+{
+    vec3 h = normalize (l + v);
+    float vh = max (dot (v, h), 0.0), nh = max (dot (n, h), 0.0), nl = dot (n, l);
+    vec2 a = max (k.roughness, vec2 (0.09));
+
+    vec3 q = vec3 (dot (h, t) / a.x, dot (h, b) / a.y, nh);
+    float q2 = dot (q, q);
+    float D = 1.0 / (PI * a.x * a.y * q2 * q2);
+    float G = 0.5 / (nl * stretched (localView, a) + localView.z * stretched (vec3 (dot (l, t), dot (l, b), nl), a));
+    vec3 F = k.specular + (1.0 - k.specular) * pow (1.0 - vh, 5.0);
+    vec3 result = k.diffuse / PI * (1.0 - F) + F * D * G;
+
+    if (k.coated)
+    {
+        float f = 0.04 + 0.96 * pow (1.0 - vh, 5.0), a2 = 0.0064, d = nh * nh * (a2 - 1.0) + 1.0;
+        result = result * (1.0 - f) + f * a2 / (PI * d * d) * 0.25 / max (vh * vh, 0.05);
+    }
+
+    return result;
+}
+
+// 둘레에서 오는 빛: 고루 퍼지는 광선 하나와 되비치는 광선 하나
+vec3 indirect (Look k, vec3 n, vec3 facing, vec3 t, vec3 b, vec3 localView, float self)
+{
+    vec3 from = position + facing * 0.004, sum = vec3 (0);
+    vec2 u = spread (1u);
+
+    if (max (k.diffuse.x, k.diffuse.y) > 0.004)
+    {
+        float r = sqrt (u.x), f = 6.2831853 * u.y;
+        vec3 ray = normalize (t * r * cos (f) + b * r * sin (f) + n * sqrt (1.0 - u.x));
+        sum += k.diffuse * min (trace (from, ray, self), vec3 (4.0));
+    }
+
+    u = spread (2u);
+    bool coat = k.coated && random() < 0.5;
+    vec2 a = coat ? vec2 (0.03) : k.roughness;
+
+    // 거칠기에 맞춰 보이는 쪽의 작은 면을 하나 고른다.
+    vec3 vh = normalize (vec3 (a.x * localView.x, a.y * localView.y, localView.z));
+    float l2 = vh.x * vh.x + vh.y * vh.y;
+    vec3 t1 = l2 > 1e-7 ? vec3 (-vh.y, vh.x, 0.0) / sqrt (l2) : vec3 (1, 0, 0), t2 = cross (vh, t1);
+    float r = sqrt (u.x), f = 6.2831853 * u.y, p1 = r * cos (f), s = 0.5 * (1.0 + vh.z);
+    float p2 = (1.0 - s) * sqrt (1.0 - p1 * p1) + s * r * sin (f);
+    vec3 nh = p1 * t1 + p2 * t2 + sqrt (max (0.0, 1.0 - p1 * p1 - p2 * p2)) * vh;
+    vec3 h = normalize (vec3 (a.x * nh.x, a.y * nh.y, max (1e-4, nh.z)));
+    vec3 out_ = reflect (-localView, h);
+
+    if (out_.z > 0.0)
+    {
+        vec3 f0 = coat ? vec3 (0.04) : k.specular;
+        vec3 F = f0 + (1.0 - f0) * pow (1.0 - max (dot (localView, h), 0.0), 5.0);
+        float maskOut = (stretched (out_, a) - out_.z) / (2.0 * out_.z), maskIn = (stretched (localView, a) - localView.z) / (2.0 * localView.z);
+        float weight = (1.0 + maskIn) / (1.0 + maskIn + maskOut);
+
+        if (k.coated)
+        {
+            weight *= 2.0;
+
+            if (! coat)
+                F *= 1.0 - (0.04 + 0.96 * pow (1.0 - localView.z, 5.0));
+        }
+
+        vec3 ray = normalize (t * out_.x + b * out_.y + n * out_.z);
+
+        if (dot (ray, facing) > 0.0)
+            sum += F * weight * min (trace (from, ray, self), vec3 (12.0));
+    }
+
+    return sum;
+}
+
+// 연무 속의 빛줄기: 시선 위의 한 점에서 빛을 모은다.
+vec3 haze (vec3 ray, float distance_)
+{
+    float reach = min (distance_, 10.0), t = reach * spread (3u).x;
+    vec3 x = eye + ray * t, sum = vec3 (0);
+
+    for (int i = 0; i < numLights; i++)
+    {
+        const float g = 0.55;
+        vec3 l, c = lightAt (i, x, l);
+
+        if (! isDark (c))
+            sum += c * (1.0 - g * g) / (4.0 * PI * pow (1.0 + g * g - 2.0 * g * dot (l, ray), 1.5)) * shadow (i, x);
+    }
+
+    // 뒤쪽 트러스에서 내리는 가는 빛줄기 (그림자 없음)
+    vec3 beams = vec3 (0);
+
+    for (int i = 0; i < 5; i++)
+    {
+        bool warm = i % 2 == 0;
+        vec3 o = vec3 (-5.2 + 2.5 * float (i), 5.2, -7.4), e = vec3 (-3.4 + 1.9 * float (i) + (warm ? 0.9 : -0.9), 0.0, -4.4);
+        vec3 axis = normalize (e - o), w = x - o;
+        float h = dot (w, axis);
+
+        if (h >= 0.1)
+            beams += (warm ? vec3 (1.0, 0.42, 0.13) : vec3 (1.0, 0.74, 0.48)) * ramp (0.075, 0.02, length (w - axis * h) / h) / (h * h);
+    }
+
+    return sum * reach * 0.016 + beams * reach * 0.55;
+}
+
+void main()
+{
+    int material = int (tag.x + 0.5);
+    seed = hash (uint (gl_FragCoord.x) + hash (uint (gl_FragCoord.y) + hash (uint (pass) + 91u)));
+    shadowJitter = vec2 (random(), random()) * 2.0 - 1.0;
+
+    vec3 ray = position - eye, sum = vec3 (0);
+    float distance_ = length (ray);
+    ray /= distance_;
+
+    vec3 fromLight[numLights];
+
+    for (int i = 0; i < numLights; i++)
+        fromLight[i] = vec3 (0);
+
+    if (material == sky)
+    {
+        float g = (ray.y + 0.035) / 0.075;
+        sum = surroundings (ray) * 0.5 + vec3 (0.34, 0.125, 0.040) * exp (-g * g) * (0.55 + 0.45 * cos (ray.x * 5.0))
+            + vec3 (0.030, 0.016, 0.012) * exp (-abs (ray.y) * 3.0);
+    }
+    else if (material == lamp)
+    {
+        sum = (tag.y > 0.5 ? vec3 (1.0, 0.46, 0.15) : vec3 (1.0, 0.66, 0.34)) * 22.0;
+    }
+    else
+    {
+        vec3 v = -ray, n = normalize (meshNormal), tangent = normalize (meshTangent);
+
+        if (dot (n, v) < 0.0)
+            n = -n;
+
+        vec3 facing = n;
+        float object = floor (tag.y);
+        Look k = lookOf (material, object, tangent, n);
+
+        vec3 t = normalize (tangent - n * dot (tangent, n)), b = cross (n, t);
+        vec3 localView = vec3 (dot (v, t), dot (v, b), max (dot (n, v), 1e-3));
+
+#ifndef RESTING_CYMBALS
+        for (int i = 0; i < numLights; i++)
+        {
+            vec3 l, c = lightAt (i, position, l);
+
+            if (dot (n, l) <= 0.0 || dot (facing, l) <= 0.0 || isDark (c) || shadow (i, position + facing * 0.0025) <= 0.0)
+                continue;
+
+            fromLight[i] = c * directResponse (k, l, v, n, t, b, localView) * dot (n, l);
+        }
+#endif
+
+        bool done = false;
+
+#ifdef MOVING_PARTS
+        if (pivot.w > 0.5 && material == cymbal)
+        {
+            // 심벌: 가만히 있을 때의 같은 자리에서 가져온다. 끝에서 바깥을 읽지 않게 가운데로 조금 당긴다.
+            vec4 c = restView * vec4 (mix (restPosition, pivot.xyz, 0.018), 1.0);
+            vec4 glow = textureLod (restGlow, c.xy / c.w * 0.5 + 0.5, 0.0);
+
+            if (glow.a > 0.04)
+            {
+                sum += glow.rgb / glow.a;
+                done = true;
+            }
+        }
+
+        if (! done && k.roughness.x > 0.33 && ! k.coated)
+        {
+            // 작고 무광인 것(스틱, 비터)은 방향으로만 어림한다. 광선을 몇 개 안 쏘면 무늬가 생긴다.
+            float up = n.y * 0.5 + 0.5;
+            vec3 ambient = mix (vec3 (0.050, 0.038, 0.030), vec3 (0.34, 0.30, 0.25), up * up)
+                         + vec3 (0.12, 0.055, 0.022) * max (-n.z, 0.0) + vec3 (0.10, 0.105, 0.12) * max (n.z, 0.0);
+            sum += (k.diffuse + 0.03) * ambient * 1.25;
+            done = true;
+        }
+#endif
+
+        if (! done)
+            sum += indirect (k, n, facing, t, b, localView, material == cymbal ? object : -1.0);
+    }
+
+#ifdef RESTING_CYMBALS
+    colour = vec4 (min (sum, vec3 (60.0)), 1.0);    // 연무는 움직인 자리에서 다시 얹는다
+#else
+    float clear = exp (-distance_ * 0.018);
+    vec3 fog = haze (ray, distance_);
+
+ #ifdef FIXED_PARTS
+    colour[0] = vec4 (min (sum * clear + fog, vec3 (24.0)), 1.0);
+
+    for (int i = 0; i < numLights; i++)
+        colour[i + 1] = vec4 (min (fromLight[i] * clear, vec3 (24.0)), 1.0);
+ #else
+    for (int i = 0; i < numLights; i++)
+        sum += fromLight[i];
+
+    colour = vec4 (min (sum * clear + fog, vec3 (60.0)), 1.0);
+ #endif
+#endif
+}
+)glsl";
+
+std::string replaced (std::string text, const std::string& from, const std::string& to)
+{
+    for (auto at = text.find (from); at != std::string::npos; at = text.find (from, at + to.size()))
+        text.replace (at, from.size(), to);
+
+    return text;
+}
+
+} // namespace
+
+//==============================================================================
+std::string meshVertex()
+{
+    return std::string (version) + R"glsl(
+layout (location = 0) in vec3 inPosition;
+layout (location = 1) in vec3 inNormal;
+layout (location = 2) in vec3 inTangent;
+layout (location = 3) in vec3 inLocal;
+layout (location = 4) in vec2 inTag;
+
+uniform mat4 view;            // 세계 → 화면
+uniform mat4 model;           // 놓인 자리 → 움직인 자리
+
+out vec3 position, meshNormal, meshTangent, local, restPosition;
+flat out vec2 tag;
+invariant gl_Position;
+
+void main()
+{
+    vec4 moved = model * vec4 (inPosition, 1.0);
+    position = moved.xyz;
+    restPosition = inPosition;
+    meshNormal = mat3 (model) * inNormal;
+    meshTangent = mat3 (model) * inTangent;
+    local = inLocal;
+    tag = inTag;
+    gl_Position = view * moved;
+}
+)glsl";
+}
+
+std::string depthOnly()
+{
+    return std::string (version) + "void main() {}\n";
+}
+
+std::string surface (Lighting lighting, int numCylinders, int numDiscs)
+{
+    const auto* define = lighting == Lighting::fixedParts ? "#define FIXED_PARTS\n"
+                       : lighting == Lighting::restingCymbals ? "#define RESTING_CYMBALS\n" : "#define MOVING_PARTS\n";
+    auto text = std::string (version) + define + noise + lights + surfaceInputs + stage + materials + surfaceMain;
+    text = replaced (std::move (text), "NUM_CYLINDERS", std::to_string (numCylinders));
+    return replaced (std::move (text), "NUM_DISCS", std::to_string (numDiscs));
+}
+
+std::string relight()
+{
+    return std::string (version) + noise + lights + R"glsl(
+in vec3 position, meshNormal, meshTangent, local, restPosition;
+flat in vec2 tag;
+layout (location = 0) out vec4 colour;
+
+uniform sampler2D baked[numLights + 1];
+uniform sampler2DArray movingShadow;
+uniform vec3 eye;
+
+float dither (vec2 p)    { return fract (52.9829189 * fract (dot (p, vec2 (0.06711056, 0.00583715)))); }
+
+void main()
+{
+    ivec2 at = ivec2 (gl_FragCoord.xy);
+    vec3 n = normalize (meshNormal);
+
+    if (dot (n, eye - position) < 0.0)
+        n = -n;
+
+    vec3 p = position + n * 0.0025, sum = texelFetch (baked[0], at, 0).rgb;
+    vec2 jitter = vec2 (dither (gl_FragCoord.xy), dither (gl_FragCoord.yx + 17.0)) * 2.0 - 1.0;
+
+    for (int i = 0; i < numLights; i++)
+    {
+        vec3 q;
+        bool hidden = lightSpace (i, p, q) && lightDistance (q.z) >= shadowDepth (movingShadow, q.xy, i, 2048, jitter) + 0.0045;
+
+        if (! hidden)
+            sum += texelFetch (baked[i + 1], at, 0).rgb;
+    }
+
+    colour = vec4 (sum, 1.0);
+}
+)glsl";
+}
+
+std::string screenVertex()
+{
+    return std::string (version) + R"glsl(
+out vec2 uv;
+
+void main()
+{
+    uv = vec2 ((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4 (uv * 2.0 - 1.0, 0.0, 1.0);
+}
+)glsl";
+}
+
+std::string addSeven()
+{
+    return std::string (version) + R"glsl(
+uniform sampler2D source[7];
+uniform float scale;
+layout (location = 0) out vec4 colour[7];
+
+void main()
+{
+    for (int i = 0; i < 7; i++)
+        colour[i] = vec4 (texelFetch (source[i], ivec2 (gl_FragCoord.xy), 0).rgb * scale, 1.0);
+}
+)glsl";
+}
+
+std::string addOne()
+{
+    return std::string (version) + R"glsl(
+uniform sampler2D source;
+layout (location = 0) out vec4 colour;
+
+void main()
+{
+    vec4 c = texelFetch (source, ivec2 (gl_FragCoord.xy), 0);
+    colour = vec4 (min (c.rgb, vec3 (24.0)), c.a);
+}
+)glsl";
+}
+
+std::string shrink()
+{
+    return std::string (version) + R"glsl(
+in vec2 uv;
+uniform sampler2D source;
+uniform float scale;
+uniform vec2 texel;
+layout (location = 0) out vec4 colour;
+
+void main()
+{
+    vec3 sum = vec3 (0);
+    float total = 0.0;
+
+    for (int y = -2; y <= 2; y++)
+        for (int x = -2; x <= 2; x++)
+        {
+            float w = exp (-float (x * x + y * y) * 0.35);
+            sum += textureLod (source, uv + vec2 (x, y) * texel, 0.0).rgb * w;
+            total += w;
+        }
+
+    colour = vec4 (sum / total * scale, 1.0);
+}
+)glsl";
+}
+
+std::string develop()
+{
+    return std::string (version) + R"glsl(
+in vec2 uv;
+uniform sampler2D source;
+uniform sampler2D glow[5];
+uniform float scale, exposure;
+layout (location = 0) out vec4 colour;
+
+// 필름처럼 밝은 곳을 누른다 (ACES 어림).
+vec3 filmic (vec3 v)
+{
+    v = mat3 (0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * v;
+    v = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081);
+    return clamp (mat3 (1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * v, 0.0, 1.0);
+}
+
+void main()
+{
+    // 읽어 가는 쪽은 맨 윗줄부터 받는다.
+    ivec2 size = textureSize (source, 0);
+    ivec2 at = ivec2 (int (gl_FragCoord.x), size.y - 1 - int (gl_FragCoord.y));
+    vec2 where = vec2 (uv.x, 1.0 - uv.y);
+
+    vec3 c = texelFetch (source, at, 0).rgb * scale;
+    vec3 b = textureLod (glow[0], where, 0.0).rgb * 0.22 + textureLod (glow[1], where, 0.0).rgb * 0.22 + textureLod (glow[2], where, 0.0).rgb * 0.20
+           + textureLod (glow[3], where, 0.0).rgb * 0.20 + textureLod (glow[4], where, 0.0).rgb * 0.16;
+    c = mix (c, b, 0.085);
+
+    // 가장자리를 조금 어둡게
+    vec2 q = (where - 0.5) * vec2 (1.0, 0.8);
+    float t = clamp ((dot (q, q) - 0.10) / 0.32, 0.0, 1.0);
+    c *= mix (1.0, 0.45, t * t * (3.0 - 2.0 * t));
+
+    c = filmic (c * exposure);
+    c = mix (c * 12.92, 1.055 * pow (max (c, vec3 (1e-5)), vec3 (1.0 / 2.4)) - 0.055, step (0.0031308, c));
+
+    // 어두운 곳에 띠가 지지 않게 아주 옅은 점을 섞는다.
+    float n = fract (52.9829189 * fract (dot (gl_FragCoord.xy, vec2 (0.06711056, 0.00583715))));
+    colour = vec4 (c + (n - 0.5) / 255.0, 1.0);
+}
+)glsl";
+}
+
+} // namespace sceneshaders
