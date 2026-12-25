@@ -47,6 +47,10 @@ void DrumApplication::initialise (const juce::String&)
         return;
     }
 
+    // 검사와 도구는 처음부터 끝까지 소리를 내지 않는다. 검사는 키를 실제로 누르므로, 막지 않으면 스피커에서 드럼 소리가 난다.
+    if (hasToolOption (args))
+        AudioHost::muteEveryOutput();
+
     // --theme <id>: 화면 테마(midnight, graphite, light). 주지 않으면 기본 테마이고,
     // 평소처럼 켤 때는 settings.json의 "theme"을 따른다. 글꼴(맑은 고딕)도 여기서 정해진다.
     const auto themeIndex = args.indexOf ("--theme");

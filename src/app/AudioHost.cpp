@@ -703,7 +703,7 @@ void AudioHost::processChunk (float* const* outputs, int numOutputChannels, int 
     }
 
     // 4. 장치 버퍼로 옮긴다. 출력이 한 채널뿐이면 양쪽을 반씩 섞는다.
-    const auto muted = outputMuted.load (std::memory_order_relaxed);
+    const auto muted = outputMuted.load (std::memory_order_relaxed) || everyOutputMuted.load (std::memory_order_relaxed);
 
     for (int channel = 0; channel < numOutputChannels; ++channel)
     {

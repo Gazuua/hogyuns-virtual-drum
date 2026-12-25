@@ -85,6 +85,9 @@ public:
         출력 크기 측정과 녹음에는 영향을 주지 않는다. */
     void setOutputMuted (bool shouldMute) noexcept  { outputMuted.store (shouldMute, std::memory_order_relaxed); }
 
+    /** 이 프로그램이 여는 모든 장치로 무음만 내보낸다. 검사와 도구를 돌릴 때 맨 먼저 부른다: 검사가 따로 만드는 세션도 소리를 내지 않는다. */
+    static void muteEveryOutput() noexcept          { everyOutputMuted.store (true, std::memory_order_relaxed); }
+
     double getCpuUsage() const                   { return manager.getCpuUsage(); }
 
     /** 전체 음량(드럼과 메트로놈에 곱하는 값)의 기본값과 한도. Session과 믹서 화면도 이 값을 쓴다.
@@ -193,6 +196,7 @@ private:
     std::atomic<float> peak { 0.0f };
     std::atomic<float> maxPeak { 0.0f };
     std::atomic<bool> outputMuted { false };
+    static inline std::atomic<bool> everyOutputMuted { false };
     std::atomic<int> callbackCount { 0 };
     std::atomic<int> lateCallbacks { 0 };
     std::atomic<std::uint32_t> callbackSerial { 0 };    // 되돌리지 않는 콜백 수. 녹음을 멈출 때와 장치 살피기가 쓴다
