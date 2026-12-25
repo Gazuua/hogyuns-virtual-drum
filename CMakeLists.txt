@@ -7,6 +7,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Visual C++ 런타임을 실행 파일에 넣는다. 런타임이 깔려 있지 않은 PC에서도 바로 켜진다.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 # Release에서는 링크 시점 최적화를 켠다.
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 

@@ -126,6 +126,7 @@ pwsh scripts/fetch-juce.ps1     # JUCE 9.0.6 받고 scripts/juce-patches의 수�
 pwsh scripts/build.ps1 -Run     # 빌드하고 실행
 pwsh scripts/test.ps1           # 코어 자동 테스트 (JUCE와 앱은 빌드하지 않음)
 pwsh scripts/build.ps1 -Low     # 낮은 우선순위로 빌드 (드럼을 치는 중에)
+pwsh scripts/make-installer.ps1  # 설치 마법사 만들기 (Inno Setup 6 필요, build/installer에 생김)
 ```
 
 실행 파일은 `build/release/HogyunsVirtualDrum_artefacts/Release/HogyunsVirtualDrum.exe`입니다. 저장소의 `kits/`와 `keymaps/`를 읽으므로 그 자리에서 실행합니다.
@@ -144,6 +145,7 @@ pwsh scripts/build.ps1 -Low     # 낮은 우선순위로 빌드 (드럼을 치�
 |---|---|
 | `src/core/` | 엔진, 키 배열 해석, 반주 재생기, 박자 통계. JUCE 없는 순수 C++ |
 | `src/app/` | 화면, 오디오 장치, 키보드 입력 (JUCE) |
+| `installer/` | 설치 마법사 (Inno Setup). 관리자 권한 없이 사용자 폴더에 설치하고, 소리는 킷들이 쓰는 것만 담음 |
 | `tests/` | 코어 자동 테스트 (`scripts/test.ps1`, `--coretests`) |
 | `kits/` | 드럼 킷. `kits/default/`가 기본 킷 |
 | `keymaps/` | 키 배열 |
