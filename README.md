@@ -2,9 +2,13 @@
 
 PC 키보드(와 마우스, 풋스위치, MIDI 패드)로 연주하는 Windows용 가상 드럼입니다. 혼자 쓰려고 만든 취미 프로젝트이고, 화면은 한국어입니다.
 
+## ⬇️ [설치 파일 받기](https://github.com/Gazuua/hogyuns-virtual-drum/releases/latest)
+
+Windows 10 이상 64비트. 받아서 실행하면 관리자 권한 없이 설치됩니다. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다.
+
 ## 📖 [사용 설명서 보기](docs/manual.html)
 
-화면마다 무엇을 누르면 무엇이 되는지 적은 한 장짜리 설명서입니다. 저장소를 받아 `docs/manual.html`을 브라우저로 엽니다.
+화면마다 무엇을 누르면 무엇이 되는지 적은 한 장짜리 설명서입니다. 설치하면 시작 메뉴에도 생깁니다. 저장소에서는 `docs/manual.html`을 받아 브라우저로 엽니다.
 
 ![연주 화면](docs/screenshots/play.png)
 
