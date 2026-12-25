@@ -892,6 +892,7 @@ juce::String Session::startScoreVideo (int firstBar, int numBars, const juce::Fi
     request.endSeconds = logStart + (end - start);
     request.score = std::make_shared<const hvd::Score> (*score);
     request.scoreSecondsAtStart = start;
+    request.showScore = static_cast<bool> (getSetting ("videoScore", true));
 
     const auto error = launchVideo (request);
 

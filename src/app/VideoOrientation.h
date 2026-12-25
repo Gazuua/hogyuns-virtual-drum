@@ -22,6 +22,12 @@ inline bool is3d (Session& session)
     return static_cast<bool> (session.getSetting ("video3d", false));
 }
 
+/** 악보로 만드는 영상의 위쪽에 악보를 그릴지 (설정 "videoScore"). 악보 화면만 본다. */
+inline bool showsScore (Session& session)
+{
+    return static_cast<bool> (session.getSetting ("videoScore", true));
+}
+
 inline juce::String label (bool portrait)
 {
     return portrait ? ko ("세로") : ko ("가로");

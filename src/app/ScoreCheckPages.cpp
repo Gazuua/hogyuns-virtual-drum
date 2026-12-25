@@ -971,6 +971,16 @@ void checkScorePages (ScoreCheckContext& context)
                 session.setSetting ("video3d", viewBefore);
                 page.updateButtonsForCheck();
                 expect (deep && flat, "and the flat or the 3D drums");
+
+                // 악보를 보일지도 (설정의 videoScore, 처음에는 보인다).
+                const auto scoreBefore = static_cast<bool> (session.getSetting ("videoScore", true));
+                session.setSetting ("videoScore", true);
+                const auto shown = menuItem (page.makeVideoMenu(), "악보 보이기", true) == 1;
+                const auto hidden = ! static_cast<bool> (session.getSetting ("videoScore", true)) && menuItem (page.makeVideoMenu(), "악보 보이기", true) == 0;
+                const auto again = static_cast<bool> (session.getSetting ("videoScore", true)) && menuItem (page.makeVideoMenu(), "악보 보이기", false) == 1;
+                session.setSetting ("videoScore", scoreBefore);
+                page.updateButtonsForCheck();
+                expect (shown && hidden && again, "and whether the score is shown");
             }
 
             // 악보에 더하며 받아 적는 동안: [자동연주 | 악기]는 ▶ 없이 켜진 목록 한 덩어리.

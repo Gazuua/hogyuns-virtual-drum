@@ -151,7 +151,7 @@ void DrumApplication::saveGalleryScreenshot (const juce::String& path)
 }
 
 void DrumApplication::makeScoreVideo (const juce::String& reportPath, const juce::File& output, const juce::String& scoreArgument, const juce::File& trackFile,
-                                      int firstBar, int numBars, bool portrait, bool view3d)
+                                      int firstBar, int numBars, bool portrait, bool view3d, bool showScore)
 {
     auto options = headlessOptions();
     screenshotScores = juce::File::getSpecialLocation (juce::File::tempDirectory)
@@ -163,6 +163,7 @@ void DrumApplication::makeScoreVideo (const juce::String& reportPath, const juce
     session.getAudio().setOutputMuted (true);
     session.setSetting ("videoPortrait", portrait);
     session.setSetting ("video3d", view3d);
+    session.setSetting ("videoScore", showScore);
 
     hvd::Score score;
     juce::String failure;

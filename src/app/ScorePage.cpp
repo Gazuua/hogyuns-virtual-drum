@@ -435,8 +435,9 @@ void ScorePage::updateButtons()
 
     videoButton.setEnabled ((has && ! recording) || making);
     videoButton.setTooltips (making ? ko ("영상 만들기 취소")
-                                    : ko ("드럼이 악보대로 치는 MP4 · 마디를 고르면 그 마디만"),
-                             videoorientation::menuTooltip());
+                                    : videoorientation::showsScore (session) ? ko ("드럼이 악보대로 치는 MP4 · 마디를 고르면 그 마디만")
+                                                                               : ko ("드럼이 악보대로 치는 MP4 (악보 없이) · 마디를 고르면 그 마디만"),
+                             videoorientation::menuTooltip() + ko (" · 악보 보이기"));
 
     // 편집 막대와 평소의 도구 줄은 같은 자리를 나눠 쓴다.
     toolbar.setVisible (! editing);
@@ -1068,12 +1069,22 @@ void ScorePage::showVideoMenu()
 
 juce::PopupMenu ScorePage::makeVideoMenu()
 {
-    // 반주 · 녹음, 연습 기록과 같은 메뉴와 설정 (VideoOrientation.h)
-    return videoorientation::makeMenu (session, [safe = juce::Component::SafePointer<ScorePage> (this)]
+    // 반주 · 녹음, 연습 기록과 같은 메뉴와 설정 (VideoOrientation.h). 악보를 보일지는 여기에만 있다.
+    const auto refresh = [safe = juce::Component::SafePointer<ScorePage> (this)]
     {
         if (safe != nullptr)
             safe->updateButtons();
-    });
+    };
+
+    auto menu = videoorientation::makeMenu (session, refresh);
+    const auto shown = videoorientation::showsScore (session);
+    menu.addSectionHeader (ko ("악보"));
+    menu.addItem (juce::PopupMenu::Item (ko ("악보 보이기")).setTicked (shown).setAction ([this, shown, refresh]
+    {
+        session.setSetting ("videoScore", ! shown);
+        refresh();
+    }));
+    return menu;
 }
 
 //==============================================================================

@@ -122,9 +122,10 @@ void DrumApplication::initialise (const juce::String&)
         return;
     }
 
-    // --scorevideo <보고서> --out <MP4> [--score <demo|악보 파일>] [--track <곡>] [--bars <첫 마디>-<끝 마디>] [--portrait] [--3d]:
+    // --scorevideo <보고서> --out <MP4> [--score <demo|악보 파일>] [--track <곡>] [--bars <첫 마디>-<끝 마디>] [--portrait] [--3d] [--no-score]:
     // 악보를 영상으로 만든다 (악보 화면의 [영상 만들기]와 같은 길: 드럼이 악보대로 치고 그림 위쪽에 악보가 지나간다).
     // --score를 주지 않으면 보기 악보이고 --track의 곡에 이어진다. 마디는 1부터, 주지 않으면 전체. 사용자의 악보 폴더는 읽지 않는다.
+    // --no-score는 악보대로 치되 악보는 그리지 않는다 (▾ 메뉴의 [악보 보이기]를 끈 것).
     if (const auto index = args.indexOf ("--scorevideo"); index >= 0)
     {
         const auto valueOf = [&args] (const char* name) { const auto at = args.indexOf (name); return at >= 0 ? args[at + 1] : juce::String(); };
@@ -133,7 +134,7 @@ void DrumApplication::initialise (const juce::String&)
         const auto lastBar = bars.size() > 1 ? bars[1].getIntValue() : 0;
 
         makeScoreVideo (args[index + 1], resolvePath (valueOf ("--out")), valueOf ("--score"), resolvePath (valueOf ("--track")),
-                        firstBar - 1, lastBar >= firstBar ? lastBar - firstBar + 1 : 0, args.contains ("--portrait"), args.contains ("--3d"));
+                        firstBar - 1, lastBar >= firstBar ? lastBar - firstBar + 1 : 0, args.contains ("--portrait"), args.contains ("--3d"), ! args.contains ("--no-score"));
         return;
     }
 

@@ -858,17 +858,34 @@ void DrumApplication::waitForVideo (const std::shared_ptr<SelfTest>& test, const
             test->expect (session.getScoreVideoLog() != juce::File() && ! session.getScoreVideoLog().existsAsFile(),
                           "the notes written out for the video are cleaned up");
 
+            // 같은 악보의 첫 마디를 악보 없이: 드럼은 악보대로 치고, 악보는 그리지 않는다.
+            const auto plain = test->temp.getChildFile ("score-hidden.mp4");
+            session.setSetting ("videoScore", false);
+            test->expect (session.startScoreVideo (0, 1, plain).isEmpty(), "video of a score without the score started");
+            waitForVideo (test, plain, 5);
+            return;
+        }
+
+        if (stage == 5)
+        {
+            session.setSetting ("videoScore", true);
+            const auto videoReport = session.getVideoReport();
+            const auto notes = static_cast<int> (hvd::copyBars (*session.getScores().getCurrent(), 0, 1).notes.size());
+            test->expect (videoReport.fromFirstOccurrenceOf ("hits ", false, false).getIntValue() == notes && ! videoReport.contains ("score drawn at ")
+                              && videoReport.contains ("kit drawn at "),
+                          "with the score hidden the drums still play its notes, and only the kit is drawn");
+
             // 첫 연주를 드러머 시점의 3D 그림으로 1초. 그래픽 카드가 그리지 못하는 PC에서는 그 까닭을 적고 넘어간다.
             const auto clip = test->temp.getChildFile ("take-3d.mp4");
             test->view3dBefore = session.getSetting ("video3d", false);
             session.setSetting ("video3d", true);
             test->expect (session.startVideo (session.getPlayLogFile(), test->videoStart, test->videoStart + 1.0, "selftest", clip).isEmpty(),
                           "3D video export started");
-            waitForVideo (test, clip, 5);
+            waitForVideo (test, clip, 6);
             return;
         }
 
-        if (stage == 5)
+        if (stage == 6)
         {
             session.setSetting ("video3d", test->view3dBefore);
             const auto videoReport = session.getVideoReport();

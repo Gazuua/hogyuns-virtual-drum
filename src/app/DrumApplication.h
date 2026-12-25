@@ -215,7 +215,7 @@ private:
 
     /** --scorevideo: 창 없이 세션을 열어 악보 하나를 영상으로 만들고 끝낸다. 악보는 임시 폴더에 둔다. */
     void makeScoreVideo (const juce::String& reportPath, const juce::File& output, const juce::String& scoreArgument, const juce::File& trackFile,
-                         int firstBar, int numBars, bool portrait, bool view3d);
+                         int firstBar, int numBars, bool portrait, bool view3d, bool showScore);
 
     void waitForScoreVideo (const juce::String& reportPath, double startedAt);
 

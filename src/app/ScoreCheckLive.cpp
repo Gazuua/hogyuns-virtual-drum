@@ -106,7 +106,10 @@ bool checkScoreLive (ScoreCheckContext& context)
         run (100);
 
         session.playScore (0.0);
-        run (100);
+
+        for (int i = 0; i < 100 && session.getScoreTick() < 200.0; ++i)
+            run (10);
+
         const auto autoplay = forwardAndBack();
         const auto stillPlaying = session.isScoreAutoplaying() && track.isPlaying();
 
@@ -150,7 +153,11 @@ bool checkScoreLive (ScoreCheckContext& context)
         free.songSize = 0;
         session.addScore (free, "held free");
         session.playScore (0.0);
-        run (100);
+
+        // 첫 마디에 들어설 때까지: 그 앞에서 누르면 첫 마디로 간다 (바쁜 PC에서는 시작이 늦다).
+        for (int i = 0; i < 100 && session.getScoreTick() < 200.0; ++i)
+            run (10);
+
         const auto alone = forwardAndBack();
         session.stopScore();
         report << "slow " << slow << ", sections " << sections.joinIntoString (" ") << ", without a song " << alone << "\n";

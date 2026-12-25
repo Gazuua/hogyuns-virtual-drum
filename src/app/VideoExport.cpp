@@ -1109,7 +1109,7 @@ void VideoExport::beginDrawing()
     // 가로 영상은 네 마디씩 두 줄(높이의 3분의 1), 세로 영상은 폭이 좁아 두 마디씩 세 줄(높이의 30%).
     auto scoreHeight = 0;
 
-    if (request.score != nullptr)
+    if (request.score != nullptr && request.showScore)
     {
         constexpr float padding = 8.0f;    // 악보 둘레의 여백 (키우기 전)
         const auto barsPerRow = d.portrait ? 2 : 4;

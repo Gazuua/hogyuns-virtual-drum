@@ -58,6 +58,7 @@ public:
             영상의 0초가 악보의 scoreSecondsAtStart초이고(곡이 이어진 악보는 곡 안의 위치) 그 뒤로 제 속도로 간다. */
         std::shared_ptr<const hvd::Score> score;
         double scoreSecondsAtStart = 0.0;
+        bool showScore = true;              // false이면 악보대로 치되 악보는 그리지 않는다 (드럼 그림이 그 자리까지 쓴다)
     };
 
     /** 연주 하나를 영상으로 만들 때 첫 타격 앞과 마지막 타격 뒤에 두는 시간(초). 뒤는 심벌이 사라질 만큼. */
