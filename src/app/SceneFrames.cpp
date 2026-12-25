@@ -86,7 +86,7 @@ void SceneFrames::fail (const std::string& reason)
 void SceneFrames::run()
 {
     const hvd::DrumScene scene;
-    const hvd::DrummerMotion motion (scene, request.hits, request.rightKickKey, request.hatMoves, request.chokes);
+    const hvd::DrummerMotion motion (scene, request.hits, request.rightKickKey, request.hatMoves, request.chokes, request.beats);
 
     const hvd::StageShow show (request.beats, request.cues);
     const StageCast cast;

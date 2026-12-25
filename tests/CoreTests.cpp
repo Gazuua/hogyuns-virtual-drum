@@ -120,6 +120,7 @@ int hvd::runCoreTests (std::string& log)
         testSceneTargets,
         testDrummerFeet,
         testDrummerHands,
+        testDrummerGroove,
         testDrummerCymbals,
         testBodySculpt,
         testStagePeople,

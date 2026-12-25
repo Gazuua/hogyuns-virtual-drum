@@ -264,6 +264,101 @@ void testDrummerHands()
     CHECK (std::isfinite (idle.poseAt (1.0).sticks[0][13]) && idle.poseAt (1.0).parts[0] == hvd::identityMatrix);
 }
 
+void testDrummerGroove()
+{
+    // 120 BPM: 8분음표 하이햇에 2·4박 스네어, 1·3박 킥
+    std::vector<hvd::SceneHit> hits;
+
+    for (int i = 0; i < 32; ++i)
+        hits.push_back ({ 1.0 + 0.25 * i, "hihat_closed", 0.9, -1 });
+
+    for (int i = 0; i < 16; ++i)
+        hits.push_back ({ 1.0 + 0.5 * i, i % 2 == 0 ? "kick" : "snare", 1.0, i % 2 == 0 ? 1 : 2 });
+
+    const auto& scene = sharedScene();
+    const DrummerMotion motion (scene, hits, 1, {}, {}, hvd::TempoMap (120.0, 1.0));
+    const hvd::DrummerBody body;
+
+    // 치기 전에 손과 팁이 가장 높이 오르는 높이
+    const auto swingBefore = [&motion] (DrummerMotion::Side side, double hit, double from)
+    {
+        auto hand = 0.0, tip = 0.0;
+        const auto at = [&motion, side] (double t, double along) { return hvd::transform (motion.poseAt (t).sticks[side], { 0, along, 0 }).y; };
+
+        for (auto t = from; t < hit; t += 0.005)
+        {
+            hand = std::max (hand, at (t, 0.30) - at (hit, 0.30));
+            tip = std::max (tip, at (t, 0.0) - at (hit, 0.0));
+        }
+
+        return std::pair { hand, tip };
+    };
+
+    // 스네어 백비트는 팔을 크게 들어 내려친다. 하이햇은 박에 놓인 것이 사이의 것보다 크다.
+    const auto backbeat = swingBefore (DrummerMotion::left, 3.5, 3.0);
+    const auto onBeat = swingBefore (DrummerMotion::right, 4.0, 3.75), between = swingBefore (DrummerMotion::right, 4.25, 4.0);
+    CHECK (backbeat.first > 0.28 && backbeat.second > 0.50);
+    CHECK (onBeat.first > 0.12 && onBeat.second > 0.35 && onBeat.second > between.second + 0.08);
+
+    // 팔은 허벅지에 묻히지 않고, 손목은 꺾일 만큼만 꺾이고, 손이 뒤집히거나 튀지 않는다.
+    auto nearest = 1e9, bent = 0.0, turned = 0.0, fastest = 0.0;
+    std::array<Vec3, 2> palmBefore, tipBefore;
+    constexpr auto step = 1.0 / 480.0;
+
+    for (int i = 0; i < 480 * 11; ++i)
+    {
+        const auto seconds = -0.5 + i * step;
+        const auto drums = motion.poseAt (seconds);
+        const auto pose = body.poseAt (motion, scene, drums, seconds);
+
+        for (std::size_t side = 0; side < 2; ++side)
+        {
+            const auto elbow = hvd::transform (pose.arms[side][1], { 0, 0, -0.30 }), wrist = hvd::transform (pose.arms[side][1], { 0, 0, -0.575 });
+            const auto hip = hvd::transform (pose.legs[side][0], {}), knee = hvd::transform (pose.legs[side][0], { 0, -0.43, 0 });
+
+            if (i % 8 == 0)
+                for (int a = 0; a <= 12; ++a)
+                    for (int b = 0; b <= 24; ++b)
+                    {
+                        const auto onArm = a / 12.0, onLeg = b / 24.0;
+                        nearest = std::min (nearest, hvd::length (mix (elbow, wrist, onArm) - mix (hip, knee, onLeg)) - (0.043 - 0.016 * onArm) - (0.112 - 0.042 * onLeg));
+                    }
+
+            const auto origin = hvd::transform (pose.arms[side][2], {});
+            const auto fingers = origin - hvd::transform (pose.arms[side][2], { 0, 0, 1 }), palm = hvd::transform (pose.arms[side][2], { 0, 1, 0 }) - origin;
+            const auto tip = hvd::transform (drums.sticks[side], {});
+            bent = std::max (bent, std::acos (std::clamp (dot (hvd::normalised (wrist - elbow), hvd::normalised (fingers)), -1.0, 1.0)));
+
+            if (i > 0)
+            {
+                turned = std::max (turned, hvd::length (palm - palmBefore[side]));
+                fastest = std::max (fastest, hvd::length (tip - tipBefore[side]) / step);
+            }
+
+            palmBefore[side] = palm;
+            tipBefore[side] = tip;
+        }
+    }
+
+    CHECK (nearest > 0.01);
+    CHECK (bent < 1.65);
+    CHECK (turned < 0.15);
+    CHECK (fastest > 6.0 && fastest < 20.0);
+
+    // 치는 동안 몸이 박을 타고, 킥을 밟기 전에 뒤꿈치가 들렸다가 밟는 순간 내려온다.
+    auto low = 1e9, high = -1e9;
+
+    for (auto t = 5.0; t < 7.0; t += 0.02)
+    {
+        const auto y = motion.poseAt (t).shoulders[0].y;
+        low = std::min (low, y);
+        high = std::max (high, y);
+    }
+
+    CHECK (high - low > 0.03 && high - low < 0.15);
+    CHECK (motion.poseAt (4.88).heels[1] > 0.7 && motion.poseAt (5.0).heels[1] < 0.05);
+}
+
 void testDrummerCymbals()
 {
     const auto& scene = sharedScene();

@@ -526,7 +526,8 @@ DrummerBody::Pose DrummerBody::poseAt (const DrummerMotion& motion, const DrumSc
 {
     Pose pose;
 
-    // 1. 팔. 카메라가 실제 눈보다 조금 뒤에 있어서, 어깨는 화면 밖에 두고 위팔이 거기까지 닿게 늘인다.
+    // 1. 팔. 팔꿈치는 진짜 어깨에서 꺾어 정한다. 카메라가 실제 눈보다 조금 뒤에 있어서, 그릴 때는 어깨를 화면 밖에 두고
+    //    위팔이 거기까지 닿게 늘인다.
     for (std::size_t side = 0; side < 2; ++side)
     {
         const auto sign = side == DrummerMotion::left ? -1.0 : 1.0;
@@ -534,23 +535,30 @@ DrummerBody::Pose DrummerBody::poseAt (const DrummerMotion& motion, const DrumSc
         const auto along = Vec3 { stick[4], stick[5], stick[6] };           // 팁에서 손잡이 쪽
         const auto grip = transform (stick, { 0, 0.30, 0 });
 
-        // 손등은 위를 보되 엄지 쪽으로 조금 돌아가 있다.
-        const auto level = normalised (cross ({ 0, 1, 0 }, along));         // 드러머의 오른쪽
+        // 손등은 위를 보되 엄지 쪽으로 조금 돌아가 있다. 스틱을 젖히면 손도 함께 젖혀진다.
+        const Vec3 level { stick[0], stick[1], stick[2] };                  // 드러머의 오른쪽
         const auto up = normalised (cross (along, level));
         const auto roll = 0.30 * sign;
         Frame hand;
+        const auto pivot = drums.pivots[side];
         hand.o = grip;
-        hand.z = along;
-        hand.y = normalised (up * std::cos (roll) + level * std::sin (roll));
+        hand.z = along * std::cos (pivot) + up * std::sin (pivot);
+        const auto top = up * std::cos (pivot) - along * std::sin (pivot);
+        hand.y = normalised (top * std::cos (roll) + level * std::sin (roll));
         hand.x = cross (hand.y, hand.z);
 
         const auto wristLocal = sided (wristInHand, static_cast<int> (side));
         const auto wrist = hand.at (wristLocal.x, wristLocal.y, wristLocal.z);
-        const Vec3 shoulder { sign * 0.40, 1.00, 1.00 };
 
-        // 팔꿈치는 손목에서 어깨 쪽으로, 조금 아래와 바깥으로 처진다.
-        const auto back = normalised (normalised (shoulder - wrist) + Vec3 { sign * 0.55, -0.60, 0.15 });
-        const auto elbow = wrist + normalised (back + along * 0.55) * drummerForearm;
+        // 멀리 뻗을 때는 몸이 따라가 팔이 다 펴지지 않는다. 팔꿈치는 바깥과 아래로 꺾인다.
+        const auto rest = DrummerMotion::restingShoulder (static_cast<DrummerMotion::Side> (side));
+        const auto toWrist = wrist - drums.shoulders[side];
+        const auto distance = length (toWrist);
+        constexpr auto reach = 0.52, give = 0.06;                           // 이만큼 뻗으면 몸이 나가기 시작한다
+        const auto beyond = distance > reach ? (distance - reach) * smooth ((distance - reach) / give) : 0.0;
+        const auto joint = drums.shoulders[side] + toWrist * (beyond / distance);
+        const auto elbow = bendJoint (joint, wrist, drummerUpperArm, drummerForearm, { sign * 0.80, -0.70, 0.25 });
+        const auto shoulder = Vec3 { sign * 0.40, 1.00, 1.00 } + (drums.shoulders[side] - rest) * 0.6;
 
         const auto upper = boneFrame (shoulder, elbow, { 0, 1, 0 });
         const auto fore = boneFrame (elbow, wrist, hand.y);
@@ -559,7 +567,7 @@ DrummerBody::Pose DrummerBody::poseAt (const DrummerMotion& motion, const DrumSc
     }
 
     // 2. 다리. 발은 발판 위에 놓여 함께 움직인다.
-    const auto footOn = [&] (ScenePart board, double press, double reach, double outward)
+    const auto footOn = [&] (ScenePart board, double heel, double reach, double outward)
     {
         const auto& part = scene.getPart (board);
         const auto& matrix = drums.parts[static_cast<std::size_t> (board)];
@@ -570,11 +578,11 @@ DrummerBody::Pose DrummerBody::poseAt (const DrummerMotion& motion, const DrumSc
         constexpr auto rise = 0.33;                                          // 들린 발판의 기울기
         const auto restBall = part.pivot + forward * reach + Vec3 { 0, reach * rise + 0.008, 0 };
         const auto restHeel = part.pivot + Vec3 { 0, 0.008, 0 };
-        const auto ball = transform (matrix, restBall), heel = transform (matrix, restHeel);
+        const auto ball = transform (matrix, restBall), hinge = transform (matrix, restHeel);
 
-        // 뒤꿈치를 조금 들고 앞꿈치로 밟는다.
-        const auto slope = normalised (ball - heel);
-        const auto lift = 0.20 + 0.10 * std::max (0.0, press);
+        // 뒤꿈치를 조금 들고 앞꿈치로 밟는다. 뒤꿈치가 들리면 무릎까지 함께 올라간다.
+        const auto slope = normalised (ball - hinge);
+        const auto lift = 0.17 + 0.50 * heel;
         const auto toe = normalised (slope - Vec3 { 0, lift, 0 });
 
         Frame foot;
@@ -585,9 +593,8 @@ DrummerBody::Pose DrummerBody::poseAt (const DrummerMotion& motion, const DrumSc
         return foot;
     };
 
-    const auto pressOf = [&drums] (ScenePart board) { return static_cast<double> (std::abs (drums.parts[static_cast<std::size_t> (board)][6])) * 4.0; };
-    const auto onHat = footOn (ScenePart::hihatBoard, pressOf (ScenePart::hihatBoard), 0.185, 0.16);
-    const auto onKick = footOn (ScenePart::leftBoard, pressOf (ScenePart::leftBoard), 0.185, 0.10);
+    const auto onHat = footOn (ScenePart::hihatBoard, drums.heels[0], 0.185, 0.16);
+    const auto onKick = footOn (ScenePart::leftBoard, drums.heels[0], 0.185, 0.10);
     const auto moved = leftFootOnKick (motion, seconds);
 
     std::array<Frame, 2> feet;
@@ -595,7 +602,7 @@ DrummerBody::Pose DrummerBody::poseAt (const DrummerMotion& motion, const DrumSc
     feet[0].z = normalised (mix (onHat.z, onKick.z, moved));
     feet[0].x = normalised (cross ({ 0, 1, 0 }, feet[0].z));
     feet[0].y = cross (feet[0].z, feet[0].x);
-    feet[1] = footOn (ScenePart::rightBoard, pressOf (ScenePart::rightBoard), 0.185, -0.12);
+    feet[1] = footOn (ScenePart::rightBoard, drums.heels[1], 0.185, -0.12);
 
     for (std::size_t side = 0; side < 2; ++side)
     {

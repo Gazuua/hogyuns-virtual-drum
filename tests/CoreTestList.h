@@ -113,6 +113,7 @@ void testDrumScene();
 void testSceneTargets();
 void testDrummerFeet();
 void testDrummerHands();
+void testDrummerGroove();
 void testDrummerCymbals();
 void testBodySculpt();
 void testStagePeople();
