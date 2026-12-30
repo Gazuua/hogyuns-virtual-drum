@@ -79,12 +79,15 @@ def peak_db(args: list[str], what: str = "a peak") -> float:
 
 
 def render_flac(inputs: list[str], graph: str, target: Path) -> None:
-    """필터 그래프의 [out]을 24비트 FLAC으로 쓴다."""
+    """필터 그래프의 [out]을 24비트 FLAC으로 쓴다. 새 파일로 만들어 바꿔치기한다: 앱에서 복제한 킷은
+    샘플 파일을 함께 쓰므로(하드 링크) 있던 파일에 덮어쓰면 그 킷의 소리까지 바뀐다."""
     target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f"{target.stem}.tmp{target.suffix}")
     run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", *inputs,
          "-filter_complex", graph, "-map", "[out]",
-         "-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24", str(target)],
+         "-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24", str(temporary)],
         capture_output=True)
+    temporary.replace(target)
 
 
 # ---------------------------------------------------------------------------------------------------

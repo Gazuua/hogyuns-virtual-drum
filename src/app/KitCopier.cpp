@@ -1,8 +1,27 @@
 #include "KitCopier.h"
 
+#include <filesystem>
+#include <system_error>
 #include <vector>
 
 #include "Text.h"
+
+namespace
+{
+
+/** 소리 파일이면 to를 from과 같은 파일로 만든다 (하드 링크). kit.json처럼 고쳐 쓰는 파일은 링크하지 않는다. */
+bool shareSample (const juce::File& from, const juce::File& to)
+{
+    if (! from.hasFileExtension ("flac;wav;aif;aiff;ogg;mp3"))
+        return false;
+
+    const auto pathOf = [] (const juce::File& file) { return std::filesystem::path (file.getFullPathName().toWideCharPointer()); };
+    std::error_code error;
+    std::filesystem::create_hard_link (pathOf (from), pathOf (to), error);
+    return ! error;
+}
+
+} // namespace
 
 KitCopier::~KitCopier()
 {
@@ -63,7 +82,7 @@ void KitCopier::run (juce::File from, juce::File to)
 
         const auto target = to.getChildFile (file.getRelativePathFrom (from));
 
-        if (! target.getParentDirectory().createDirectory() || ! file.copyFileTo (target))
+        if (! target.getParentDirectory().createDirectory() || ! (shareSample (file, target) || file.copyFileTo (target)))
         {
             result.error = ko ("파일을 복사하지 못했습니다: ") + file.getFileName();
             break;

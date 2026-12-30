@@ -347,7 +347,7 @@ DocumentBar::Source KitPage::makeDocumentSource()
     source.select = [this] (const juce::String& name) { return session.selectKit (name); };
     source.label = [this] (const juce::String& folder) { return readDocumentName (session.getKitsFolder().getChildFile (folder).getChildFile ("kit.json")); };
     source.copyName = [this] { return session.getKitDocument().getName() + ko (" 사본"); };
-    // 샘플까지 복사해 몇 초에서 몇십 초 걸린다: 다른 스레드에서 하고 진행은 윗줄 상태 등에.
+    // 샘플 파일을 함께 써서 곧 끝나지만, 링크를 못 만드는 디스크에서는 몇십 초 걸린다: 다른 스레드에서 하고 진행은 윗줄 상태 등에.
     // 다 되면 이 화면에서 원본 킷을 고른 채 기다렸을 때만 그 킷으로 바뀐다. 아니면 알림으로 (MainComponent::copiedKitStepOf).
     source.duplicate = [this] (const juce::String& name) { return session.startKitCopy (name); };
     source.displayName = [this] { return session.getKitDocument().getName(); };

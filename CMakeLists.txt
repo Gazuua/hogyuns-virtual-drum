@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(HogyunsVirtualDrum VERSION 0.3.4 LANGUAGES C CXX)
+project(HogyunsVirtualDrum VERSION 0.3.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -186,6 +186,7 @@ add_executable(HogyunsVirtualDrum WIN32
     src/app/KitCheck.cpp
     src/app/KitCopier.cpp
     src/app/KitLoader.cpp
+    src/app/KitPack.cpp
     src/app/KitArt.cpp
     src/app/KitPage.cpp
     src/app/KitView.cpp

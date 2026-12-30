@@ -125,7 +125,7 @@ public:
     /** 지금 킷을 통째로 복사해 새 킷을 만들고 그 킷으로 바꾼다. 실패하면 이유를 돌려준다 (화면 스레드에서 끝까지 복사한다). */
     juce::String duplicateKit (const juce::String& newName);
 
-    /** 같은 복제를 다른 스레드에서 한다 (샘플까지 복사해 몇십 초 걸려도 화면이 멈추지 않는다. 진행은 상태 등).
+    /** 같은 복제를 다른 스레드에서 한다 (샘플 파일은 함께 쓴다, KitCopier. 오래 걸려도 화면이 멈추지 않는다. 진행은 상태 등).
         다 되면 poll()이 새 이름을 적고 알림을 takeKitCopyNotice로 한 번 내준다. 킷은 바꾸지 않는다: 그동안 연주하고 있을 수 있어
         (킷을 바꾸면 샘플을 다시 읽고 울리는 소리가 끊긴다) 바꾸기는 알림을 받은 화면이 정한다. 시작하지 못하면 이유를 돌려준다. */
     juce::String startKitCopy (const juce::String& newName);
@@ -144,7 +144,7 @@ public:
 
     std::optional<KitCopyNotice> takeKitCopyNotice()          { return std::exchange (kitCopyNotice, std::nullopt); }
 
-    /** 지금 킷을 ZIP 파일 하나로 내보낸다 / ZIP 파일에서 킷을 가져와 그 킷으로 바꾼다. */
+    /** 지금 킷을 ZIP 파일 하나로 내보낸다 (다른 킷에서 빌려 쓰는 샘플도 넣는다, KitPack) / ZIP 파일에서 킷을 가져와 그 킷으로 바꾼다. */
     juce::String exportKit (const juce::File& zipFile) const;
     juce::String importKit (const juce::File& zipFile);
 

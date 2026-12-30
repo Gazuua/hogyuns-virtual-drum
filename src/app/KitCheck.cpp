@@ -2,6 +2,8 @@
 
 #include "SelfTestChecks.h"
 
+#include <filesystem>
+
 #include "Documents.h"
 #include "KitLoader.h"
 #include "MainComponent.h"
@@ -533,6 +535,65 @@ bool checkSmallKitFiles (const juce::File& temp, juce::String& report)
     expect (session.selectKit (notice.has_value() ? notice->folder : juce::String()).isEmpty() && session.getKitFolderName() == "small copy two"
                 && session.getKitDocument().getName() == "small copy two",
             "the notice's button switches to the copy");
+
+    // 복제한 킷의 샘플은 원래 것과 같은 파일이고(하드 링크), 고쳐 쓰는 kit.json은 따로다. 원래 킷을 지워도 소리는 남는다.
+    const auto linksTo = [] (const juce::File& file)
+    {
+        std::error_code error;
+        const auto count = std::filesystem::hard_link_count (std::filesystem::path (file.getFullPathName().toWideCharPointer()), error);
+        return error ? 0 : static_cast<int> (count);
+    };
+
+    const auto original = kitsFolder.getChildFile (source), copy = kitsFolder.getChildFile ("small copy two");
+    const auto sampleLinks = linksTo (copy.getChildFile ("samples/kick.wav")), documentLinks = linksTo (copy.getChildFile ("kit.json"));
+    const auto originalGone = original.deleteRecursively();
+    const auto afterwards = loadKit (copy.getChildFile ("kit.json"));
+    report << "links: sample " << sampleLinks << ", kit.json " << documentLinks << "\n";
+    expect (sampleLinks == 2 && documentLinks == 1 && originalGone && ! original.exists() && afterwards.kit != nullptr
+                && afterwards.warnings.isEmpty() && afterwards.kit->samples.size() == 1,
+            "a copied kit shares the sample files, keeps its own kit.json, and still sounds after the original is deleted");
+
+    // 6. 내보내기: 다른 킷과 킷 폴더 밖의 샘플을 쓰는 킷도 ZIP만으로 소리가 난다. 경로에 이 PC의 폴더가 남지 않는다.
+    report << "\n[kit export]\n";
+    const auto lender = kitsFolder.getChildFile ("lender"), borrower = kitsFolder.getChildFile ("borrower"), elsewhere = root.getChildFile ("elsewhere");
+    const auto zip = root.getChildFile ("borrower.zip");
+    lender.getChildFile ("samples").createDirectory();
+    borrower.createDirectory();
+    elsewhere.createDirectory();
+
+    const auto borrowerText = juce::String (R"({"name": "borrower", "pads": [
+        {"id": "kick", "name": "Kick", "sound": "a", "layers": [{"upTo": 1.0, "samples": ["../lender/samples/kick.wav"]}],
+         "sounds": [{"id": "a", "name": "A", "layers": [{"upTo": 1.0, "samples": ["../lender/samples/kick.wav"]}]},
+                    {"id": "b", "name": "B", "layers": [{"upTo": 1.0, "samples": ["../lender/samples/unused.wav"]}]}]},
+        {"id": "snare", "name": "Snare", "samples": ["ELSEWHERE"],
+         "sounds": [{"id": "c", "name": "C", "layers": [{"upTo": 1.0, "samples": ["../lender/samples/unused.wav"]}]}]}]})")
+                                  .replace ("ELSEWHERE", elsewhere.getChildFile ("kick.wav").getFullPathName().replaceCharacter ('\\', '/'));
+
+    expect (writeSineWav (lender.getChildFile ("samples/kick.wav"), 0.2, 48000.0) && writeSineWav (lender.getChildFile ("samples/unused.wav"), 0.2, 48000.0)
+                && writeSineWav (elsewhere.getChildFile ("kick.wav"), 0.3, 48000.0) && lender.getChildFile ("CREDITS.txt").replaceWithText ("who recorded it")
+                && borrower.getChildFile ("kit.json").replaceWithText (borrowerText) && session.selectKit ("borrower").isEmpty(),
+            "a kit that borrows samples from another kit and from outside is in use");
+
+    const auto writtenText = borrower.getChildFile ("kit.json").loadFileAsString();    // 줄바꿈은 쓸 때 CRLF가 된다
+    const auto exportError = session.exportKit (zip);
+    const auto untouched = borrower.getChildFile ("kit.json").loadFileAsString() == writtenText;
+    session.selectKit ("small copy two");
+    const auto sourcesGone = lender.deleteRecursively() && elsewhere.deleteRecursively() && borrower.deleteRecursively();
+    const auto importError = session.importKit (zip);
+    const auto imported = session.getKitFile();
+    const auto importedText = imported.loadFileAsString();
+    const auto importedKit = loadKit (imported);
+    const auto numFiles = juce::ZipFile (zip).getNumEntries();
+    report << "export: " << numFiles << " files" << (exportError + importError).replace ("\n", " ") << "\n";
+
+    expect (exportError.isEmpty() && untouched && sourcesGone && importError.isEmpty() && numFiles == 4
+                && importedKit.kit != nullptr && importedKit.warnings.isEmpty() && importedKit.kit->pads.size() == 2 && importedKit.kit->samples.size() == 2,
+            "the exported kit sounds with only the ZIP at hand, and the kit itself is left as it was");
+    expect (! importedText.contains ("..") && ! importedText.contains (":/") && importedText.contains ("samples/kick.wav") && importedText.contains ("samples/kick-2.wav"),
+            "the paths in the ZIP point inside it, with a number when two files share a name");
+    expect (session.getKitDocument().getPadSounds ("kick").size() == 1 && session.getKitDocument().getPadSounds ("snare").isEmpty()
+                && ! importedText.contains ("unused") && imported.getSiblingFile ("CREDITS.txt").loadFileAsString() == "who recorded it",
+            "sounds left out of the ZIP leave the list, and the credits come along");
 
     return ok;
 }

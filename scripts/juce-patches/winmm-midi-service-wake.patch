@@ -1,8 +1,8 @@
 diff --git a/modules/juce_audio_devices/native/juce_Midi_windows.cpp b/modules/juce_audio_devices/native/juce_Midi_windows.cpp
-index dfd8fff..cacb55a 100644
+index dfd8fff..d6788a5 100644
 --- a/modules/juce_audio_devices/native/juce_Midi_windows.cpp
 +++ b/modules/juce_audio_devices/native/juce_Midi_windows.cpp
-@@ -3490,9 +3490,64 @@ struct WindowsMidiHelpers
+@@ -3490,9 +3490,97 @@ struct WindowsMidiHelpers
              explicit EndpointsImplNative (ump::EndpointsListener& l)
                  : listener (l)
              {
@@ -13,11 +13,13 @@ index dfd8fff..cacb55a 100644
 +                // wait for that: wake the service from another thread, start with an empty device
 +                // list, and scan once the service is up. Listeners hear about the devices then, in
 +                // the same way as when a device is plugged in.
-+                if (isMidiServiceStillDown())
-+                {
-+                    wakeMidiServiceInBackground();
++                //
++                // The service counts as running from the moment it is launched, yet calls keep blocking
++                // until it is ready (an earlier run of this program, or any other, may have just woken it).
++                // So the first question always goes to the other thread. A service that is ready answers
++                // in about 16 ms, and then the scan happens right here as usual.
++                if (! midiServiceAnswersWithin (std::chrono::milliseconds (isMidiServiceStillDown() ? 0 : 100)))
 +                    return;
-+                }
 +               #endif
 +
                  updateCachedEndpoints();
@@ -44,13 +46,33 @@ index dfd8fff..cacb55a 100644
 +                return down;
 +            }
 +
-+            void wakeMidiServiceInBackground()
++            struct MidiServiceAnswer
++            {
++                std::mutex mutex;
++                std::condition_variable arrival;
++                bool arrived = false, awaited = true;
++            };
++
++            // Asks winmm from another thread. False means no answer yet: the scan then follows by itself.
++            bool midiServiceAnswersWithin (std::chrono::milliseconds patience)
 +            {
 +                wakingMidiService = true;
++                const auto answer = std::make_shared<MidiServiceAnswer>();
 +
-+                std::thread ([weak = std::weak_ptr<EndpointsImplNative*> (self)]
++                std::thread ([answer, weak = std::weak_ptr<EndpointsImplNative*> (self)]
 +                {
-+                    midiInGetNumDevs();    // returns when the service is running
++                    midiInGetNumDevs();    // returns when the service is ready
++
++                    {
++                        const std::scoped_lock lock (answer->mutex);
++                        answer->arrived = true;
++
++                        if (answer->awaited)
++                        {
++                            answer->arrival.notify_one();
++                            return;
++                        }
++                    }
 +
 +                    MessageManager::callAsync ([weak]
 +                    {
@@ -61,13 +83,24 @@ index dfd8fff..cacb55a 100644
 +                        }
 +                    });
 +                }).detach();
++
++                std::unique_lock lock (answer->mutex);
++
++                if (answer->arrival.wait_for (lock, patience, [&answer] { return answer->arrived; }))
++                {
++                    wakingMidiService = false;
++                    return true;
++                }
++
++                answer->awaited = false;
++                return false;
 +            }
 +           #endif
 +
              void updateCachedEndpoints()
              {
                  JUCE_ASSERT_MESSAGE_THREAD;
-@@ -3512,6 +3567,11 @@ struct WindowsMidiHelpers
+@@ -3512,6 +3600,11 @@ struct WindowsMidiHelpers
  
              void onMidiDeviceListChanged() override
              {
@@ -79,7 +112,7 @@ index dfd8fff..cacb55a 100644
                  const auto old = cachedEndpoints;
                  updateCachedEndpoints();
  
-@@ -3521,6 +3581,10 @@ struct WindowsMidiHelpers
+@@ -3521,6 +3614,10 @@ struct WindowsMidiHelpers
  
              ump::EndpointsListener& listener;
              std::map<ump::EndpointId, ump::EndpointAndStaticInfo> cachedEndpoints;

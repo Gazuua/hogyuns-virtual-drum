@@ -9,6 +9,7 @@
 #include "Json.h"
 #include "KeymapLoader.h"
 #include "KitLoader.h"
+#include "KitPack.h"
 #include "Text.h"
 
 namespace
@@ -200,25 +201,7 @@ void Session::finishKitCopy()
 
 juce::String Session::exportKit (const juce::File& zipFile) const
 {
-    juce::ZipFile::Builder builder;
-    const auto prefix = kitFolder.getFileName() + "/";
-
-    for (const auto& entry : juce::RangedDirectoryIterator (kitFolder, true, "*", juce::File::findFiles))
-    {
-        const auto file = entry.getFile();
-
-        // 샘플(FLAC, MP3 등)은 이미 압축돼 있으므로 다시 압축하지 않는다.
-        const auto level = file.hasFileExtension ("json;txt;wav;aif;aiff") ? 6 : 0;
-        builder.addFile (file, level, prefix + file.getRelativePathFrom (kitFolder).replaceCharacter ('\\', '/'));
-    }
-
-    zipFile.deleteFile();
-    juce::FileOutputStream stream (zipFile);
-
-    if (! stream.openedOk() || ! builder.writeToStream (stream, nullptr))
-        return ko ("파일을 쓰지 못했습니다: ") + zipFile.getFullPathName();
-
-    return {};
+    return packKit (kitFolder, zipFile);
 }
 
 juce::String Session::importKit (const juce::File& zipFile)
