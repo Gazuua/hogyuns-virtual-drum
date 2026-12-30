@@ -32,6 +32,14 @@ if (Test-Path "$out\app") { Remove-Item "$out\app" -Recurse -Force }
 python -I -X utf8 (Join-Path $root 'tools\stage_installer.py') $exe "$out\app" $version
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+# 이 PC의 사용자 폴더가 적힌 파일은 나눠 주지 않는다 (시험하느라 잠깐 넣은 코드가 실행 파일에 남은 적이 있다).
+$home8 = [regex]::Escape($env:USERPROFILE).Replace('\\', '[\\/]+')
+foreach ($file in Get-ChildItem "$out\app" -Recurse -File | Where-Object { $_.Extension -notin '.flac', '.wav', '.png' }) {
+    $bytes = [IO.File]::ReadAllBytes($file.FullName)
+    if ([Text.Encoding]::Latin1.GetString($bytes) -match $home8 -or [Text.Encoding]::Unicode.GetString($bytes) -match $home8) {
+        throw "$($file.Name)에 이 PC의 폴더 경로가 들어 있습니다."
+    }
+}
 $sounds = (Get-Content "$out\app\kits\sounds.id" -Raw).Trim()
 $script = Join-Path $root 'installer\setup.iss'
 & $iscc /Q "/DAppVersion=$version" "/DSoundsId=$sounds" $script
